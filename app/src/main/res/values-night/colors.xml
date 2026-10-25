@@ -45,7 +45,7 @@
     <color name="icon_primary">@color/on_surface</color>
 
     <!-- Press / selection -->
-    <color name="press_overlay">#24767680</color>
+    <color name="press_overlay">#24767676</color>
     <color name="selected_overlay">#24FFFFFF</color>
     <!-- Floating nav glass: translucent surface, not a clear window -->
     <color name="bottom_nav_glass_fill">#D11C1C1C</color>

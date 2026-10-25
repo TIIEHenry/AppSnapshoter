@@ -2,7 +2,7 @@
 title: "主界面壳层"
 type: guide
 status: active
-updated: 2026-10-24
+updated: 2026-10-25
 summary: "MainActivity / SettingsActivity 顶栏、底栏、竖屏锁定、可折叠搜索与内容区布局说明"
 ---
 
@@ -42,7 +42,7 @@ ConstraintLayout (@id/coordinator)
 | 菜单 | `menu_main.xml` — 右上角设置 |
 | 行为 | **固定**，列表滚动不收起、无大标题 |
 
-样式：`Widget.AppSnapshot.Toolbar` + `TextAppearance.AppSnapshot.ToolbarTitle`（20sp，medium）。顶栏与页面同用 `@color/background`，不画常驻分割线。
+样式：`Widget.AppSnapshot.Toolbar` + `TextAppearance.AppSnapshot.ToolbarTitle`（20sp，medium）。顶栏与页面同用 `@color/background`（`fluent_canvas`：浅色 `#F2F2F2`，深色 `#121212`）。浅色结构灰是等通道中性灰，卡片用 `@color/surface`（浅色白、深色 `#1C1C1C`）。不画常驻分割线。
 
 ## 底栏
 

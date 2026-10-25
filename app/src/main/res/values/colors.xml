@@ -3,16 +3,16 @@
     <!-- Neutral palette (light) -->
     <color name="white">#FFFFFFFF</color>
 
-    <!-- Neutrals: canvas / layer / stroke -->
-    <color name="fluent_canvas">#FFF2F2F7</color>
+    <!-- Neutrals: equal-channel gray. Canvas #F2F2F2. Accent colors stay separate. -->
+    <color name="fluent_canvas">#FFF2F2F2</color>
     <color name="fluent_layer">#FFFFFFFF</color>
-    <color name="fluent_layer_alt">#FFE5E5EA</color>
-    <color name="fluent_stroke">#FFD9D9DE</color>
-    <color name="fluent_stroke_subtle">#FFE5E5EA</color>
+    <color name="fluent_layer_alt">#FFE5E5E5</color>
+    <color name="fluent_stroke">#FFD9D9D9</color>
+    <color name="fluent_stroke_subtle">#FFE5E5E5</color>
     <color name="fluent_text_primary">#FF1A1A1A</color>
     <color name="fluent_text_secondary">#FF646464</color>
     <color name="fluent_text_tertiary">#FF8A8A8A</color>
-    <color name="fluent_fill_subtle">#FFE5E5EA</color>
+    <color name="fluent_fill_subtle">#FFE5E5E5</color>
     <color name="fluent_fill_control">#FFEEEEEE</color>
 
     <!-- Accent: restrained blue-grey -->
@@ -31,7 +31,7 @@
     <color name="ios_label_secondary">@color/fluent_text_secondary</color>
     <color name="ios_label_tertiary">@color/fluent_text_tertiary</color>
     <color name="ios_fill_secondary">@color/fluent_fill_subtle</color>
-    <color name="ios_fill_tertiary">#FF3A3A3C</color>
+    <color name="ios_fill_tertiary">#FF3A3A3A</color>
     <color name="ios_accent">@color/fluent_accent</color>
     <color name="ios_accent_muted">@color/fluent_accent_hover</color>
     <color name="ios_accent_container">@color/fluent_accent_container</color>
@@ -54,7 +54,7 @@
     <color name="icon_primary">@color/on_surface</color>
 
     <!-- Press / selection -->
-    <color name="press_overlay">#1A767680</color>
+    <color name="press_overlay">#1A767676</color>
     <color name="selected_overlay">#1F000000</color>
     <!-- Floating nav glass: translucent surface, not a clear window -->
     <color name="bottom_nav_glass_fill">#D1FFFFFF</color>
@@ -99,7 +99,7 @@
     <color name="github_link">@color/fluent_accent_hover</color>
 
     <!-- Timeline heatmap (accent scale) -->
-    <color name="timeline_heatmap_empty">#FFE5E5EA</color>
+    <color name="timeline_heatmap_empty">#FFE5E5E5</color>
     <color name="timeline_heatmap_low">#FFDCE5EC</color>
     <color name="timeline_heatmap_medium">#FFA9BFCE</color>
     <color name="timeline_heatmap_high">#FF587894</color>
