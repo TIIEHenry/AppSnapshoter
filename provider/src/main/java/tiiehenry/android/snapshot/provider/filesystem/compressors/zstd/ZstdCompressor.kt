@@ -20,6 +20,7 @@ import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
 import tiiehenry.android.snapshot.provider.filesystem.CompressResult
 import tiiehenry.android.snapshot.provider.filesystem.IAlgorithmCompressor
 import tiiehenry.android.snapshot.provider.filesystem.TaskCancellation
+import tiiehenry.android.snapshot.provider.filesystem.measuredTreeBytes
 import tiiehenry.android.snapshot.provider.filesystem.finishCompress
 import tiiehenry.android.snapshot.provider.filesystem.transferTarFifo
 import tiiehenry.android.snapshot.provider.utils.normalizeTarStdErr
@@ -126,7 +127,9 @@ object ZstdCompressor : IAlgorithmCompressor {
         }
         callback.onStart()
         fileSystem.mkdirs(fileSystem.getParent(targetFile) ?: "")
-        val originalSize = fileSystem.calculateSize(dir)
+        val originalSize = measuredTreeBytes(fileSystem, listOf(dir)) {
+            callback.onError(it)
+        } ?: return
         runBlocking {
             streamToTarget(
                 context, fileSystem, targetFile, originalSize, compressLevel, cancellation, callback
@@ -201,8 +204,9 @@ object ZstdCompressor : IAlgorithmCompressor {
         }
         callback.onStart()
         fileSystem.mkdirs(fileSystem.getParent(targetFile) ?: "")
-        var originalSize = 0L
-        files.forEach { filePath -> originalSize += fileSystem.calculateSize(filePath) }
+        val originalSize = measuredTreeBytes(fileSystem, files) {
+            callback.onError(it)
+        } ?: return
         runBlocking {
             streamToTarget(
                 context, fileSystem, targetFile, originalSize, compressLevel, cancellation, callback

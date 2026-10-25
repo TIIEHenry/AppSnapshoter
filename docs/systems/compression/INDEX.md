@@ -2,7 +2,7 @@
 title: "压缩系统"
 type: system
 status: active
-updated: 2026-06-17
+updated: 2026-10-25
 summary: "TAR+ZSTD 压缩管线，双线程并行流拷贝，三阶段协程管线"
 ---
 
@@ -17,7 +17,7 @@ summary: "TAR+ZSTD 压缩管线，双线程并行流拷贝，三阶段协程管�
 | 阶段 | 模块 | 实现类 | 技术 |
 |------|------|--------|------|
 | 文件遍历 | io-nativefs | `NativeFileSystem` | FTS + stat (C++) |
-| TAR 打包 | io-tar | `TarJNI` → fork + GNU tar | fork() + dup2() (C++) |
+| TAR 打包 | io-tar | `TarJNI` → exec `libtar-cli.so` | fork() + dup2() + execve |
 | ZSTD 压缩 | io-zstd | `ZstdOutputStream` | zstd-jni (C) |
 | 流式传输 | provider | `FlowableStreamParallelCopier` | FIFO + 双线程 |
 | 管线编排 | provider | `FileCompressor` → `ZstdCompressor` | 协程三阶段 |

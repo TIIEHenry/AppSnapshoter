@@ -43,6 +43,15 @@ android {
         includeInBundle = false
     }
 
+    // libtar-cli.so is execve'd. With extractNativeLibs left false the package
+    // manager never puts it on disk, and this targetSdk mounts app-private
+    // storage noexec, so the only executable copy is the extracted native lib.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     splits {
         abi {
             isEnable = true

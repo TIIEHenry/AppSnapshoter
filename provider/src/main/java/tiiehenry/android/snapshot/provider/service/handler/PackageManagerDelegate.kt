@@ -75,23 +75,13 @@ class PackageManagerDelegate(
         storages.addAll(packages.map { (userId, item) ->
             val apkBytes = runCatching {
                 item.applicationInfo?.sourceDir?.let { path -> File(path).parent }
-                    ?.let { path -> NativeFileSystem.calculateTreeSize(path) }
+                    ?.let { path -> directoryBytes(path) }
             }.getOrNull() ?: 0
-            val userBytes = NativeFileSystem.calculateTreeSize(
-                PathHelper.getAppUserDir(userId, item.packageName)
-            )
-            val userDeBytes = NativeFileSystem.calculateTreeSize(
-                PathHelper.getAppUserDeDir(userId, item.packageName)
-            )
-            val dataBytes = NativeFileSystem.calculateTreeSize(
-                PathHelper.getAppDataDir(userId, item.packageName)
-            )
-            val obbBytes = NativeFileSystem.calculateTreeSize(
-                PathHelper.getAppObbDir(userId, item.packageName)
-            )
-            val mediaBytes = NativeFileSystem.calculateTreeSize(
-                PathHelper.getAppMediaDir(userId, item.packageName)
-            )
+            val userBytes = directoryBytes(PathHelper.getAppUserDir(userId, item.packageName))
+            val userDeBytes = directoryBytes(PathHelper.getAppUserDeDir(userId, item.packageName))
+            val dataBytes = directoryBytes(PathHelper.getAppDataDir(userId, item.packageName))
+            val obbBytes = directoryBytes(PathHelper.getAppObbDir(userId, item.packageName))
+            val mediaBytes = directoryBytes(PathHelper.getAppMediaDir(userId, item.packageName))
             AppStorage(
                 packageName = item.packageName,
                 userId = userId,
@@ -104,6 +94,20 @@ class PackageManagerDelegate(
             )
         })
         return storages
+    }
+
+    private fun directoryBytes(path: String): Long {
+        return try {
+            NativeFileSystem.calculateTreeSize(path)
+        } catch (error: Exception) {
+            // One unreadable tree must not drop sizes for every other package.
+            LogHelper.e(
+                "PackageManagerDelegate",
+                "getInstalledAppStorages",
+                "tree size failed for $path: ${error.message}"
+            )
+            0L
+        }
     }
 
     fun getUsers(): List<UserInfo> {

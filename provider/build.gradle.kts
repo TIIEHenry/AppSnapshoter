@@ -22,6 +22,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
+    // Instrumented tests exec libtar-cli.so. The test APK must extract native
+    // libraries; app-private storage is noexec on this targetSdk.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     buildFeatures {
         aidl = true
     }

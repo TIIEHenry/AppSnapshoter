@@ -12,6 +12,7 @@ import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
 import tiiehenry.android.snapshot.provider.filesystem.CompressResult
 import tiiehenry.android.snapshot.provider.filesystem.IAlgorithmCompressor
 import tiiehenry.android.snapshot.provider.filesystem.TaskCancellation
+import tiiehenry.android.snapshot.provider.filesystem.measuredTreeBytes
 import tiiehenry.android.snapshot.provider.filesystem.finishCompress
 import tiiehenry.android.snapshot.provider.filesystem.transferTarFifo
 import tiiehenry.android.snapshot.provider.utils.normalizeTarStdErr
@@ -115,7 +116,9 @@ object TarCompressor : IAlgorithmCompressor {
         }
         callback.onStart()
         fileSystem.mkdirs(fileSystem.getParent(targetFile) ?: "")
-        val originalSize = fileSystem.calculateSize(dir)
+        val originalSize = measuredTreeBytes(fileSystem, listOf(dir)) {
+            callback.onError(it)
+        } ?: return
         runBlocking {
             streamToTarget(context, fileSystem, targetFile, originalSize, cancellation, callback) { stderr, relay ->
                 fileSystem.createTarArchive(dir, "-", excludes, excludeFiles, stderr, relay)
@@ -186,8 +189,9 @@ object TarCompressor : IAlgorithmCompressor {
         }
         callback.onStart()
         fileSystem.mkdirs(fileSystem.getParent(targetFile) ?: "")
-        var originalSize = 0L
-        files.forEach { filePath -> originalSize += fileSystem.calculateSize(filePath) }
+        val originalSize = measuredTreeBytes(fileSystem, files) {
+            callback.onError(it)
+        } ?: return
         runBlocking {
             streamToTarget(context, fileSystem, targetFile, originalSize, cancellation, callback) { stderr, relay ->
                 fileSystem.createTarArchiveForMultiple(files, "-", stderr, relay)

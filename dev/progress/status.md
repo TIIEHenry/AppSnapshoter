@@ -2,13 +2,13 @@
 title: "当前开发状态"
 type: progress
 status: active
-updated: 2026-10-24
-summary: "十六路审查修复已落地；app 269 项、provider 29 项单测通过；设备验证未跑"
+updated: 2026-10-25
+summary: "审查后续三处已修：tar 可执行文件已在真机解出，缺失目录不再中断体积扫描，活的 instance.json 不再退回 .bak"
 ---
 
 # 当前开发状态
 
-> 最后更新：2026-10-24
+> 最后更新：2026-10-25
 
 ## 当前阶段
 
@@ -45,8 +45,17 @@ v1.3.x 稳定性加固；本轮修复已合入 `main`。
 - [x] ZSTD 恢复改用可靠匿名管道；JNI 描述符关闭；Root 文件服务断连后重新解析服务
 - [x] 分组刷新转 repository IO；时间线本地日期与夏令时边界；程序化 Chip 同步不弹日期选择器
 - [x] 十六路审查修复：权限/AppOps 失败传播、设置文件截断与 fallback 原子替换、实例列表按 `externalId` 隔离、实例恢复脱离页面生命周期、实例清单读取未决不回退正式槽、确认页展示失败即结束、批量存档取消收尾
+- [x] 审查后续：`useLegacyPackaging` 使 `libtar-cli.so` 解到 `nativeLibraryDir` 再 exec；缺失根目录的树大小为 0，单目录失败不中断整次扫描；压缩体积统计失败走 `onError`；活的 `instance.json` 读失败不采用 `.bak`
 
-## 本轮验证
+## 本轮验证（2026-10-25）
+
+- 单元测试：`:app:testDebugUnitTest` 与 `:provider:testDebugUnitTest` 合计 304 项，0 失败、0 错误、0 跳过。
+- 原生：`:io-tar:externalNativeBuildDebug`、`:io-nativefs:externalNativeBuildDebug` 通过。合并清单 `android:extractNativeLibs="true"`。
+- 设备：debug 已装到 `23078RKD5C`。`extractNativeLibs=true`，`lib/arm64/libtar-cli.so` 为 `rwxr-xr-x`，`libtar-cli.so --version` 输出 GNU tar 1.35。
+- 仪器测试：`ANDROID_SERIAL=SG4P9PPFDEDM9TXS ./gradlew :provider:connectedDebugAndroidTest` 在 `23078RKD5C` 上跑完 `ReliablePipeTransferTest` 8 项，0 失败、0 错误、0 跳过（1.718s）。只使用测试包缓存，不绑定 root。结束后设备上没有 `snapshot.provider.appmanager.test`。
+- 未跑：一次真实备份/恢复。`:app` 的 `ExampleInstrumentedTest` 未跑。
+
+## 上一轮验证（2026-10-24）
 
 - 单元测试：`:app:testDebugUnitTest` 269 项、`:provider:testDebugUnitTest` 29 项通过，0 失败、0 跳过（`--rerun-tasks`）。
 - 本轮新增回归用例：`InstanceCatalogTest`（7 项）、`PermissionRestoreTest` 的 `false` 结果分支、实例列表隔离、`removeFromLockedList` 读失败保护。

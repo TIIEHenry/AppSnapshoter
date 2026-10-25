@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <atomic>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,27 @@
 namespace {
 
 std::atomic<unsigned long long> gTempSerial{0};
+std::mutex gTarCliMu;
+std::string gTarCliPath;
+
+void setBoundTarCli(std::string path) {
+    std::lock_guard<std::mutex> lock(gTarCliMu);
+    gTarCliPath = std::move(path);
+}
+
+std::string boundTarCli() {
+    std::lock_guard<std::mutex> lock(gTarCliMu);
+    return gTarCliPath;
+}
+
+// A zip entry (base.apk!/lib/...) cannot be execve'd. App-private storage is noexec.
+bool isExecutableFile(const std::string &path) {
+    if (path.empty() || path.find('!') != std::string::npos) return false;
+    struct stat st;
+    memset(&st, 0, sizeof(st));
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    return access(path.c_str(), X_OK) == 0;
+}
 
 void freeArguments(std::vector<char *> &argv) {
     for (char *argument : argv) free(argument);
@@ -88,9 +110,14 @@ bool copyString(JNIEnv *env, jstring value, std::string &out) {
     return true;
 }
 
-// Absolute path of the tar executable beside this library.
-// Android packages only lib*.so, so the executable is installed as libtar-cli.so.
+// Absolute path of the extracted libtar-cli.so. Prefer the path Java bound from
+// nativeLibraryDir. dladdr is only a fallback, and a path inside the APK is not executable.
 bool resolveTarCli(std::string &tarCli) {
+    const std::string bound = boundTarCli();
+    if (isExecutableFile(bound)) {
+        tarCli = bound;
+        return true;
+    }
     Dl_info info;
     memset(&info, 0, sizeof(info));
     if (dladdr(reinterpret_cast<const void *>(&resolveTarCli), &info) == 0
@@ -98,16 +125,18 @@ bool resolveTarCli(std::string &tarCli) {
         return false;
     }
     std::string soPath(info.dli_fname);
+    if (soPath.find('!') != std::string::npos) return false;
     if (soPath.empty() || soPath[0] != '/') {
         char resolved[4096];
         if (realpath(info.dli_fname, resolved) == nullptr) return false;
         soPath = resolved;
+        if (soPath.find('!') != std::string::npos) return false;
     }
     const std::string::size_type slash = soPath.rfind('/');
     if (slash == std::string::npos || soPath[0] != '/') return false;
     tarCli.assign(soPath, 0, slash + 1);
     tarCli.append("libtar-cli.so");
-    return true;
+    return isExecutableFile(tarCli);
 }
 
 // Exclusive temp in the same directory as finalPath. O_EXCL plus a pid and a
@@ -356,6 +385,23 @@ int runTar(JNIEnv *env, jstring inputPath, int inputFd, jstring outputPath,
     return publishResults(archiveOk, exitCode, outTemp, out, errTemp, err);
 }
 
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_tiiehenry_android_compress_zstd_TarJNI_bindExecutable(
+        JNIEnv *env, jobject, jstring path) {
+    if (path == nullptr) {
+        setBoundTarCli(std::string());
+        return;
+    }
+    std::string text;
+    if (!copyString(env, path, text)) {
+        if (!env->ExceptionCheck()) {
+            ALOGE("Failed to bind tar-cli path.");
+        }
+        return;
+    }
+    setBoundTarCli(std::move(text));
 }
 
 extern "C" JNIEXPORT jint JNICALL

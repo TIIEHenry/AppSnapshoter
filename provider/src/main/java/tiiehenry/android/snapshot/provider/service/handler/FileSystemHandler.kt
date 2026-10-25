@@ -17,6 +17,7 @@ import tiiehenry.android.snapshot.provider.filesystem.FsStatus
 import tiiehenry.android.snapshot.provider.filesystem.LinkOps
 import tiiehenry.android.snapshot.provider.filesystem.LinkSafeFiles
 import tiiehenry.android.snapshot.provider.service.bean.StatFsResult
+import tiiehenry.android.snapshot.provider.filesystem.resolveExtractedTarCli
 import tiiehenry.android.snapshot.provider.filesystem.tarCliCommand
 import java.io.File
 import java.io.FileDescriptor
@@ -101,10 +102,7 @@ class FileSystemHandler(private val context: Context) {
         stdErr: String,
         argv: Array<String>
     ): Int {
-        val executable = resolveTarCli() ?: run {
-            LogHelper.e("FileSystemHandler", "callTarCli", "libtar-cli.so was not found")
-            return -1
-        }
+        val executable = resolveTarCli() ?: return -1
         // Open the caller's paths directly. A FIFO read end closed by cancel
         // then fails tar's write, so this call returns while tar is still running.
         val outAnchor = openPipeAnchor(stdOut)
@@ -133,8 +131,17 @@ class FileSystemHandler(private val context: Context) {
     }
 
     private fun resolveTarCli(): String? {
-        val cli = File(context.applicationInfo.nativeLibraryDir, "libtar-cli.so")
-        return if (cli.isFile) cli.absolutePath else null
+        val path = resolveExtractedTarCli(context.applicationInfo.nativeLibraryDir)
+        if (path == null) {
+            LogHelper.e(
+                "FileSystemHandler",
+                "resolveTarCli",
+                "libtar-cli.so is not an extracted executable"
+            )
+            return null
+        }
+        TarJNI.bindExecutable(path)
+        return path
     }
 
     private fun isFifo(path: String): Boolean {
@@ -245,12 +252,17 @@ class FileSystemHandler(private val context: Context) {
 
     fun extractTar(tarFile: String, targetDir: String): Boolean {
         if (!File(tarFile).exists()) return false
+        if (resolveTarCli() == null) return false
         return extractTarCommand(targetDir) { stdout, stderr, arguments ->
             TarJNI.callCli(tarFile, stdout, stderr, arguments)
         }
     }
 
     fun extractTarFromFd(input: ParcelFileDescriptor, targetDir: String): Boolean = runCatching {
+        if (resolveTarCli() == null) {
+            input.close()
+            return@runCatching false
+        }
         input.use { descriptor ->
             val success = extractTarCommand(targetDir) { stdout, stderr, arguments ->
                 TarJNI.callCliWithInputFd(descriptor.fd, stdout, stderr, arguments)

@@ -2,7 +2,7 @@
 title: "io-nativefs 模块"
 type: module
 status: active
-updated: 2026-06-17
+updated: 2026-10-25
 summary: "JNI 原生文件系统操作，2 个文件，FTS 遍历 + stat 查询"
 ---
 
@@ -34,6 +34,8 @@ object NativeFileSystem {
 ## 实现细节
 
 - **目录遍历**：使用 POSIX `fts_open`/`fts_read`/`fts_close`（File Tree Walk），性能远超 Java `File.listFiles()` 递归
+- **缺失的根目录**：`calculateTreeSize` 返回 0，不抛异常。存储扫描会问 obb、media 这些多数应用没有的路径
+- **不可读的子项**：仍然失败并抛 `IOException`。调用方要自己接住，不能让一次失败停掉整次扫描或把压缩任务留在运行中
 - **UID/GID 查询**：使用 `stat()` 系统调用
 - **构建**：NDK 25.2.9519653 + CMake 3.22.1
 

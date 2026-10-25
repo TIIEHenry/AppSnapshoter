@@ -196,14 +196,19 @@ namespace NativeNS {
         char *argv[] = {(char *) path.c_str(), nullptr};
         if (!(fts = fts_open(argv, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nullptr))) {
             const int open_errno = errno;
-            if (open_errno != ENOENT) {
-                ALOGE("Failed to fts_open '%s'", path.c_str());
+            // Most packages have no obb or media directory. A missing root is
+            // zero bytes; failing it aborts the whole storage scan.
+            if (open_errno == ENOENT) {
+                errno = 0;
+                return 0;
             }
+            ALOGE("Failed to fts_open '%s'", path.c_str());
             errno = open_errno;
             return -1;
         }
         errno = 0;
         bool failed = false;
+        bool missingRoot = false;
         while ((p = fts_read(fts)) != nullptr) {
             switch (p->fts_info) {
                 case FTS_D:
@@ -216,6 +221,10 @@ namespace NativeNS {
                 case FTS_DNR:
                 case FTS_ERR:
                 case FTS_NS:
+                    if (p->fts_level == 0 && p->fts_errno == ENOENT) {
+                        missingRoot = true;
+                        break;
+                    }
                     if (p->fts_errno != 0) {
                         errno = p->fts_errno;
                     }
@@ -224,15 +233,19 @@ namespace NativeNS {
                 default:
                     break;
             }
-            if (failed) {
+            if (failed || missingRoot) {
                 break;
             }
         }
-        if (!failed && p == nullptr && errno != 0) {
+        if (!failed && !missingRoot && p == nullptr && errno != 0) {
             failed = true;
         }
         const int saved_errno = errno;
         fts_close(fts);
+        if (missingRoot) {
+            errno = 0;
+            return 0;
+        }
         if (failed) {
             errno = saved_errno;
             return -1;

@@ -2,8 +2,8 @@
 title: "io-tar 模块"
 type: module
 status: active
-updated: 2026-06-17
-summary: "JNI TAR 归档，内嵌 GNU tar 实现，fork+dup2 进程隔离"
+updated: 2026-10-25
+summary: "JNI TAR 归档，内嵌 GNU tar，子进程 exec 已解压的 libtar-cli.so"
 ---
 
 # io-tar 模块
@@ -12,14 +12,14 @@ summary: "JNI TAR 归档，内嵌 GNU tar 实现，fork+dup2 进程隔离"
 
 ## 概述
 
-JNI 封装 GNU tar，通过 `fork()` 创建子进程执行 tar 命令，支持 FIFO 管道重定向。
+JNI 封装 GNU tar。父进程 `fork()` 之后，子进程把标准流 `dup2` 好，再 `execve` 旁边的 `libtar-cli.so`。这个文件必须由包管理器解到 `nativeLibraryDir`（见构建指南的原生库打包），APK 内的 `base.apk!/lib/...` 路径不能执行。
 
 ## 源文件
 
 | 文件 | 语言 | 职责 |
 |------|------|------|
 | `TarJNI.kt` | Kotlin | JNI 接口 |
-| `jni.cpp` | C++ (141行) | JNI 实现：fork + dup2 + 调用 GNU tar main() |
+| `jni.cpp` | C++ | JNI：fork + dup2 + exec `libtar-cli.so` |
 | `tar/gnu/` | C (~64,000行) | 内嵌 GNU tar 完整实现 |
 | `tar-gnu-embedded/` | C | 内嵌系统/POSIX 头文件（交叉编译用） |
 | `tar-config/config.h` | C | 构建配置 |
@@ -28,18 +28,21 @@ JNI 封装 GNU tar，通过 `fork()` 创建子进程执行 tar 命令，支持 F
 
 ```kotlin
 object TarJNI {
+    fun bindExecutable(path: String)
     fun callCli(pipeFile: String?, stdOut: String, stdErr: String, argv: Array<String>): Int
+    fun callCliWithInputFd(inputFd: Int, stdOut: String, stdErr: String, argv: Array<String>): Int
 }
 ```
 
 ## 实现细节
 
-1. `fork()` 创建子进程
-2. 子进程通过 `dup2()` 重定向 STDIN/STDOUT/STDERR 到文件描述符
-3. STDIN 支持 FIFO（命名管道）输入
-4. `prctl(PR_SET_PDEATHSIG)` 设置父进程死亡信号
-5. 调用 GNU tar `main()` 执行归档操作
-6. 父进程通过 `waitpid()` 捕获退出状态
+1. Java 把 `nativeLibraryDir/libtar-cli.so` 绑给 `TarJNI.bindExecutable`。这条路径必须是已解压且可执行的普通文件。
+2. `fork()` 创建子进程
+3. 子进程通过 `dup2()` 重定向 STDIN/STDOUT/STDERR 到文件描述符
+4. STDIN 支持 FIFO（命名管道）或已打开的描述符
+5. `prctl(PR_SET_PDEATHSIG)` 设置父进程死亡信号
+6. `execve("libtar-cli.so")`。`dladdr` 只在没有绑定路径时兜底，并且拒绝带 `!` 的 APK 内部路径
+7. 父进程通过 `waitpid()` 捕获退出状态
 
 ## 构建
 

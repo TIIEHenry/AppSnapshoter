@@ -68,11 +68,17 @@ class InstanceCatalog(
     fun read(id: String): AppInstance? {
         if (!InstanceNames.isSlotId(id)) return null
         val path = metaPath(id)
-        // A crash between moving the old file to `.bak` and publishing the new
-        // file leaves only the backup readable. Try it before declaring the slot
-        // corrupt.
+        // `.bak` is the previous identity. Using it while the live file still
+        // exists would authorize an owner that was already replaced.
+        when (liveMetaPresence(path)) {
+            LiveMeta.Unreadable -> return null
+            LiveMeta.Present -> {
+                val text = runCatching { readTextFile(path) }.getOrNull() ?: return null
+                return InstanceMeta.decode(text)?.copy(id = id)
+            }
+            LiveMeta.Missing -> Unit
+        }
         for (candidate in listOf(
-            path,
             path + InstancePaths.META_BACKUP_SUFFIX,
             path + InstancePaths.META_TEMP_SUFFIX,
         )) {
@@ -441,6 +447,15 @@ class InstanceCatalog(
     private fun metaPath(id: String): String =
         Paths.get(slotPath(id), InstancePaths.META_FILE).absolutePathString()
 
+    private fun liveMetaPresence(path: String): LiveMeta {
+        val type = try {
+            fs.fileType(path)
+        } catch (e: Exception) {
+            return LiveMeta.Unreadable
+        }
+        return if (type == IFileType.TYPE_NONE) LiveMeta.Missing else LiveMeta.Present
+    }
+
     private fun writeText(path: String, text: String) {
         try {
             val parent = fs.getParent(path)
@@ -475,7 +490,9 @@ class InstanceCatalog(
                 fs.delete(temp)
                 throw InstanceException("instance metadata write failed", InstanceError.META_WRITE_FAILED)
             }
-            if (fs.exists(backup)) fs.delete(backup)
+            if (fs.exists(backup) && !fs.delete(backup)) {
+                throw InstanceException("instance metadata write failed", InstanceError.META_WRITE_FAILED)
+            }
         } catch (e: InstanceException) {
             throw e
         } catch (e: Exception) {
@@ -494,6 +511,12 @@ private enum class SlotReadiness {
     Ready,
     Unavailable,
     Unknown,
+}
+
+private enum class LiveMeta {
+    Missing,
+    Present,
+    Unreadable,
 }
 
 private fun readTextFromFs(fs: IFileSystem, path: String): String? {

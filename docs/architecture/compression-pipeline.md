@@ -2,7 +2,7 @@
 title: "压缩管线架构"
 type: architecture
 status: active
-updated: 2026-10-23
+updated: 2026-10-25
 summary: "TAR+ZSTD 流式压缩；压缩使用 FIFO，恢复使用带错误通道的匿名管道"
 ---
 
@@ -74,7 +74,7 @@ graph LR
 
 **文件**：`io-tar/.../TarJNI.kt` + `jni.cpp`
 
-- `fork()` 子进程执行 GNU tar
+- `fork()` 后 `execve` 已解压的 `libtar-cli.so`（`useLegacyPackaging`，见构建指南）
 - `dup2()` 重定向 STDIN/STDOUT/STDERR
 - 支持 FIFO 输入（管道接收数据流）
 - 支持已有文件描述符输入，供 ZSTD 恢复的匿名管道使用

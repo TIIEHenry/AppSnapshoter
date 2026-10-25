@@ -3,6 +3,7 @@ package tiiehenry.android.app.snapshot.instance
 import android.os.ParcelFileDescriptor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tiiehenry.android.snapshot.file.IFileCompressor
@@ -141,6 +142,41 @@ class InstanceCatalogTest {
         assertTrue(fs.exists("$ROOT/slot/meta-info.json"))
         assertTrue(fs.exists("$ROOT/slot.previous/meta-info.json"))
     }
+
+    @Test
+    fun `unreadable live metadata does not adopt the backup identity`() {
+        val fs = MemoryFs()
+        fs.file("$ROOT/slot/instance.json", instanceJson)
+        fs.file("$ROOT/slot/instance.json.bak", backupJson)
+        val catalog = InstanceCatalog(fs, "/pkg") { path ->
+            if (path == "$ROOT/slot/instance.json") null else fs.read(path)
+        }
+
+        assertNull(catalog.read("slot"))
+    }
+
+    @Test
+    fun `undecodable live metadata does not adopt the backup identity`() {
+        val fs = MemoryFs()
+        fs.file("$ROOT/slot/instance.json", "{")
+        fs.file("$ROOT/slot/instance.json.bak", backupJson)
+        val catalog = InstanceCatalog(fs, "/pkg") { fs.read(it) }
+
+        assertNull(catalog.read("slot"))
+    }
+
+    @Test
+    fun `backup identity is used only when the live file is absent`() {
+        val fs = MemoryFs()
+        fs.dir("$ROOT/slot")
+        fs.file("$ROOT/slot/instance.json.bak", backupJson)
+        val catalog = InstanceCatalog(fs, "/pkg") { fs.read(it) }
+
+        assertEquals("old", catalog.read("slot")?.externalId)
+    }
+
+    private val backupJson =
+        """{"id":"slot","name":"name","account":"","note":"","externalId":"old","createdAt":1,"updatedAt":1}"""
 
     private companion object {
         const val ROOT = "/pkg/instances"

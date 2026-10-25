@@ -2,7 +2,7 @@
 title: "构建指南"
 type: guide
 status: active
-updated: 2026-06-18
+updated: 2026-10-25
 summary: "编译、调试和安装 AppSnapshoter 开发版本"
 ---
 
@@ -28,6 +28,10 @@ summary: "编译、调试和安装 AppSnapshoter 开发版本"
 ./gradlew connectedAndroidTest   # 运行仪器测试（需设备）
 ./gradlew :provider:build        # 编译单个模块
 ```
+
+## 原生库打包
+
+`:app` 和 `:provider` 都设置了 `packaging.jniLibs.useLegacyPackaging = true`，安装后 `android:extractNativeLibs="true"`。打包和解压要 `execve` `libtar-cli.so`。`extractNativeLibs` 为 false 时这个文件留在 APK 里，`nativeLibraryDir` 是空的；`targetSdk` 36 的应用私有目录又是 `noexec`，不能把二进制拷出来再执行。所以它必须跟其他 `.so` 一起解到 `nativeLibraryDir`。
 
 ## 项目结构
 
