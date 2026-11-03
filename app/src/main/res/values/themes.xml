@@ -302,6 +302,25 @@
         <item name="shapeAppearanceOverlay">@style/ShapeAppearance.AppSnapshot.Corner.Pill</item>
     </style>
 
+    <style name="ThemeOverlay.AppSnapshot.BottomCardDialog" parent="ThemeOverlay.Material3.Dialog">
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowMinWidthMajor">100%</item>
+        <item name="android:windowMinWidthMinor">100%</item>
+        <item name="materialButtonStyle">@style/Widget.AppSnapshot.Button</item>
+    </style>
+
+    <!--
+      targetSdk 35+ 会强制 edge-to-edge，浮动对话框的 adjustResize 不再把窗口让出输入法。
+      表单单独退出这项强制，窗口才会缩到键盘上方。
+    -->
+    <style name="ThemeOverlay.AppSnapshot.BottomCardDialog.Input" parent="ThemeOverlay.AppSnapshot.BottomCardDialog">
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+        <item name="android:windowSoftInputMode">adjustResize|stateVisible</item>
+    </style>
+
     <!-- Loading Dialog Style -->
     <style name="LoadingDialogStyle" parent="ThemeOverlay.Material3.Dialog">
         <item name="android:windowBackground">@android:color/transparent</item>

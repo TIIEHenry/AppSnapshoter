@@ -22,6 +22,22 @@
     <uses-permission android:name="tiiehenry.android.app.snapshot.permission.CONTROL_INSTANCES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="mailto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="mqqapi" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="mqq" />
+        </intent>
+        <package android:name="com.tencent.mobileqq" />
+    </queries>
+
     <application
         android:name=".SnapshotApp"
         android:allowBackup="true"
@@ -66,6 +82,18 @@
             android:name=".main.settings.SettingsActivity"
             android:exported="false"
             android:parentActivityName=".main.MainActivity"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.AppSnapshot" />
+        <activity
+            android:name=".main.settings.about.AboutActivity"
+            android:exported="false"
+            android:parentActivityName=".main.settings.SettingsActivity"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.AppSnapshot" />
+        <activity
+            android:name=".main.settings.about.OpenSourceActivity"
+            android:exported="false"
+            android:parentActivityName=".main.settings.about.AboutActivity"
             android:screenOrientation="portrait"
             android:theme="@style/Theme.AppSnapshot" />
     </application>

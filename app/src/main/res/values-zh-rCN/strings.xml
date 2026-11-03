@@ -34,11 +34,44 @@
 
     <!-- 关于 -->
     <string name="about">关于</string>
-    <string name="about_description">查看应用信息和开源组件</string>
-    <string name="about_github_url">github.com/TIIEHenry/AppSnapshoter</string>
-    <string name="about_license">本项目基于 GNU General Public License v3.0 开源</string>
-    <string name="about_open_source">引用的开源组件</string>
-    <string name="about_open_source_list">libsu - topjohnwu (Apache-2.0)\nMMKV - Tencent (BSD-3-Clause)\nFastJSON2 - Alibaba (Apache-2.0)\nGlide - bumptech (BSD-2-Clause)\nKotlin Coroutines - JetBrains (Apache-2.0)\nAndroidX - Google (Apache-2.0)\nMaterial Components - Google (Apache-2.0)\nGNU Tar - FSF (GPL-3.0)\nZstandard - Facebook (BSD-3-Clause)</string>
+    <string name="about_description">开发者、社区和应用信息</string>
+    <string name="about_tagline">基于 Root，把 APK、数据目录、OBB 与媒体打成可恢复的压缩快照。</string>
+    <string name="about_section_developer">开发者</string>
+    <string name="about_section_community">社区</string>
+    <string name="about_section_app_info">应用信息</string>
+    <string name="about_developer_bio">独立开发者 · Android / 桌面</string>
+    <string name="about_email">邮箱</string>
+    <string name="about_coolapk">酷安</string>
+    <string name="about_wechat">公众号</string>
+    <string name="about_wechat_qr">公众号二维码</string>
+    <string name="about_telegram">Telegram</string>
+    <string name="about_qq_group">QQ 群聊</string>
+    <string name="about_qq_channel">QQ 频道</string>
+    <string name="about_qq_channel_qr">QQ 频道二维码</string>
+    <string name="about_source">开放源代码</string>
+    <string name="about_license_label">开源许可</string>
+    <string name="about_attributions">引用开源</string>
+    <string name="about_attributions_value">依赖与许可证</string>
+    <string name="about_attribution_meta">%1$s · %2$s</string>
+    <string name="about_copied">已复制</string>
+    <string name="about_copy_failed">复制失败</string>
+    <string name="about_copy_manual">请手动选择下面的文字并复制。</string>
+    <string name="about_link_failed">无法打开链接，已复制</string>
+    <string name="about_mail_failed">未找到邮件应用，已复制邮箱</string>
+    <string name="about_join_group_manual">未能打开 QQ，群号 %1$s 已复制</string>
+    <string name="about_row_cd">%1$s，%2$s</string>
+    <string name="about_row_link_cd">%1$s，%2$s，将在浏览器打开</string>
+    <string name="about_row_mail_cd">%1$s，%2$s，发送邮件</string>
+    <string name="about_row_copy_cd">%1$s，%2$s，复制</string>
+    <string name="about_row_qr_cd">%1$s，查看二维码</string>
+    <string name="about_row_join_cd">%1$s，%2$s，加入群聊</string>
+    <string name="about_row_page_cd">%1$s，%2$s</string>
+    <string name="about_identity_cd">%1$s，%2$s，%3$s</string>
+    <string name="about_qr_close">关闭</string>
+    <string name="about_qr_copy">复制</string>
+    <string name="about_qr_image">二维码</string>
+    <string name="about_qr_wechat_note">在微信中扫码，或搜索上面的公众号名称。</string>
+    <string name="about_qr_qq_note">用 QQ 扫码加入频道，或搜索上面的频道号。</string>
 
     <!-- 时间线 -->
     <string name="timeline">时间线</string>
@@ -459,6 +492,7 @@
     <string name="instance_account">账号</string>
     <string name="instance_note">备注</string>
     <string name="instance_edit">编辑资料</string>
+    <string name="instance_save">保存</string>
     <string name="instance_update">更新备份</string>
     <string name="instance_update_title">更新「%1$s」？</string>
     <string name="instance_update_message">用当前应用数据替换这份实例备份。普通存档不受影响。</string>
@@ -493,6 +527,8 @@
     <string name="instance_restore_failed">恢复实例失败</string>
     <string name="instance_progress_save">正在备份到实例</string>
     <string name="instance_progress_restore">正在恢复「%1$s」</string>
+    <string name="instance_progress_edit">正在保存资料</string>
+    <string name="instance_progress_delete">正在删除实例</string>
 
     <string name="external_service_title">对外实例服务</string>
     <string name="external_service_description">其他应用需在这里同意后，才能列出或切换实例。可管控全部已分组应用，或只允许白名单。</string>

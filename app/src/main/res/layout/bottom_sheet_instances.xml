@@ -9,10 +9,12 @@
         android:id="@+id/tv_title"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center"
+        android:ellipsize="end"
+        android:maxLines="1"
         android:text="@string/instance_title"
-        android:textSize="18sp"
-        android:textStyle="bold" />
+        android:textColor="?android:attr/textColorPrimary"
+        android:textFontWeight="600"
+        android:textSize="18sp" />
 
     <TextView
         android:id="@+id/tv_hint"
@@ -21,7 +23,8 @@
         android:layout_marginTop="8dp"
         android:text="@string/instance_hint"
         android:textColor="?android:attr/textColorSecondary"
-        android:textSize="13sp" />
+        android:textSize="13sp"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/tv_empty"
@@ -37,7 +40,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:nestedScrollingEnabled="false" />
+        android:nestedScrollingEnabled="true"
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbars="vertical" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_create"

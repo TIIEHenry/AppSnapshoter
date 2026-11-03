@@ -34,11 +34,44 @@
 
     <!-- About -->
     <string name="about">About</string>
-    <string name="about_description">App info and open-source components</string>
-    <string name="about_github_url">github.com/TIIEHenry/AppSnapshoter</string>
-    <string name="about_license">This project is open source under the GNU General Public License v3.0</string>
-    <string name="about_open_source">Open-source components</string>
-    <string name="about_open_source_list">libsu - topjohnwu (Apache-2.0)\nMMKV - Tencent (BSD-3-Clause)\nFastJSON2 - Alibaba (Apache-2.0)\nGlide - bumptech (BSD-2-Clause)\nKotlin Coroutines - JetBrains (Apache-2.0)\nAndroidX - Google (Apache-2.0)\nMaterial Components - Google (Apache-2.0)\nGNU Tar - FSF (GPL-3.0)\nZstandard - Facebook (BSD-3-Clause)</string>
+    <string name="about_description">Developer, community, and app info</string>
+    <string name="about_tagline">Uses root to pack APK, data, OBB, and media into a restorable snapshot.</string>
+    <string name="about_section_developer">Developer</string>
+    <string name="about_section_community">Community</string>
+    <string name="about_section_app_info">App info</string>
+    <string name="about_developer_bio">Independent developer · Android and desktop</string>
+    <string name="about_email">Email</string>
+    <string name="about_coolapk">Coolapk</string>
+    <string name="about_wechat">WeChat</string>
+    <string name="about_wechat_qr">WeChat QR code</string>
+    <string name="about_telegram">Telegram</string>
+    <string name="about_qq_group">QQ group</string>
+    <string name="about_qq_channel">QQ channel</string>
+    <string name="about_qq_channel_qr">QQ channel QR code</string>
+    <string name="about_source">Source code</string>
+    <string name="about_license_label">License</string>
+    <string name="about_attributions">Open-source notices</string>
+    <string name="about_attributions_value">Dependencies and licenses</string>
+    <string name="about_attribution_meta">%1$s · %2$s</string>
+    <string name="about_copied">Copied</string>
+    <string name="about_copy_failed">Could not copy</string>
+    <string name="about_copy_manual">Select the text below and copy it.</string>
+    <string name="about_link_failed">Could not open the link. It was copied.</string>
+    <string name="about_mail_failed">No email app found. The address was copied.</string>
+    <string name="about_join_group_manual">Could not open QQ. Group %1$s was copied.</string>
+    <string name="about_row_cd">%1$s, %2$s</string>
+    <string name="about_row_link_cd">%1$s, %2$s. Opens in the browser.</string>
+    <string name="about_row_mail_cd">%1$s, %2$s. Sends an email.</string>
+    <string name="about_row_copy_cd">%1$s, %2$s. Copy.</string>
+    <string name="about_row_qr_cd">%1$s. Shows a QR code.</string>
+    <string name="about_row_join_cd">%1$s, %2$s. Joins the group.</string>
+    <string name="about_row_page_cd">%1$s, %2$s</string>
+    <string name="about_identity_cd">%1$s, %2$s, %3$s</string>
+    <string name="about_qr_close">Close</string>
+    <string name="about_qr_copy">Copy</string>
+    <string name="about_qr_image">QR code</string>
+    <string name="about_qr_wechat_note">Scan with WeChat, or search for the account name above.</string>
+    <string name="about_qr_qq_note">Scan with QQ, or search for the channel number above.</string>
 
     <!-- Timeline -->
     <string name="timeline">Timeline</string>
@@ -459,6 +492,7 @@
     <string name="instance_account">Account</string>
     <string name="instance_note">Note</string>
     <string name="instance_edit">Edit details</string>
+    <string name="instance_save">Save</string>
     <string name="instance_update">Update backup</string>
     <string name="instance_update_title">Update %1$s?</string>
     <string name="instance_update_message">Replace this instance backup with the current app data. Regular archives are left as they are.</string>
@@ -493,6 +527,8 @@
     <string name="instance_restore_failed">Could not restore the instance</string>
     <string name="instance_progress_save">Backing up into the instance</string>
     <string name="instance_progress_restore">Restoring %1$s</string>
+    <string name="instance_progress_edit">Saving details</string>
+    <string name="instance_progress_delete">Deleting the instance</string>
 
     <string name="external_service_title">External instance service</string>
     <string name="external_service_description">Other apps can list or switch instances only after they are approved here. Manage every grouped app, or only a whitelist.</string>

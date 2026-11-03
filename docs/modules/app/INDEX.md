@@ -2,11 +2,13 @@
 title: "app 模块"
 type: module
 status: active
-updated: 2026-08-23
+updated: 2026-10-30
 summary: "UI 层 — 87 个 Kotlin 文件，24 个包，含 Activities、Fragments、ViewModels、配置管理；中性灰分组卡片主界面壳层；中英双语 i18n"
 ---
 
 # app 模块
+
+模块入口：[app](../../../app/README.md)。本页是文件清单。
 
 > 源码路径：`app/src/main/java/tiiehenry/android/app/snapshot/`
 
@@ -104,7 +106,8 @@ summary: "UI 层 — 87 个 Kotlin 文件，24 个包，含 Activities、Fragmen
 |---|------|
 | `SettingsActivity`, `SettingsAdapter` | 设置界面（独立 Activity，竖屏锁定，顶栏 + RecyclerView） |
 | `IgnoreAppsFragment`, `IgnoreAppsConfig` | 忽略应用管理 |
-| `AboutFragment` | 关于页面 |
+| `AboutActivity` | 关于页（竖屏 Activity） |
+| `OpenSourceActivity` | 引用开源 |
 
 ### `repository` — 数据仓库
 | 类 | 职责 |
@@ -142,7 +145,7 @@ ConstraintLayout (@id/coordinator)
 ```
 LinearLayout (@id/settings_root)
 ├── LinearLayout toolbar_header — MaterialToolbar (48dp)，标题「设置」，返回主界面
-└── RecyclerView — 设置项卡片（16dp 圆角、12dp 间距）；子页（忽略应用、关于）以 BottomSheet 打开
+└── RecyclerView — 设置项卡片（16dp 圆角、12dp 间距）；忽略应用以 BottomSheet 打开，关于页进入竖屏 AboutActivity
 ```
 
 Insets 与主界面一致：`toolbar_header` 顶栏避让状态栏，`settings_root` 避让导航栏。详见 [`ui-shell.md`](../../guides/getting-started/ui-shell.md#设置页壳层)。
@@ -181,7 +184,7 @@ Insets 与主界面一致：`toolbar_header` 顶栏避让状态栏，`settings_r
 | `res/values-zh-rCN/strings.xml` | 显式简体中文 |
 | `res/values-en/strings.xml` | 英文 |
 
-约 **320** 条字符串，覆盖全部用户界面（存档/恢复、分组批量操作、应用与分组配置、时间线、应用 Tab 筛选、设置、进度对话框、菜单与 `contentDescription`）。新增文案须同步更新三份 locale 文件。详见 [`i18n 指南`](../../guides/getting-started/i18n.md)。
+约覆盖存档、恢复、分组、时间线、应用 Tab、设置和关于页行标题。三份 `strings.xml` 的 key 必须对应。不随语言变化的关于页渠道值写在 `AboutContent.kt`。详见 [`i18n 指南`](../../guides/getting-started/i18n.md)。
 
 ## 技术栈
 

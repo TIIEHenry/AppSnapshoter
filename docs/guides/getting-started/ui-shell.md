@@ -2,7 +2,7 @@
 title: "主界面壳层"
 type: guide
 status: active
-updated: 2026-10-25
+updated: 2026-10-30
 summary: "MainActivity / SettingsActivity 顶栏、底栏、竖屏锁定、可折叠搜索与内容区布局说明"
 ---
 
@@ -86,7 +86,7 @@ ConstraintLayout (@id/coordinator)
 | 收起 | 点击行内 ✕（存档为顶栏关闭图标）；过滤词保留，图标在有过滤时变主题色 |
 | 动画 | `CollapsibleSearchController`（`ImageView`）+ `AutoTransition`（180ms）；应用 Tab 动画容器为 `apps_filter_header`；存档为 Fragment 根 `LinearLayout` |
 | 样式 | `Widget.AppSnapshot.SearchField` |
-| 水平间距 | 左 `@dimen/filter_horizontal_padding`（12dp）；右 `@dimen/filter_section_inset_end`（8dp） |
+| 水平间距 | 存档搜索框，以及应用 Tab、选应用筛选头：左 `filter_horizontal_padding`（12dp），右 `filter_section_inset_end`（8dp）。时间线搜索框左右都是 12dp。忽略应用 BottomSheet 根布局四边都是 12dp |
 
 实现：`CollapsibleSearchController`；应用列表通过 `AppsListComponent` 回调 `getSearchFieldBinding` / `getSearchToggle` / `getSearchTransitionHost` 接入。存档 Tab 见 [存档 Tab 搜索](../../systems/snapshot/ARCHIVE_SEARCH.md)。
 
@@ -143,7 +143,7 @@ LinearLayout (@id/settings_root)
 | 顶栏 | 与主界面同款 `MaterialToolbar`（48dp），背景 `@color/background`、无分割线；`setSupportActionBar` + `setDisplayHomeAsUpEnabled` 返回主界面 |
 | 列表 | 页面底 `@color/background`；`item_setting` 为 `round_white_background` 16dp 圆角卡片，行内 16/12dp，标题 16sp medium、说明 13sp 次要色 |
 | Insets | `toolbar_header` 处理状态栏；`settings_root` 处理导航栏 bottom padding |
-| 子页 | `IgnoreAppsFragment`、`AboutFragment` 以 BottomSheet 展示 |
+| 子页 | 忽略应用是 `IgnoreAppsFragment` BottomSheet；关于页是竖屏 `AboutActivity` |
 
 ## 相关文件
 

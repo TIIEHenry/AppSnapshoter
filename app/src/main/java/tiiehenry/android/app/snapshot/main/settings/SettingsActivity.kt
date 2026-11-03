@@ -1,5 +1,6 @@
 package tiiehenry.android.app.snapshot.main.settings
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -13,6 +14,7 @@ import androidx.core.view.updatePadding
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import tiiehenry.android.app.snapshot.R
+import tiiehenry.android.app.snapshot.main.settings.about.AboutActivity
 import tiiehenry.android.app.snapshot.databinding.ActivitySettingsBinding
 import tiiehenry.android.app.snapshot.external.ExternalAccessFragment
 import tiiehenry.android.app.snapshot.databinding.ItemSettingBinding
@@ -101,7 +103,7 @@ class SettingsActivity : AppCompatActivity() {
                 title = getString(R.string.about),
                 description = getString(R.string.about_description),
                 onClick = {
-                    AboutFragment().show(supportFragmentManager, "about")
+                    startActivity(Intent(this, AboutActivity::class.java))
                 }
             )
         )
