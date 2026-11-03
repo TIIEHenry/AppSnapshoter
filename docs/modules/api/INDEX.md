@@ -8,6 +8,8 @@ summary: "AIDL 接口 + Java/Kotlin 接口契约，7 个 AIDL + 19 个源文件"
 
 # api 模块
 
+模块入口：[api](../../../api/README.md)。本页是文件清单。
+
 > 源码路径：`api/src/main/aidl/` 和 `api/src/main/java/`
 
 ## 概述
@@ -38,7 +40,7 @@ summary: "AIDL 接口 + Java/Kotlin 接口契约，7 个 AIDL + 19 个源文件"
 | `FileSystemProvider.java` | IFileSystem 的抽象 Provider |
 | `AppManagerProvider.java` | IAppManager 的抽象 Provider |
 | `Providers.java` | 集中 Provider 管理，处理 Root 服务绑定 |
-| `IServiceClient.java` | 服务客户端接口 |
+| `IServiceClient.java` | 绑定客户端基类（不是纯接口）：单线程执行绑定，处理连接、断开和 binder death |
 | `IServiceRemoteObserver.java` | 远程服务观察者 |
 
 ## 数据类
@@ -56,9 +58,10 @@ summary: "AIDL 接口 + Java/Kotlin 接口契约，7 个 AIDL + 19 个源文件"
 
 ## 设计约束
 
-- Java 接口（非 Kotlin）：AIDL 兼容性要求
-- 命名空间：`tiiehenry.android.snapshot.api`（接口）、`tiiehenry.android.snapshot.app`（AIDL 数据）
-- 无任何实现类或 Android 框架依赖
+- `IPackageManager`、`IPermissionManager`、`IFileSystem` 和 AIDL 只放接口与数据类，不写 Root 业务实现。
+- `IServiceClient`、`Providers` 放在本模块，包含绑定实现，并依赖 Android framework。
+- 会改系统状态的调用返回 `boolean`，失败不再用 `void` 吞掉。目前包括 `forceStopPackage`、`suspendPackage`、`unsuspendPackage`、`setAppPermission`、`setAppPermissions`、`setOpsMode`、`resetAppOps`。
+- `IFileSystem.extractTarFromFd(ParcelFileDescriptor, String)` 从已经打开的描述符解压 tar。调用方保留自己的那份描述符。
 
 ## 混合 AIDL/纯接口设计
 

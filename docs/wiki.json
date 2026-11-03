@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "project_name": "AppSnapshoter",
+  "archive_root": "archive",
+  "roots": [
+    {"path": "docs", "role": "knowledge"},
+    {"path": "dev", "role": "process"},
+    {"path": "archive", "role": "archive"},
+    {"path": "dev/roadmap/archive", "role": "archive"}
+  ],
+  "modules": [
+    {"name": "app", "path": "app", "entry": "app/README.md"},
+    {"name": "instance-sdk", "path": "instance-sdk", "entry": "instance-sdk/README.md"},
+    {"name": "api", "path": "api", "entry": "api/README.md"},
+    {"name": "provider", "path": "provider", "entry": "provider/README.md"},
+    {"name": "hiddenapi", "path": "hiddenapi", "entry": "hiddenapi/README.md"},
+    {"name": "systemapi", "path": "systemapi", "entry": "systemapi/README.md"},
+    {"name": "io-nativefs", "path": "io-nativefs", "entry": "io-nativefs/README.md"},
+    {"name": "io-tar", "path": "io-tar", "entry": "io-tar/README.md"},
+    {"name": "io-zstd", "path": "io-zstd", "entry": "io-zstd/README.md"}
+  ],
+  "entrypoints": [
+    "README.md",
+    "AGENTS.md",
+    "docs/INDEX.md",
+    "dev/INDEX.md"
+  ],
+  "pages": [
+    {"path": "AGENTS.md", "role": "entry", "max_chars": 12000},
+    {"path": "docs/INDEX.md", "role": "entry", "max_chars": 8000},
+    {"path": "dev/INDEX.md", "role": "entry", "max_chars": 5000},
+    {"path": "app/README.md", "role": "entry", "max_chars": 4000},
+    {"path": "instance-sdk/README.md", "role": "entry", "max_chars": 4000},
+    {"path": "api/README.md", "role": "entry", "max_chars": 4000},
+    {"path": "provider/README.md", "role": "entry", "max_chars": 4000},
+    {"path": "hiddenapi/README.md", "role": "entry", "max_chars": 4000},
+    {"path": "systemapi/README.md", "role": "entry", "max_chars": 4000},
+    {"path": "io-nativefs/README.md", "role": "entry", "max_chars": 4000},
+    {"path": "io-tar/README.md", "role": "entry", "max_chars": 4000},
+    {"path": "io-zstd/README.md", "role": "entry", "max_chars": 4000}
+  ],
+  "exclude": [
+    ".git/**",
+    "**/.gradle/**",
+    "**/.cxx/**",
+    "**/build/**",
+    "**/__pycache__/**"
+  ],
+  "dir_budgets": {
+    "dev/plans": 30,
+    "dev/inbox/*": 30,
+    "dev/reviews/*": 40
+  },
+  "requirements": {
+    "files": ["docs/requirements/*.md"],
+    "tests": ["**/src/test/**/*.kt", "**/src/androidTest/**/*.kt"]
+  },
+  "remind": {
+    "watch": [
+      {
+        "name": "app",
+        "code": ["app/src/main/*"],
+        "docs": [
+          "app/README.md",
+          "docs/modules/app/*",
+          "docs/systems/*",
+          "docs/guides/*",
+          "docs/architecture/overview.md"
+        ]
+      },
+      {
+        "name": "provider",
+        "code": ["provider/src/main/*"],
+        "docs": [
+          "provider/README.md",
+          "docs/modules/provider/*",
+          "docs/architecture/*",
+          "docs/decisions/*",
+          "docs/systems/snapshot/*",
+          "docs/systems/compression/*"
+        ]
+      },
+      {
+        "name": "api",
+        "code": ["api/src/main/*"],
+        "docs": ["api/README.md", "docs/modules/api/*", "docs/architecture/root-service.md"]
+      },
+      {
+        "name": "native",
+        "code": ["io-tar/src/main/*", "io-zstd/src/main/*", "io-nativefs/src/main/*"],
+        "docs": [
+          "io-tar/README.md",
+          "io-zstd/README.md",
+          "io-nativefs/README.md",
+          "docs/modules/io-tar/*",
+          "docs/modules/io-zstd/*",
+          "docs/modules/io-nativefs/*",
+          "docs/architecture/compression-pipeline.md",
+          "docs/systems/compression/*"
+        ]
+      },
+      {
+        "name": "hiddenapi",
+        "code": ["hiddenapi/src/main/*"],
+        "docs": ["hiddenapi/README.md", "docs/modules/hiddenapi/*"]
+      },
+      {
+        "name": "systemapi",
+        "code": ["systemapi/src/main/*"],
+        "docs": ["systemapi/README.md", "docs/modules/systemapi/*"]
+      },
+      {
+        "name": "instance-sdk",
+        "code": ["instance-sdk/src/main/*"],
+        "docs": ["instance-sdk/README.md", "docs/systems/snapshot/INSTANCE.md"]
+      }
+    ],
+    "threshold": {"commits": 10, "lines": 300},
+    "block_at": {"commits": 30},
+    "ask_user": ["DESIGN.md", "docs/requirements/*", "docs/decisions/*"]
+  },
+  "verify": {
+    "commands": [
+      {
+        "name": "check",
+        "run": ["python3", "scripts/wiki/wiki.py", "check", "--root", "."],
+        "summary_lines": 1,
+        "summary_from": "start"
+      },
+      {
+        "name": "unit-tests",
+        "run": ["./gradlew", "test"],
+        "timeout": 1800,
+        "summary_lines": 2,
+        "summary_from": "end"
+      }
+    ]
+  }
+}

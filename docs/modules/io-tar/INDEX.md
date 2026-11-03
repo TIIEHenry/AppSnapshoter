@@ -8,6 +8,8 @@ summary: "JNI TAR 归档，内嵌 GNU tar，子进程 exec 已解压的 libtar-c
 
 # io-tar 模块
 
+模块入口：[io-tar](../../../io-tar/README.md)。本页是文件清单。
+
 > 源码路径：`io-tar/src/main/kotlin/` 和 `io-tar/src/main/jni/`
 
 ## 概述

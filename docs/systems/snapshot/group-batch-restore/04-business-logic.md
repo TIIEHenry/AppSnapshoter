@@ -30,7 +30,7 @@ enum class ArchivePickStrategy {
 }
 ```
 
-> `RestoreStrategy`（`NEWEST_FIRST` / `OLDEST_FIRST`）保留给时间线；Group 使用 `ArchivePickStrategy`。新/旧选取逻辑统一放入 `ArchiveResolver`（见 [附录 §A.4](../07-appendix.md#a4-archiveresolver共享快照选取)），`TimelineRepository.resolveArchive` 改为薄包装。
+> `RestoreStrategy`（`NEWEST_FIRST` / `OLDEST_FIRST`）保留给时间线；Group 使用 `ArchivePickStrategy`。新/旧选取逻辑统一放入 `ArchiveResolver`（见 [附录 §A.4](07-appendix.md#a4-archiveresolver共享快照选取)），`TimelineRepository.resolveArchive` 改为薄包装。
 
 ---
 
@@ -286,7 +286,7 @@ class GroupBatchRestorer(
 }
 ```
 
-结构 **逐项对照** `TimelineBatchOperator.batchRestore`（详见 [附录 §A.1](../07-appendix.md#a1-与-timelinebatchoperator-的对照)）。
+结构 **逐项对照** `TimelineBatchOperator.batchRestore`（详见 [附录 §A.1](07-appendix.md#a1-与-timelinebatchoperator-的对照)）。
 
 ---
 
@@ -303,7 +303,7 @@ class GroupBatchRestorer(
 
 ## 4.8 单应用恢复集成
 
-通过 `RestoreRecordWriter.onRestoreSuccess(archivedApp, archiveItem)` 在 `ArchiveRestorer` 成功路径统一写入（见 [附录 §A.2](../07-appendix.md#a2-restorerecord-写入点)）。
+通过 `RestoreRecordWriter.onRestoreSuccess(archivedApp, archiveItem)` 在 `ArchiveRestorer` 成功路径统一写入（见 [附录 §A.2](07-appendix.md#a2-restorerecord-写入点)）。
 
 `ArchivedApp` 已持有 `group: SnapGroup`，无需额外传 groupId。
 

@@ -8,10 +8,11 @@ summary: "Phase A 已落地：锁内工作集 + 再投影只发 archiveList；�
 
 # 分组集折展性能实施计划
 
+状态：已完成。
+
 > 阶段：Phase A（已落地）；Phase B **out of scope**  
-> 状态：implemented  
 > 审查：Grok 第三轮 **Approve**  
-> 关联：[方案](../../docs/systems/snapshot/group-set-expand-perf.md) · [分组集设计](../../docs/systems/snapshot/GROUP_SET.md)
+> 关联：[方案](../../../docs/systems/snapshot/group-set-expand-perf.md) · [分组集设计](../../../docs/systems/snapshot/GROUP_SET.md)
 
 ## 目标
 

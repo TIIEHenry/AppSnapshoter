@@ -8,9 +8,10 @@ summary: "Phase 1 已落地：repository 守卫、Guard、move、Setting 开关�
 
 # 分组应用归属与移动实施计划
 
+状态：已完成。
+
 > 阶段：Phase 1 MVP  
-> 状态：implemented（Phase 1）  
-> 关联：[分组应用归属与移动 v1.2](../../docs/systems/snapshot/GROUP_MEMBERSHIP.md)
+> 关联：[分组应用归属与移动 v1.2](../../../docs/systems/snapshot/GROUP_MEMBERSHIP.md)
 
 ## 目标
 

@@ -38,8 +38,7 @@ sequenceDiagram
 `SnapshotApp.onCreate()` 中：
 1. MMKV 初始化
 2. 创建 `ProvidersImpl` 实例
-3. `bindRootService()` 同时绑定两个 Root 服务
-4. Root 检查通过后服务可用
+3. 确认 `Shell.getShell().isRoot` 为真后，才调用 `bindRootService()`，同时绑定两个 Root 服务
 
 ## 双 Root 服务设计
 
@@ -60,7 +59,7 @@ SnapshotRootService.Impl
 └── FileSystemHandler           (文件操作、tar、chown、md5)
 ```
 
-每个 Handler 运行在 Root 进程，使用 Android 隐藏 API（`PackageManagerHidden`、`UserManagerHidden`、`AppOpsManagerHidden`、`ActivityManagerHidden`）。
+四个 Handler 都在 Root 进程里创建。应用管理和权限 Handler 使用上面列出的隐藏 API。SSAID Handler 读写 `settings_ssaid.xml`。文件系统 Handler 不调用这四个 Hidden 类。
 
 ### FileSystemManagerRootService（文件 I/O 服务）
 
@@ -74,9 +73,9 @@ SnapshotRootService.Impl
 App 进程（客户端）
 ─────────────────
 ProvidersImpl                    ← 实现 Providers 接口，服务入口
-  ├─ SnapShotRootServiceClient   ← 主服务客户端 Binder（单例 per 包）
+  ├─ SnapShotRootServiceClient   ← 继承 api 里的 IServiceClient
   ├─ AppManagerImpl              ← 实现 IPackageManager + IPermissionManager
-  │     所有方法通过 runBlocking 桥接协程，调用 rootServiceClient.client!!
+  │     未连接时抛 IllegalStateException；异常由 safeCall 换成默认值，方法返回的 false 原样传出
   ├─ FileSystemProviderImpl      ← 绑定 FileSystemManagerRootService
   │     └─ FileSystemImpl        ← 实现 IFileSystem
   │           ├─ 普通操作 → libsu-nio FileSystemManager
@@ -87,6 +86,8 @@ ProvidersImpl                    ← 实现 Providers 接口，服务入口
         └─ TarCompressor / TarDecompressor
 ```
 
+`IServiceClient` 放在 `api` 模块。`fetchRemote` 只能在主线程调用，返回 `CompletableFuture`。`waitFetch` 只能在工作线程调用，最多等待 `BIND_TIMEOUT`（15 秒）。每次新的绑定或 `unbindService` 都会增加 `bindGeneration`；晚到的连接、断开和 binder death 若代际不一致就丢弃，避免旧连接覆盖新客户端。`waitFetch` 超时后若缓存里的 binder 仍可用，仍返回该客户端。
+
 ## 接口设计
 
 ### AIDL 接口（跨进程，异步）
@@ -94,9 +95,9 @@ ProvidersImpl                    ← 实现 Providers 接口，服务入口
 | 接口 | 方法数 | 域 |
 |------|--------|-----|
 | `ISnapShotRootService` | 30+ | 全部 Root 操作 |
-| `IFileCompressor` | 4 | 压缩/解压（异步回调） |
-| `ICompressCallback` | 3 | 进度回调 |
-| `ITaskHandler` | 3 | 任务控制 |
+| `IFileCompressor` | 7 | 压缩/解压（异步回调） |
+| `ICompressCallback` | 4 | `onStart`、`onProgress`、`onDone`、`onError` |
+| `ITaskHandler` | 4 | `id`、`state`、`start`、`cancel` |
 
 ### 纯 Java 接口（进程内，同步）
 
@@ -118,15 +119,15 @@ ProvidersImpl                    ← 实现 Providers 接口，服务入口
 ## 安全隔离
 
 - Root 进程崩溃不影响 UI 进程
-- AIDL 接口仅暴露必要操作，无任意命令执行
-- `ParcelFileDescriptor` 传输文件数据，避免路径注入
+- AIDL 只暴露已声明的操作。`callTarCli` 把参数交给 `libtar-cli.so`
+- 压缩和解压的字节流用 `ParcelFileDescriptor` 传递。仍有方法接收路径，见 [安全](cross-cutting/security.md)
 - Handler 模式隔离各领域，互不影响
 
 ## 相关模块
 
 | 模块 | 职责 |
 |------|------|
-| [`api`](../modules/api/INDEX.md) | 接口定义（AIDL + 纯 Java） |
+| [`api`](../modules/api/INDEX.md) | 契约，以及 `IServiceClient` 绑定客户端 |
 | [`provider`](../modules/provider/INDEX.md) | 双 Root 服务实现 |
 | [`hiddenapi`](../modules/hiddenapi/INDEX.md) | 隐藏 API 访问 |
 | [`systemapi`](../modules/systemapi/INDEX.md) | 系统类桩（SSAID SettingsState 等） |

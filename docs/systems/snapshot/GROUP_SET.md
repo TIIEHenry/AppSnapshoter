@@ -208,7 +208,7 @@ Singular 已把该问题收成标准 picker 协议，本功能**按该协议精�
 
 核心循环与 Singular `PICKER` 相同：
 
-1. 锚点 `OnTouchListener` **消费**整次 pointer session（`ACTION_DOWN` 起返回 `true`），并 `requestDisallowInterceptTouchEvent(true)`，防止底栏父级抢走后续 MOVE。
+1. 锚点 `OnTouchListener` 从 `ACTION_DOWN` 起返回 `true`，消费这次触摸。`requestDisallowInterceptTouchEvent(true)` 在菜单弹出后，以及拖选进入 `pickerMode` 时才调用。
 2. Session 用 `event.rawX/rawY` 映射到 popup 列表：`RecyclerView.getLocationOnScreen` → `findChildViewUnder` → 高亮行（`updateHover`）。
 3. 移动超过 `ViewConfiguration.scaledTouchSlop` 进入 **pickerMode**；`ACTION_UP` 时 `commitSelection`，命中行则回调并 dismiss；未过 slop 的 UP **保持 popup 打开**，供松手后点行（tap 路径）。
 4. 空列表不 `show`。Hover / commit 只命中可点行。
@@ -258,7 +258,7 @@ DOWN 存档 Tab（不 show）
 | 事件 | 折叠 | 滚动目标 | 消费时机 |
 |------|------|----------|----------|
 | `navigateToGroupSet(setId)` | **不改** | `SetHeader` 顶到可见区顶部 | 见下方 commit |
-| `navigateToGroup(groupId)` | 若所属集折叠：repository `setGroupSetCollapsed(false)` 并投影 | 对应 `GroupCard` | 见下方 commit |
+| `navigateToGroup(groupId)` | 锁内把该分组和所属集的 `isCollapsed` 都写成展开后再投影 | 对应 `GroupCard` | 见下方 commit |
 
 **消费钉死在 `ListAdapter` commit**：
 
@@ -473,7 +473,7 @@ group ∈ set  当且仅当
 
 | 规则 | 处理 |
 |------|------|
-| 以 `.` 开头 | 忽略（`.stfolder`、`.nomedia`） |
+| 以 `.` 开头 | 仍登记为分组，除非名字像包名且没有 `group.json`。只跳过 `.`、`..` 和普通文件 |
 | 文件 | 忽略（含 `groupset.json`） |
 | 子目录名像包名（含 `.`）且 **没有** `group.json` | **跳过**，视为误放在集根下的应用目录；可汇总进 Toast |
 | 其它非隐藏子目录（含空目录、已有 `group.json`） | 视为分组 |
@@ -489,7 +489,7 @@ group ∈ set  当且仅当
 
 ```mermaid
 sequenceDiagram
-    participant UI as AddGroupSetBottomSheet
+    participant UI as AddGroupBottomSheet
     participant VM as SnapshotViewModel
     participant Repo as AppDataRepository
     participant FS as IFileSystem
@@ -558,7 +558,7 @@ for root in archiveRoots:
 
 `orderGroups`：按 `groupset.json.groupOrder` 的 basename 排当前成员；未出现的 basename 追加在末尾。
 
-`GroupsAdapter` 改为 `ListAdapter<ArchiveListItem>`，只观察 `archiveList`。`GroupCard` 绑定逻辑从现有 `GroupViewHolder` 迁出复用。
+`GroupsAdapter` 改为 `ListAdapter<ArchiveListItem>`。`LauncherFragment` 观察 `displayedArchiveList`：无查询时等于 `archiveList`，有查询时是筛选结果。`GroupCard` 绑定逻辑从现有 `GroupViewHolder` 迁出复用。
 
 DiffUtil：`SetHeader` 以 `set.id` 为 identity；`GroupCard` 以 `group.id` 为 identity。折叠只是移除/插入该块内的 `GroupCard`，不要用 payload 改 visibility 去「藏」卡片。
 
@@ -600,7 +600,7 @@ DiffUtil：`SetHeader` 以 `set.id` 为 identity；`GroupCard` 以 `group.id` �
 | `main/launch/groupset/GroupSetStickyHeader.kt` | 新增 | 滚动时钉住当前集 Header，下一块顶上来时推走 |
 | `ui/widget/MaxHeightRecyclerView.kt` | 新增 | 组内网格超过 3 行封顶自滚；顶/底渐隐；竖滑交接 |
 | `res/layout/item_group_set.xml` | 新增 | SetHeader |
-| `main/launch/addgroup/AddGroupSetBottomSheet.kt` | 新增 | 名称 + 路径 |
+| `main/launch/addgroup/AddGroupBottomSheet.kt` | 共用 | 分段开关切换分组 / 分组集；分组集隐藏 userId，确认后 `addGroupSet` |
 | `res/layout/bottom_sheet_add_group_set.xml` | 新增 | — |
 | `main/launch/groupset/GroupSetSettingFragment.kt` | 新增 | 设置 + 删除三档 |
 | `main/launch/groupsort/GroupSortBottomSheet.kt` | 修改 | 两级；只写 `archiveRoots` / basename `groupOrder`；禁止改写 `groups` 集合 |
@@ -668,7 +668,7 @@ UI：添加集、折叠成块、在集内添加分组、排序两级、时间线
 
 ## 实施计划
 
-详细任务见 [dev/plans/2026-08-group-set.md](../../../dev/plans/2026-08-group-set.md)。
+详细任务见 [dev/plans/2026-08-group-set.md](../../../archive/dev/plans/2026-08-group-set.md)。
 
 ### Phase 1 — 模型与扫描（无完整 UI）
 
@@ -680,9 +680,9 @@ UI：添加集、折叠成块、在集内添加分组、排序两级、时间线
 
 ### Phase 2 — 存档 UI
 
-- [x] `GroupsAdapter` 只吃 `ArchiveListItem`；`LauncherFragment` 只观察 `archiveList`
+- [x] `GroupsAdapter` 只吃 `ArchiveListItem`；`LauncherFragment` 观察 `displayedArchiveList`
 - [x] SetHeader：折叠、刷新、设置；空集「在此添加分组」预填路径
-- [x] 添加类型选择 + `AddGroupSetBottomSheet`；空 SnapGroup 升级为集
+- [x] 添加类型选择在 `AddGroupBottomSheet`；空 SnapGroup 升级为集
 - [x] 默认折叠；连续块不变量
 - [x] 三份 `group_set_*` 字符串
 
@@ -717,5 +717,5 @@ UI：添加集、折叠成块、在集内添加分组、排序两级、时间线
 - [存档 Tab 搜索](ARCHIVE_SEARCH.md) — 筛选形状只经 `displayedArchiveList`，不改 `archiveList` / 不写折叠换命中
 - [主界面壳层](../../guides/getting-started/ui-shell.md) — 存档 Tab 为 `LauncherFragment`；底栏长按快跳挂在 `bottom_nav_archive`
 - 拖选协议参考（另一仓库）：`/home/clarence/Projects/Agents/Singular/android/ui/shared/.../popup/PopupPickerTouchSession.kt`、`AnchoredActionListPopup.kt`；规范 `docs/architecture/ui-interaction/popup/README.md` §6.1
-- [应用 Tab Item 长按 Popup](APPS_TAB_ITEM_POPUP.md) — 「独立组」= `GroupCard.setId == null`；应用 Tab 加入 v1 只认这类组
+- [应用 Tab Item 长按 Popup](APPS_TAB_ITEM_POPUP.md) — 「独立组」= `GroupCard.setId == null`；「加入」候选含独立组和集内组，集内组显示为 `集名 / 组名`
 - [术语表](../../glossary.md)

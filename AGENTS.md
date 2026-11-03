@@ -1,83 +1,38 @@
-# AGENTS.md
+# AppSnapshoter 开发约束
 
-This file provides guidance to AI agents when working with code in this repository.
+Root 权限下的 Android 备份/恢复应用：把 APK、数据目录、OBB、媒体打成压缩快照。界面是 MVVM，用 ViewBinding / DataBinding，不引入 Compose。Root 能力经 AIDL 与 libsu 提供，TAR / ZSTD 在 JNI 里完成。
 
-## Project Overview
-
-AppSnapshoter is a root-required Android backup/restore app that creates compressed snapshots of app data (APK, data dirs, OBB, media). It uses MVVM with ViewBinding/DataBinding (no Compose), communicates with root services via AIDL + libsu, and uses native JNI for TAR/ZSTD compression.
-
-## Build Commands
+构建：Gradle 9.2.1、AGP 9.0.0、Kotlin 2.3.0、Java 21、compileSdk 36、minSdk 28，NDK 25.2.9519653，CMake 3.22.1。
 
 ```bash
-./gradlew assembleDebug          # Build debug APK
-./gradlew assembleRelease        # Build release APK
-./gradlew :app:installDebug      # Install debug on connected device
-./gradlew test                   # Run unit tests
-./gradlew connectedAndroidTest   # Run instrumented tests (needs device)
-./gradlew :provider:build        # Build a single module
+./gradlew assembleDebug
+./gradlew assembleRelease
+./gradlew :app:installDebug
+./gradlew test
+./gradlew connectedAndroidTest
+./gradlew :provider:build
 ```
 
-Build uses Gradle 9.2.1, AGP 9.0.0, Kotlin 2.3.0, Java 21, compileSdk 36, minSdk 28. NDK 25.2.9519653 with CMake 3.22.1 for native builds.
+`connectedAndroidTest` 需要设备。文档和单元测试的统一入口是 `python3 scripts/wiki/wiki.py verify --root .`，命令只登记在 `docs/wiki.json` 的 `verify` 里。
 
-## Module Architecture
+## 必须直接遵守的规则
 
-```
-app → api, hiddenapi, provider
-provider → api, hiddenapi, systemapi, io-nativefs, io-tar, io-zstd
-```
+- 模块依赖：`app` 依赖 `api`、`hiddenapi`、`provider`；`provider` 依赖 `api`、`hiddenapi`、`systemapi`、`io-nativefs`、`io-tar`、`io-zstd`。`instance-sdk` 只放对外 AIDL。`:app` 与 `:provider` 的新代码用 Kotlin；`api` 里的 Java 接口是为了 AIDL，保持接口和数据类，不写实现。
+- 界面不直接做 Root 操作，只通过 `Providers`。启动顺序：`SnapshotApp.onCreate()` 初始化 MMKV，创建 `ProvidersImpl`，确认 `Shell.getShell().isRoot`，再 `bindRootService()`。`IAppManager` 与 `IFileSystem` 是进程内普通接口；`IFileCompressor` 用 AIDL，因为需要 `ICompressCallback` 和可取消的 `ITaskHandler`。
+- 不要给 `SnapshotViewModel` 的数据加载使用 `viewModelScope`。这个 ViewModel 由 `SnapshotApp` 直接创建并经 `SingletonViewModelFactory` 暴露，Activity 的 `onCleared()` 会取消 `viewModelScope`，单例本身还在。`loadGroups`、`addGroup`、`deleteGroup`、`addAppsToGroup` 跑在 `AppDataRepository` 的进程级 `CoroutineScope`（`SupervisorJob` + `Dispatchers.IO`）上，并用 `loadGroupsMutex` 串行重载。
+- 应用目录是否在加载，只看 `AppDataRepository.isAppsLoading` 和 `isAppsCatalogLoaded`（经 `SnapshotViewModel` 暴露）。初始 `appsList` 是空 Map，这不是已加载。`AppsListComponent` 在 `!catalogLoaded || isAppsLoading || isLocalProcessing` 时显示进度，不要用 `appsList` 的发射去关进度条。页面可见时，若一次拉取后目录仍未加载，按 `AppsCatalogUi.MAX_VISIBLE_ATTEMPTS` 退避重试。`fileSystem` 和 `users` 在 IO 线程取得。`loadApps()` 只刷新已安装目录；`loadData()` 仍是先分组再应用。
+- `MainActivity` 与 `SettingsActivity` 锁定竖屏。底栏顺序是「存档 | 时间线 | 应用」。改主界面尺寸、搜索行、标签 Chip 或底栏留白时读 [界面壳](docs/guides/getting-started/ui-shell.md)，不要把 dp 再抄进本文件。
+- `:app` 里用户可见文案放 `res/values/strings.xml`（默认中文），并同步 `values-zh-rCN` 与 `values-en`。XML 用 `@string/`，Kotlin 用 `getString()`。`Log`、`tools:text` 和 `provider` 的技术异常不翻译。见 [国际化](docs/guides/getting-started/i18n.md)。
+- `docs/` 是当前需求、原则和设计；`dev/` 是计划、审查和待处理项；`archive/` 是已结束的过程或整篇失效的文档。历史按任务检索，不把归档正文当成当前规则。日常搜索用 `.ignore` 排除这两个历史根；`grep -R` 不读 `.ignore`，常规查询加 `--exclude-dir=archive`。
+- 同一主题若 [现行权威表](docs/current-sources.md) 有一行，只读权威列。
+- 新建文档路径不得含空格、`#`、`%` 或括号。复制模板后改成具体主题名。状态写在标题下第一行，不写进文件名。新建前运行 `python3 scripts/wiki/wiki.py check-new <路径> --root .`。
+- 整页归档用 `python3 scripts/wiki/wiki.py archive <路径> --root .` 预览，再加 `--apply --expect <plan_sha256>` 执行。不要手工搬文件改链接。新归档进入根 `archive/`，不要再放进 `dev/roadmap/archive/`。
+- 状态行、核对行、需求条目、审查问题和待处理项的写法以 `scripts/wiki/formats.md` 为准。配置和规则名在 `scripts/wiki/reference.md` 里按名称搜索，不整篇读。
+- 核对人、作者、负责人和签收人写成 `human:<名字>` 或 `agent:<名字>`。Agent 只能写 `agent:`。提交里新增 `human:` 会出现 `[user]` 提醒。
+- 一次审查放在 `dev/reviews/<开始日期>-<主题>/`，一路一个文件，一条问题一个小节。核对、方案和签收写在问题小节里。能写进已有文件的一节，就不要新建文件。
+- 技能或工具生成的计划、报告和草稿放进 `dev/`，不能留在 `docs/`。拿不准放哪、要不要做的事项，一条一个文件写进 `dev/inbox/<类型>/<主题>.md`，写明状态、观察和去向；处理完改为「已完成」再归档。
+- 新功能和行为变化在同一次改动里写需求条目。设计写「对应需求：」，计划写「覆盖需求：」，测试说明里写验收编号。普通修复引用已有编号。推翻已采用的决定时，补决策记录，并改掉仍写旧结论的现行文档。
+- 开始任务时运行 `python3 scripts/wiki/wiki.py remind --root .`。看到 `[agent]` 就更新对应文档，或在提交信息最后一段写 `Docs-Reviewed: <名称> <理由>`。看到 `[user]`，除非用户已经要求这项修改，否则先向用户确认。不得用 `--no-verify` 跳过钩子。每个 clone 需要一次 `git config core.hooksPath scripts/wiki/hooks`；仓库里有钩子脚本不等于当前副本已经启用。
+- 只暂存本次相关文件，不还原其他人或其他 Agent 的未提交改动。占位实现要写明原因、影响和清理时机。
 
-| Module | Purpose |
-|--------|---------|
-| `:app` | UI layer — Activities, Fragments, ViewModels, config |
-| `:api` | Contracts — AIDL interfaces + plain Java interfaces (`IAppManager`, `IFileSystem`) |
-| `:provider` | Root service implementation — `ProvidersImpl`, `AppManagerImpl`, `FileSystemProviderImpl` |
-| `:hiddenapi` | Reflection-based access to hidden Android APIs via Rikka Refine |
-| `:systemapi` | Stubs for Android framework internal classes |
-| `:io-nativefs` | JNI/C++ native filesystem operations |
-| `:io-tar` | JNI/C GNU tar archive read/write |
-| `:io-zstd` | JNI/C ZSTD compression (bundled zstd-jni) |
-
-## Key Architectural Patterns
-
-**Root service IPC**: `api` module defines contracts, `provider` implements them via libsu. The app module accesses root services through the `Providers` interface — never touches root internals directly. Boot sequence: `SnapshotApp.onCreate()` → MMKV init → `ProvidersImpl` creation → `Shell.getShell().isRoot` check → `bindRootService()`.
-
-**Hybrid AIDL/plain interfaces**: Core app management (`IAppManager`) and filesystem ops (`IFileSystem`) use plain Java interfaces compiled in-process. The compression pipeline (`IFileCompressor`) uses AIDL because it needs async callbacks (`ICompressCallback`) and cancellable tasks (`ITaskHandler`).
-
-**Compression pipeline**: App data → `IFileSystem.createTarArchive()` (JNI tar) → `IFileCompressor.compress()` (zstd) → `.tar.zst`. Supports streaming via FIFO pipes (`mkfifo`) and `ParcelFileDescriptor`-based I/O to avoid intermediate files.
-
-**Config**: MMKV is the sole persistence mechanism. `GlobalConfig` (Kotlin object singleton) stores group ID ordering and timeline filter presets (`timelinePreset`, `timelineCustomStart`, `timelineCustomEnd`). Per-group config uses separate MMKV instances; `group.json` `name` may be absent — `SnapGroup.name` falls back to directory basename then group `id`.
-
-**ViewModels**: `SnapshotApp` instantiates `SnapshotViewModel` directly in `onCreate()` (not via `ViewModelProvider`) and exposes it as a top-level property via `SingletonViewModelFactory`. **Do not use `viewModelScope` on `SnapshotViewModel` for data loading** — Activity `onCleared()` cancels the scope while the singleton instance survives; group/app list mutations (`loadGroups`, `addGroup`, `deleteGroup`, `addAppsToGroup`) run on `AppDataRepository`'s process-level `CoroutineScope` (`SupervisorJob + Dispatchers.IO`) with `loadGroupsMutex` for serial reloads. `AppsViewModel` filters the app list from `SnapshotViewModel` using multi-dimensional filters. `TimelineViewModel` queries in-memory snapshots from `groupList` by time range; `navigateToGroup` on `SnapshotViewModel` scrolls the archive tab to a group when invoked from the timeline tab. **Apps catalog loading SSOT** is `AppDataRepository.isAppsLoading` + `isAppsCatalogLoaded` (exposed via `SnapshotViewModel`). `AppsListComponent` shows loading as `!catalogLoaded || isAppsLoading || isLocalProcessing`. Initial `appsList=emptyMap()` is **not** a loaded catalog — do not hide the ProgressBar until a user list was fetched. While visible, if catalog is still unloaded after a fetch, retry up to `AppsCatalogUi.MAX_VISIBLE_ATTEMPTS` with backoff. Resolve `fileSystem` / `users` on IO, not the main thread. **Do not drive apps-list ProgressBar from `appsList` emissions**. `loadApps()` refreshes only the installed catalog; `loadData()` still does groups then apps. Same invariant as Timeline's separate `isQuerying` vs data LiveData.
-
-**Timeline tab**: Bottom nav order is `存档 | 时间线 | 应用`. Implementation lives under `app/.../main/timeline/` — see `docs/systems/timeline/INDEX.md`.
-
-**Main shell UI**: `MainActivity` uses a `ConstraintLayout` host (`@id/coordinator`) with a fixed compact `MaterialToolbar` (`toolbar_height` 48dp, title via Navigation), fragment content that extends to the bottom of the screen, and a floating `BlurView` bottom nav (`FloatingBottomNav`). The nav is a compact centered capsule: `floating_nav_total_width` 176dp (3×52dp items + 2×10dp inner padding), `floating_nav_height` 58dp, bottom margin 44dp, and three icon-only `ImageButton` tabs (26dp icons; not `BottomNavigationView` — avoids landscape re-layout gaps). Its glass layer is a **tinted** surface (~82% opaque `bottom_nav_glass_fill`) plus a 50dp blur and a hairline stroke — never a fully transparent window. The selected tab tints its icon with `nav_item_active` (accent); there is no label or gray pill. Lists receive `floatingNavContentPaddingBottom()` = nav-bar inset + 44 + 58 + 12 so the last item can scroll clear of the floating bar. Navigation is wired in `setupBottomNavigation()`; cross-tab jumps use `selectBottomNavTab()`. No collapsing/large-title app bar — list scroll does not affect the toolbar. Both `MainActivity` and `SettingsActivity` declare `android:screenOrientation="portrait"` in the manifest — the UI is portrait-only; this avoids configuration-change recreation and dialog loss during rotation. See `docs/guides/getting-started/ui-shell.md`.
-
-**Collapsible search**: List filter screens share `layout_search_field` + `CollapsibleSearchController` — filter row right-side `AppCompatImageButton` (`Widget.AppSnapshot.FilterRowIcon` 32dp on apps tab; `FilterToolbarIcon` 44dp on timeline / ignore-apps) toggles the search field. Horizontal inset: `filter_horizontal_padding` (12dp) start, `filter_section_inset_end` (8dp) end. Styles: `Widget.AppSnapshot.SearchField`.
-
-**Apps filter row**: User `TabLayout` + system/user icon toggles + search share one row (`layout_apps_filter_row.xml`), hosted in `apps_filter_header` with tags below (`filter_row_section_gap` 8dp). System/user filters use `AppFilterHelper.setupFilterIconToggles` on `FilterRowIcon.Toggle` (32dp, `fitCenter`).
-
-**Tag filter chips**: `TagsFilterLayout` renders scrollable tag chips and expand/collapse on the **same row** (`layout_tags_filter.xml`). Use `Widget.AppSnapshot.Chip.Tag` (22dp min height, 11sp). Each dynamic Chip must have a unique `View.id` for `ChipGroup` selection.
-
-**Internationalization**: All user-facing copy in `:app` lives in `res/values/strings.xml` (default zh) with matching `values-zh-rCN/strings.xml` and `values-en/strings.xml`. Use `@string/` in XML and `getString()` in Kotlin — no hardcoded UI strings. Key names are snake_case with feature prefixes (`group_batch_*`, `provider_check_*`, etc.). `Log.*`, `tools:text` previews, and `provider` technical exceptions are not localized. See `docs/guides/getting-started/i18n.md`.
-
-## Documentation System
-
-The project has a two-layer documentation system:
-
-- **Knowledge layer** (`docs/`): Architecture, systems, modules, guides, templates — stable, cross-module knowledge. Entry point: [`docs/INDEX.md`](docs/INDEX.md)
-- **Action layer** (`dev/`): Progress, plans, decisions, roadmap — frequently updated development tracking
-- **Design philosophy**: [`DESIGN.md`](DESIGN.md) — core principles and trade-offs
-- **Glossary**: [`docs/glossary.md`](docs/glossary.md) — terminology definitions
-
-Reading path: `AGENTS.md` → `DESIGN.md` → `docs/architecture/overview.md` → target module INDEX
-
-## Conventions
-
-- Kotlin for all new code in `app` and `provider`; Java interfaces in `api` are intentional (AIDL compatibility)
-- ViewBinding + DataBinding for UI — do not add Compose
-- JSON: FastJSON2 is the primary library; Moshi and Gson are also available
-- Image loading: Glide (with kapt annotation processor in `app`)
-- Async: Kotlin Coroutines — `AppDataRepository.scope` for global snapshot data; per-screen ViewModels (`AppsViewModel`, `TimelineViewModel`, `LauncherViewModel`) may use `viewModelScope` + `Dispatchers.IO`
-- The `api` module must remain free of implementation details — only interfaces and data classes
-- Native modules (`io-*`) each have their own `CMakeLists.txt` under `src/main/jni/`
+改某个模块前先读该模块的 `README.md`，再读它链到的契约和测试。知识入口是 [docs/INDEX.md](docs/INDEX.md)。开发流程细节见 [开发规范](docs/standards/development.md)。接续已有任务才读 [开发入口](dev/INDEX.md)。

@@ -6,6 +6,7 @@ import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPackageInfo
 
+/** 验收：AS-01.1、AS-01.2。预检失败时抛出 ArchiveValidationException，计划阶段不改写目标数据。 */
 class RestorePreflightTest {
     private fun data(name: String) = MetaDataItem("zstd", name, "$name.tar.zst", 20, 10, "digest", 0, 0, 3)
     private fun meta(vararg names: String) = MetaInfo().apply {

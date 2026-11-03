@@ -121,16 +121,16 @@ sequenceDiagram
 
 - [压缩管线](../../architecture/compression-pipeline.md)
 - [Root 服务架构](../../architecture/root-service.md)
-- [快照安全操作顺序](../../../dev/decisions/002-snapshot-operation-safety.md)
+- [快照安全操作顺序](../../decisions/snapshot-operation-safety.md)
 
 ## 相关文档
 
 - [分组集](GROUP_SET.md) — 父目录组织多个分组；存档 Tab `archiveList` 连续成块、默认折叠；底栏长按快跳
 - [分组集折展性能](group-set-expand-perf.md) — 折展/一键折叠只内存再投影；mutex 内 `loaded*` 唯一读源（Phase A 已落地）
 - [分组应用归属与移动](GROUP_MEMBERSHIP.md) — 独占/共享成员模式；冲突提示与存档目录移动（Phase 1 已落地）
-- [应用 Tab Item 长按 Popup](APPS_TAB_ITEM_POPUP.md) — 复用存档 popup 壳；归属组作列表项；加入独立组 / 详情 / 卸载（v1.0 · 已落地）
+- [应用 Tab Item 长按 Popup](APPS_TAB_ITEM_POPUP.md) — 复用存档 popup 壳；归属组作列表项；加入独立组或集内组 / 详情 / 卸载（已落地）
 - [存档 Tab 搜索](ARCHIVE_SEARCH.md) — 主页按分组集/分组/应用过滤（v1.1 · 已落地）
-- [Group 批量恢复设计](GROUP_BATCH_RESTORE.md) — 存档 Tab 分组级批量恢复（v1.1 设计 · 待实施）
+- [Group 批量恢复](GROUP_BATCH_RESTORE.md) — 存档 Tab 分组级批量恢复已落地；恢复前 `forceStopPackage` 和记住对话框选项还没有做
 - [多用户适配分析](multi-user-adaptation.md) — Android 多用户场景下的适配现状、压缩/恢复链路与已知问题
 - [添加分组后列表不刷新](add-group-refresh.md) — Application 单例 `viewModelScope` 失效导致 `addGroup` 后 UI 不更新；已改走 `AppDataRepository.scope`
 - [添加应用后刷新不及时](add-app-refresh-stale-group.md) — SnapGroup stale 引用与 DiffUtil；已于 6f21f95 完成修复

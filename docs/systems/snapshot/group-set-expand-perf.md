@@ -12,7 +12,7 @@ summary: "折展/一键折叠只写 isCollapsed 后内存再投影；mutex 内 l
 
 > 版本：v1.2 · 日期：2026-08-21 · 状态：active（Phase A 已落地）  
 > 审查：Grok 第三轮 **Approve**  
-> 关联：[分组集](GROUP_SET.md)、[分组 body 三态可见性](group-body-visibility.md)、[实施计划](../../../dev/plans/2026-08-group-set-expand-perf.md)
+> 关联：[分组集](GROUP_SET.md)、[分组 body 三态可见性](group-body-visibility.md)、[实施计划](../../../archive/dev/plans/2026-08-group-set-expand-perf.md)
 
 ## 文档索引
 
@@ -47,7 +47,7 @@ summary: "折展/一键折叠只写 isCollapsed 后内存再投影；mutex 内 l
 
 1. 折展与一键折叠**不再扫盘、不再 `loadApps`**；延迟降到一次内存投影 + DiffUtil 插删。
 2. 保持 `archiveList` SSOT、连续块不变量、`navigateToGroup` 的 `submitList` commit 消费协议。
-3. 一键折叠后，仍留在列表里的独立 `GroupCard` 必须能 Diff 到 body 折叠（见 [4.3](#43-groupcard-折叠快照)）。
+3. 一键折叠后，仍留在列表里的独立 `GroupCard` 必须能 Diff 到 body 折叠（见 [GroupCard 折叠快照](#groupcard-折叠快照)）。
 
 ### 非目标
 
@@ -418,7 +418,7 @@ data class GroupCard(
 
 ## 实施计划
 
-详细任务见 [dev/plans/2026-08-group-set-expand-perf.md](../../../dev/plans/2026-08-group-set-expand-perf.md)。
+详细任务见 [dev/plans/2026-08-group-set-expand-perf.md](../../../archive/dev/plans/2026-08-group-set-expand-perf.md)。
 
 ### Phase A — 再投影（必须）
 
@@ -447,4 +447,4 @@ data class GroupCard(
 - [分组 body 三态可见性](group-body-visibility.md) — GroupCard 内部 `renderBody`；集折叠不得抄
 - [添加分组后列表不刷新](add-group-refresh.md) — 必须走 `AppDataRepository.scope` + mutex
 - [添加应用后刷新不及时](add-app-refresh-stale-group.md) — 可变 `SnapGroup` 与 DiffUtil；本方案的折叠快照是同类问题
-- [实施计划](../../../dev/plans/2026-08-group-set-expand-perf.md)
+- [实施计划](../../../archive/dev/plans/2026-08-group-set-expand-perf.md)

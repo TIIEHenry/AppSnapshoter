@@ -16,7 +16,7 @@ summary: "项目中使用的专业术语和缩写定义"
 | **存档 (Archive)** | 快照文件的统称，每个应用可有多个历史存档 |
 | **分组 (Group)** | 应用的逻辑集合（`SnapGroup`），用于批量操作和管理。每个分组有独立的存档目录和配置 |
 | **分组集 (Group Set)** | 同一父目录下多个分组的组织容器（`SnapGroupSet`）。该目录即分组集；添加时扫描直接子目录自动登记为分组。快照/恢复仍以分组为单元。见 [分组集](systems/snapshot/GROUP_SET.md) |
-| **独立组 (Independent Group)** | 不属于任何分组集的 `SnapGroup`（存档列表 `GroupCard.setId == null`）。应用 Tab 长按「加入」v1 只针对这类组。见 [应用 Tab Item 长按 Popup](systems/snapshot/APPS_TAB_ITEM_POPUP.md) |
+| **独立组 (Independent Group)** | 不属于任何分组集的 `SnapGroup`（存档列表 `GroupCard.setId == null`）。应用 Tab「加入」也会列出集内组。见 [应用 Tab Item 长按 Popup](systems/snapshot/APPS_TAB_ITEM_POPUP.md) |
 | **独占组 (Exclusive Group)** | `membershipMode=exclusive`（默认）。成员占用应用归属；同一 `(packageName, userId)` 至多属于一个独占组。见 [分组应用归属与移动](systems/snapshot/GROUP_MEMBERSHIP.md) |
 | **共享组 (Shared Group)** | `membershipMode=shared`。成员不占用归属、不参与冲突检测；适合收藏/主题型集合。见同上 |
 | **未分组应用** | 不在任何**独占**组中的应用（可仅存在于共享组）。应用 Tab「未分组」筛选按此定义 |

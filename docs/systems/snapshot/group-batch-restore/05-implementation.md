@@ -121,7 +121,7 @@ fun endBatchOperation() {
 - `LauncherFragment` 与 `TimelineFragment` 观察同一 `LiveData`，禁用各自 Tab 内批量相关入口
 - 失败时 `finally` 中必须 `endBatchOperation()`，避免 UI 永久锁死
 
-详见 [附录 §A.5](../07-appendix.md#a5-全局批量互斥snapshotviewmodel)。
+详见 [附录 §A.5](07-appendix.md#a5-全局批量互斥snapshotviewmodel)。
 
 ---
 

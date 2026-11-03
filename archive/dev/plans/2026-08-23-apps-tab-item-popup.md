@@ -8,6 +8,8 @@ summary: "按 APPS_TAB_ITEM_POPUP 落地：popup 壳、归属组列表、上排�
 
 # 应用 Tab Item 长按 Popup Implementation Plan
 
+状态：已完成。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 应用 Tab 长按改为存档 Item 同构 popup：下半列出已加入的组并可跳转；上排一个「加入」按钮选独立组；另有系统信息 / 应用配置 / 卸载。
@@ -16,7 +18,7 @@ summary: "按 APPS_TAB_ITEM_POPUP 落地：popup 壳、归属组列表、上排�
 
 **Tech Stack:** Kotlin, ViewBinding, PopupWindow, LiveData, JUnit4 unit tests, `./gradlew test`
 
-**Spec:** [docs/systems/snapshot/APPS_TAB_ITEM_POPUP.md](../../docs/systems/snapshot/APPS_TAB_ITEM_POPUP.md)
+**Spec:** [docs/systems/snapshot/APPS_TAB_ITEM_POPUP.md](../../../docs/systems/snapshot/APPS_TAB_ITEM_POPUP.md)
 
 ## Global Constraints
 

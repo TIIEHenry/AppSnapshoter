@@ -8,6 +8,8 @@ summary: "反射访问 Android 隐藏 API，11 个文件，@RefineAs 字节码�
 
 # hiddenapi 模块
 
+模块入口：[hiddenapi](../../../hiddenapi/README.md)。本页是文件清单。
+
 > 源码路径：`hiddenapi/src/main/`（java + kotlin）
 
 ## 概述
@@ -49,7 +51,7 @@ summary: "反射访问 Android 隐藏 API，11 个文件，@RefineAs 字节码�
 
 ## 技术方案
 
-所有类使用 `dev.rikka.tools.refine.RefineAs` 注解，方法体为 `throw RuntimeException("Stub!")` — 编译时由 Rikka Refine 插件替换为真实实现。
+带 `@RefineAs` 的桩（`ActivityManagerHidden`、`AppOpsManagerHidden`、`PackageManagerHidden`、`UserManagerHidden`、`UserHandleHidden`、`WifiManagerHidden`、`WifiConfigurationHidden`）方法体是 `throw new RuntimeException("Stub!")`，由 Rikka Refine 在编译期改写调用点。`ActivityThread`、`ContextImpl` 没有该注解。`UserInfo` 是只含 `id` 和 `name` 的手写 `Parcelable`。
 
 ## 依赖关系
 

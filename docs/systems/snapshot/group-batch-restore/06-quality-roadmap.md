@@ -84,29 +84,29 @@ summary: "边界情况、性能与测试范围、Phase 划分与验收标准"
 
 ### Phase 0：全局批量互斥（约 0.5 天）
 
-- [ ] `SnapshotViewModel.isBatchRunning` + `tryBeginBatchOperation` / `endBatchOperation`
-- [ ] `TimelineBatchOperator` / `TimelineFragment` 迁移至 `SnapshotViewModel`
-- [ ] `GroupBatchArchiver` 接入互斥（归档也纳入，避免与时间线并行）
+- [x] `SnapshotViewModel.isBatchRunning` + `tryBeginBatchOperation` / `endBatchOperation`
+- [x] `TimelineBatchOperator` / `TimelineFragment` 迁移至 `SnapshotViewModel`
+- [x] `GroupBatchArchiver` 接入互斥（归档也纳入，避免与时间线并行）
 
 ### Phase 1：基础设施（约 1 天）
 
-- [ ] `RestoreRecord` + `RestoreRecordStore` + `RestoreRecordWriter`
-- [ ] `ArchiveResolver` + `TimelineRepository` 薄包装
-- [ ] `GroupBatchRestorePlanner` + `resolveTaskAt` + 单元测试
-- [ ] `ArchiveRestorer` 成功路径写 record（含 `restoreLatest`）
+- [x] `RestoreRecord` + `RestoreRecordStore` + `RestoreRecordWriter`
+- [x] `ArchiveResolver` + `TimelineRepository` 薄包装
+- [x] `GroupBatchRestorePlanner` + `resolveTaskAt` + 单元测试
+- [x] `ArchiveRestorer` 成功路径写 record（含 `restoreLatest`）
 
 ### Phase 2：UI（约 1 天）
 
 - [x] `item_group.xml` 单行布局 + `btn_batch`
-- [ ] `GroupActionsController` 批量菜单
-- [ ] `dialog_group_batch_restore.xml` + `GroupBatchRestoreDialog`
+- [x] `GroupActionsController` 批量菜单
+- [x] `dialog_group_batch_restore.xml` + `GroupBatchRestoreDialog`
 - [x] `strings.xml` 文案
 
 ### Phase 3：执行与集成（约 1 天）
 
-- [ ] `GroupBatchRestorer`（对照 [附录 §A.1](../07-appendix.md#a1-与-timelinebatchoperator-的对照)）
-- [ ] `LauncherFragment` 观察 `isBatchRunning`
-- [ ] 恢复前 `forceStopPackage`（建议纳入本 Phase）
+- [x] `GroupBatchRestorer`（对照 [附录 §A.1](07-appendix.md#a1-与-timelinebatchoperator-的对照)）
+- [x] `LauncherFragment` 观察 `isBatchRunning`
+- [ ] 恢复前 `forceStopPackage`（尚未做；`restoreArchive` 仍只 `clearAppData`）
 
 ### Phase 4：v2 增强（可选）
 

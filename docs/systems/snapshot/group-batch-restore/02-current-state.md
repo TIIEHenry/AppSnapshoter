@@ -112,7 +112,7 @@ SnapshotApp.onCreate()
 | 安装状态判断 | `AppStatusHelper.isAppInstalled()` | 范围过滤 |
 | 策略对话框布局 | `dialog_restore_strategy.xml` | 参考样式，新建 **范围 + 策略** 组合对话框 |
 | 防重复提交 | `TimelineViewModel.isBatchRunning` | **上移至** `SnapshotViewModel.isBatchRunning`，存档 / 时间线 Tab 共用 |
-| 批量执行模板 | `TimelineBatchOperator.batchRestore` | `GroupBatchRestorer` 逐项对照（见 [附录 §A.1](../07-appendix.md#a1-与-timelinebatchoperator-的对照)） |
+| 批量执行模板 | `TimelineBatchOperator.batchRestore` | `GroupBatchRestorer` 逐项对照（见 [附录 §A.1](07-appendix.md#a1-与-timelinebatchoperator-的对照)） |
 
 ## 2.7 与时间线批量恢复的差异
 

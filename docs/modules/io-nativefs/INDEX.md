@@ -8,6 +8,8 @@ summary: "JNI 原生文件系统操作，2 个文件，FTS 遍历 + stat 查询"
 
 # io-nativefs 模块
 
+模块入口：[io-nativefs](../../../io-nativefs/README.md)。本页是文件清单。
+
 > 源码路径：`io-nativefs/src/main/kotlin/` 和 `io-nativefs/src/main/jni/`
 
 ## 概述

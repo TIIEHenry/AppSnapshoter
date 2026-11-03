@@ -10,7 +10,7 @@ summary: "TAR+ZSTD 压缩管线，双线程并行流拷贝，三阶段协程管�
 
 ## 概述
 
-压缩系统负责将应用数据打包并压缩为高效的 `.tar.zst` 格式。全链路基于 JNI 原生实现，通过 FIFO 管道实现流式处理。
+压缩系统负责将应用数据打包并压缩为 `.tar.zst`。压缩侧用命名 FIFO 把 tar 的输出交给 ZSTD。恢复侧先打开源文件，经匿名管道把解压后的字节交给 `extractTarFromFd`，成功后才用临时目录替换目标目录。
 
 ## 技术方案
 
@@ -19,7 +19,7 @@ summary: "TAR+ZSTD 压缩管线，双线程并行流拷贝，三阶段协程管�
 | 文件遍历 | io-nativefs | `NativeFileSystem` | FTS + stat (C++) |
 | TAR 打包 | io-tar | `TarJNI` → exec `libtar-cli.so` | fork() + dup2() + execve |
 | ZSTD 压缩 | io-zstd | `ZstdOutputStream` | zstd-jni (C) |
-| 流式传输 | provider | `FlowableStreamParallelCopier` | FIFO + 双线程 |
+| 流式传输 | provider | `FlowableStreamParallelCopier`、`ReliablePipeTransfer` | 压缩用 FIFO；恢复用匿名管道 |
 | 管线编排 | provider | `FileCompressor` → `ZstdCompressor` | 协程三阶段 |
 
 ## 压缩算法
@@ -36,8 +36,8 @@ summary: "TAR+ZSTD 压缩管线，双线程并行流拷贝，三阶段协程管�
 
 | 格式 | 实现类 | 流程 |
 |------|--------|------|
-| `.tar.zst` | `ZstdDecompressor` | ZstdInputStream → FIFO → extractTar() |
-| `.tar` | `TarDecompressor` | 直接 extractTar() |
+| `.tar.zst` | `ZstdDecompressor` | 先打开源文件，`ZstdInputStream` 写入匿名管道，`extractTarFromFd` 解到临时目录，成功后再替换目标 |
+| `.tar` | `TarDecompressor` | 同样经匿名管道调用 `extractTarFromFd`，不走命名 FIFO |
 
 ## 校验
 

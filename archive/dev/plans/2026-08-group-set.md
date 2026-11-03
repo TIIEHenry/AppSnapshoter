@@ -8,9 +8,10 @@ summary: "Phase 1–4 已落地：模型/投影/UI/两级排序/底栏拖选快�
 
 # 分组集实施计划
 
+状态：已完成。
+
 > 阶段：Phase 1–4  
-> 状态：implemented  
-> 关联：[分组集功能设计 v1.4](../../docs/systems/snapshot/GROUP_SET.md)
+> 关联：[分组集功能设计 v1.4](../../../docs/systems/snapshot/GROUP_SET.md)
 
 ## 目标
 

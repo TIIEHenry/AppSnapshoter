@@ -100,6 +100,10 @@
 
 ![QQ频道](docs/pics/qq.jpg)
 
+## 开发
+
+约束与阅读路由见 [AGENTS.md](AGENTS.md)，当前知识从 [docs/INDEX.md](docs/INDEX.md) 进入。
+
 ## 许可证
 
 本项目采用 [GNU General Public License v3.0](LICENSE) 许可证。

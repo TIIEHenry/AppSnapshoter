@@ -8,7 +8,9 @@ summary: "存档 Tab 分组级批量恢复：可配置恢复范围与快照策�
 
 # Group 批量恢复功能设计文档
 
-> 版本：v1.1 · 日期：2026-06-17 · 状态：待评审 · 前置：时间线批量恢复已落地（`TimelineBatchOperator`）
+> 版本：v1.1 · 更新日期：2026-10-30 · 状态：核心路径已落地。
+>
+> `GroupBatchRestorePlanner`、`GroupBatchRestoreDialog`、`GroupBatchRestorer`、`RestoreRecordWriter` 和 `SnapshotViewModel.tryBeginBatchOperation()` 已在存档 Tab 使用。还没做的是：恢复前 `forceStopPackage`，以及记住上次对话框选项。下面各章里未勾选的项以这一段为准。
 
 ---
 

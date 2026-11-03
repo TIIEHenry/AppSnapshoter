@@ -8,6 +8,6 @@ summary: "已完成阶段的归档路线图"
 
 # 已归档路线图
 
-此目录存放已完成的阶段任务清单。只归档，不删除。
+此目录是接入 ProjectWiki 之前的路线图归档，只保留当时已经放在这里的说明。
 
-将 `roadmap/active/` 中完成的计划文件移入此目录。
+新的归档使用根目录 `archive/`，命令是 `python3 scripts/wiki/wiki.py archive <路径> --root .`。不要再把 `roadmap/active/` 里的文件移进这里。

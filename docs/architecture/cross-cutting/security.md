@@ -12,7 +12,7 @@ summary: "Root 权限管理、IPC 安全、数据安全和威胁模型"
 
 | 威胁 | 风险等级 | 缓解措施 |
 |------|---------|----------|
-| Root 权限滥用 | 高 | AIDL 接口仅暴露预定义操作，无任意命令执行 |
+| Root 权限滥用 | 高 | AIDL 只暴露已声明的方法。`callTarCli` 仍会把参数交给内嵌 GNU tar，`-I` 和 `--to-command` 可以执行外部程序 |
 | IPC 数据泄露 | 中 | Root 服务运行在独立进程，`ParcelFileDescriptor` 传递文件数据 |
 | 快照文件被篡改 | 低 | 存储在外部存储，设备 Root 后文件系统本身已不安全 |
 | 中途 Root 权限被撤销 | 中 | 服务连接断开，操作中止，下次使用需重新授权 |
@@ -62,20 +62,17 @@ ProvidersImpl ←── AIDL ──→ SnapshotRootService.Impl
 
 - Root 服务运行在独立 root 进程，UI 层不直接接触 Root 操作
 - Root 进程崩溃不影响 UI 进程
-- AIDL 接口仅暴露预定义方法，**无任意命令执行能力**
+- AIDL 只暴露已声明的方法。`callTarCli` 把参数交给 `libtar-cli.so`；内嵌 GNU tar 的 `-I` / `--use-compress-program` 和 `--to-command` 会执行外部程序
 
 ### ParcelFileDescriptor 安全
 
-- 用于压缩/解压的文件数据传输，避免跨进程传递文件路径
-- 调用方打开 FD 后传递给 Root 服务，Root 服务只读/写 FD 不选择文件
-- 避免路径注入攻击（Root 服务不接受文件路径参数来打开文件）
+- 压缩和解压的字节流用 `ParcelFileDescriptor` 传递
+- 一部分 AIDL 仍接收路径并在 Root 侧打开，例如 `openFile`、`readText`、`extractTar`、`callTarCli`
+- `extractTarFromFd` 和 `writeText` 的内容使用调用方已经打开的描述符
 
 ### Handler 领域隔离
 
-Root 服务内 4 个 Handler 各自封装一个领域（应用管理、权限、SSAID、文件系统），互不越界：
-- `AppManagementHandler` 不能操作文件系统
-- `FileSystemHandler` 不能修改权限
-- `SsaidManagementHandler` 独立 HandlerThread，不共享状态
+Root 服务内 4 个 Handler 各自封装一个领域。应用管理会通过 `NativeFileSystem.calculateTreeSize` 统计目录大小。文件系统 Handler 不改权限。SSAID Handler 使用自己的 HandlerThread。
 
 ## 数据安全
 

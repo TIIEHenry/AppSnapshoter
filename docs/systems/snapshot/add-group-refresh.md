@@ -44,7 +44,7 @@ summary: "Application 单例 SnapshotViewModel 的 viewModelScope 失效导致 a
 | `SnapshotViewModel` | `app/.../SnapshotViewModel.kt` | 门面；`groupList` 来自 `AppDataRepository` |
 | `AppDataRepository` | `app/.../repository/AppDataRepository.kt` | `addGroup`、`loadGroups`、`scheduleLoadGroups` |
 | `GlobalConfig` | `app/.../config/GlobalConfig.kt` | MMKV 持久化分组 ID 顺序 |
-| `LauncherFragment` | `app/.../main/launch/LauncherFragment.kt` | 观察 `groupList`，`submitList` 到 `GroupsAdapter` |
+| `LauncherFragment` | `app/.../main/launch/LauncherFragment.kt` | 观察 `displayedArchiveList`，`submitList` 到 `GroupsAdapter` |
 
 ---
 
@@ -114,7 +114,7 @@ fun addGroup(name: String, path: String, userId: Int = 0) {
 
 ### 4.3 互斥：`loadGroupsMutex`
 
-所有 `loadGroups` 扫描在 `loadGroupsMutex.withLock { ... }` 内执行，避免与 `onResume`、批量操作等并发调用产生后发先至的 stale 列表。详见 [添加应用后刷新不及时 §5.2](add-app-refresh-stale-group.md#52-与-loadgroups-的竞态)。
+所有 `loadGroups` 扫描在 `loadGroupsMutex.withLock { ... }` 内执行，避免与 `onResume`、批量操作等并发调用产生后发先至的 stale 列表。详见 [添加应用后刷新不及时 §4.5](add-app-refresh-stale-group.md#45-addappstogroup-刷新不完整) 与 §4.4 的竞态时序。
 
 ---
 

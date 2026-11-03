@@ -10,7 +10,7 @@ summary: "独占归属由 repository+Guard 强制；共享组不参与冲突；�
 
 > 版本：v1.2 · 日期：2026-08-21 · 状态：active（Phase 1 已落地）  
 > 关联：`SnapGroup`、`AppDataRepository.addAppsToGroup`、`SelectAppFragment`、应用 Tab「未分组」筛选  
-> 实施计划：[dev/plans/2026-08-group-membership.md](../../../dev/plans/2026-08-group-membership.md)  
+> 实施计划：[dev/plans/2026-08-group-membership.md](../../../archive/dev/plans/2026-08-group-membership.md)  
 > 修订：v1.1/v1.2 Grok must-fix 已并入。Phase 1 代码已落地（repository 守卫、Guard、move、Setting 开关、冲突对话框）。
 
 ## 文档索引
@@ -504,7 +504,7 @@ sequenceDiagram
 ### 性能
 
 - 冲突检测：O(独占组数 × 成员数) 或先建 Map；写入路径再检一次
-- 移动：IO 在 `AppDataRepository.scope` + `loadGroupsMutex`；大目录 copy 回退可能慢/占盘
+- 移动：目录 move/copy 在 `loadGroupsMutex` 之外；元数据写回和 `reloadGroupsLocked` 再进锁。大目录 copy 回退可能慢、占盘
 - 列表角标（Phase 2）：一次性 owner Map
 
 ### 测试范围
@@ -588,4 +588,4 @@ sequenceDiagram
 - [分组集](GROUP_SET.md) — 分组组织容器；本方案不改集模型
 - [多用户适配](multi-user-adaptation.md) — 归属键含 `userId`
 - [存储策略](../../architecture/cross-cutting/storage.md) — 落地时补 `group.json` 的 `membershipMode`（实施期）
-- [架构审查 2026-08](../../architecture/review-2026-08.md) — 错误勿以布尔吞掉；本方案 add/move 用结构化结果
+- [架构审查 2026-08](../../../dev/reviews/2026-08-architecture/README.md) — 错误勿以布尔吞掉；本方案 add/move 用结构化结果

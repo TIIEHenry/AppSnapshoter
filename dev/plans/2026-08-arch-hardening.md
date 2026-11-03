@@ -9,10 +9,12 @@ summary: "落实架构审查报告的 P1/P2 项：任务契约重写、FIFO 看�
 
 # 架构加固实施计划
 
+状态：阻塞。范围：架构加固 Phase A–C。原因：2026-08 之后没有提交推进正文里的步骤；步骤未作废，重新排期时改回「执行中」。
+覆盖需求：无（架构加固尚未编号）。
+
 > 阶段：架构加固（Arch Hardening）
 > 预计工期：A–C 约 9 天（正确性批次，A 与 B 需联合验收）；D–E 约 5 天（可独立排期）
-> 状态：planning
-> 关联：[架构审查报告 2026-08](../../docs/architecture/review-2026-08.md)
+> 关联：[架构审查报告 2026-08](../reviews/2026-08-architecture/README.md)
 
 ## 目标
 
@@ -217,4 +219,4 @@ interface ITaskHandler {
 | `docs/architecture/cross-cutting/security.md` | callTarCli 白名单、威胁模型同步 | C |
 | `docs/architecture/root-service.md` | libsu-nio 重连行为 | D |
 | `AGENTS.md` | "app 只经 Providers"改为指向机械检查的可执行不变量 | C |
-| `docs/architecture/review-2026-08.md` | 各发现标注处置状态 | 各阶段 |
+| `dev/reviews/2026-08-architecture/README.md` | 各发现标注处置状态 | 各阶段 |

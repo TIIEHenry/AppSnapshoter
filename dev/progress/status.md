@@ -8,7 +8,9 @@ summary: "审查后续三处已修：tar 可执行文件已在真机解出，缺
 
 # 当前开发状态
 
-> 最后更新：2026-10-25
+状态：当前有效。执行进度以 [开发入口](../INDEX.md) 各计划标题下的状态行为准。下面的清单只保留当时的验证记录，不另记一套进度。
+
+> 最后更新：2026-10-30
 
 ## 当前阶段
 
@@ -74,15 +76,17 @@ adb uninstall snapshot.provider.appmanager.test
 
 ## 进行中
 
-_无活跃开发任务_
+没有正在执行的计划。
 
 ## 已知问题
 
-- 恢复预检后的设备写入失败不提供整组应用数据事务回滚，见 [ADR-002](../decisions/002-snapshot-operation-safety.md)。
+- 恢复预检后的设备写入失败不提供整组应用数据事务回滚，见 [快照破坏性操作的安全顺序](../../docs/decisions/snapshot-operation-safety.md)。
 - Root 服务死亡后重连的完整应用端到端验收仍待 Root 设备验证；当前设备用例使用隔离测试进程验证描述符管线。
+- 分组批量恢复已接入存档 Tab。恢复前不会 `forceStopPackage`，对话框选项也不会记住。见 [分组批量恢复](../../docs/systems/snapshot/GROUP_BATCH_RESTORE.md)。
 
 ## 下一步
 
-- [架构加固计划](../plans/2026-08-arch-hardening.md)（planning）：继续处理[架构审查报告 2026-08](../../docs/architecture/review-2026-08.md) 中的任务取消契约、压缩侧 FIFO 失败退出和 root 边界收口；恢复侧已改用匿名管道
+- [架构加固](../plans/2026-08-arch-hardening.md) 为阻塞：任务取消契约、压缩侧 FIFO 失败退出和 root 边界仍未做。发现见 [架构审查报告 2026-08](../reviews/2026-08-architecture/README.md)。恢复侧已改用匿名管道。
+- 应用 Tab 加入集内组已由 `joinTargets` 落地，候选含集内组。
 - （可选）时间线条目显示「集名 / 分组名」；折展 Phase B（展开绑定）若真机仍掉帧再开
 - 真机验：时间线跳转折叠集内分组（`requestNavigateToGroup`）

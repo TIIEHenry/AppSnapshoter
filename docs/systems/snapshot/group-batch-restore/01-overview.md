@@ -10,13 +10,13 @@ summary: "需求背景、目标、非目标与已定设计决策"
 
 [← 返回索引](../GROUP_BATCH_RESTORE.md)
 
-> 版本：v1.0 · 日期：2026-06-17 · 状态：待评审
+> 版本：v1.0 · 更新日期：2026-10-30 · 状态：目标已由 [总览](../GROUP_BATCH_RESTORE.md) 里的落地说明覆盖。本章保留当时的范围，不单独代表未实现。
 
 ---
 
 ## 1.1 背景
 
-当前存档 Tab（`LauncherFragment`）的分组卡片已支持 **全部归档**（`GroupBatchArchiver.archiveAllApps`），但 **没有对应的批量恢复** 入口。README 虽描述「按组批量操作快照和恢复」，用户实际只能：
+落地前，存档 Tab（`LauncherFragment`）的分组卡片只有 **全部归档**（`GroupBatchArchiver.archiveAllApps`）。批量恢复入口后来加在同一张卡片上，执行类是 `GroupBatchRestorer`。当时用户只能：
 
 1. 逐应用展开快照列表
 2. 手动选择某个 `ArchiveItem` 恢复
@@ -64,6 +64,6 @@ summary: "需求背景、目标、非目标与已定设计决策"
 | 组头入口 | **批量操作菜单**（归档 + 恢复），不新增独立恢复按钮 | 避免 6 个独立大按钮挤占标题区；单行 + 36dp 折中 |
 | 执行 API | `ArchiveRestorer.restoreArchiveSuspend` | 已有无 UI 挂起版本，适合批量 |
 | 进度 UI | `GroupItemsProgressDialog`，不逐条弹 `ItemProgressDialog` | 与 `GroupBatchArchiver` / `TimelineBatchOperator` 一致 |
-| 批量互斥 | `SnapshotViewModel.isBatchRunning`，存档 / 时间线 Tab 共用 | 避免跨 Tab 并行 root IO；见 [附录 §A.5](../07-appendix.md#a5-全局批量互斥snapshotviewmodel) |
+| 批量互斥 | `SnapshotViewModel.isBatchRunning`，存档 / 时间线 Tab 共用 | 避免跨 Tab 并行 root IO；见 [附录 §A.5](07-appendix.md#a5-全局批量互斥snapshotviewmodel) |
 | 失败策略 | 单项失败 **继续下一项**，结束后汇总 | 与现有批量操作一致 |
 | 锁定快照 | **不阻止** 恢复 | 锁定仅影响删除，现有行为不变 |

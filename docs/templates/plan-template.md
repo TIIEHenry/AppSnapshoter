@@ -8,6 +8,8 @@ summary: "功能/重构实施计划标准格式模板"
 
 # [功能/重构名称] 实施计划
 
+新的计划不要再用这份 frontmatter 模板。写到 `dev/plans/<主题>.md`，标题下第一行用 `状态：执行中。`，并写一行 `覆盖需求：`。格式见 `scripts/wiki/formats.md`。
+
 > 阶段：Phase N
 > 预计工期：X 天
 > 状态：[planning | in_progress | completed]

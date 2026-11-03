@@ -42,30 +42,27 @@ summary: "MMKV 配置存储、快照文件布局、group.json 格式和 Syncthin
 
 ### .nomedia
 
-- 在快照根目录下创建 `.nomedia` 文件
-- 告知 MediaScanner 跳过此目录，防止快照文件出现在图库/文件管理器中
-- 由 `SnapshotApp` 在初始化时创建
+- 分组全量加载应用时，由 `SnapGroup.ensureNoMedia` 在该分组目录创建 `.nomedia`
+- 告知 MediaScanner 跳过此目录，防止快照文件出现在图库中
 
 ### 存档文件命名
 
-- 格式：`{yyyy-MM-dd}_{HHmmss}.tar.zst`
-- 时间戳为快照创建时间
-- 元数据文件 `.meta` 包含 `MetaInfo` JSON（应用版本、包含的数据项等）
+- 一次快照是包目录下名为 `yyyyMMdd_HHmmss_SSS` 的子目录
+- 目录里有 `meta-info.json`，以及按压缩项命名的 `.tar.zst`
 
 ## group.json 格式
 
 ```json
 {
   "name": "分组名称",
-  "apps": [
-    {
-      "packageName": "com.example.app",
-      "userId": 0
-    }
-  ]
+  "userId": 0,
+  "sortConfig": {},
+  "lockedList": [],
+  "membershipMode": "exclusive"
 }
 ```
 
+- 成员不是这份 JSON 里的 `apps` 列表，而是分组目录下的包名子目录
 - `name` 字段**可选** — 缺省时 `SnapGroup.name` 回退逻辑：
   1. `group.json` 中的 `name`
   2. 分组目录的 basename
@@ -99,7 +96,7 @@ summary: "MMKV 配置存储、快照文件布局、group.json 格式和 Syncthin
 
 ### 应用配置（AppConfig）
 
-每应用配置由 `AppConfigManager` 管理，缓存在内存中，持久化到分组 MMKV：
+`AppConfigManager` 只做内存缓存。应用配置写在快照根下 `app_configs/{packageName@userId}/` 的 JSON。分组 MMKV 的 id 是 `group:{groupId}`，不存这些内容。
 
 | 子配置 | 内容 |
 |--------|------|

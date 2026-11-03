@@ -8,6 +8,8 @@ summary: "JNI ZSTD 压缩，内嵌 zstd-jni 库，流式压缩/解压"
 
 # io-zstd 模块
 
+模块入口：[io-zstd](../../../io-zstd/README.md)。本页是文件清单。
+
 > 源码路径：`io-zstd/src/main/kotlin/` 和 `io-zstd/src/main/jni/`
 
 ## 概述

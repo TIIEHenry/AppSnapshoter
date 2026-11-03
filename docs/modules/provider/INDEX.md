@@ -8,6 +8,8 @@ summary: "Root 服务实现 — 双 Root 服务架构，34 个源文件，12 个
 
 # provider 模块
 
+模块入口：[provider](../../../provider/README.md)。本页是文件清单。
+
 > 源码路径：`provider/src/main/java/` 和 `provider/src/main/aidl/`
 
 ## 概述
@@ -79,9 +81,9 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 | 类 | 职责 |
 |---|------|
 | `tar/TarCompressor` | TAR 打包：创建 stderr FIFO → 并发执行 `createTarArchive()` + 读 stderr |
-| `tar/TarDecompressor` | TAR 解压：`fileSystem.extractTar()` |
-| `zstd/ZstdCompressor` | ZSTD 三阶段管线：TAR 打包 → stderr 读取 → ZstdOutputStream 压缩。使用 `FlowableStreamParallelCopier` 高速流拷贝 |
-| `zstd/ZstdDecompressor` | ZSTD 两阶段管线：ZstdInputStream 解压 → FIFO → `extractTar()` |
+| `tar/TarDecompressor` | TAR 解压：匿名管道 + `extractTarFromFd`，先写入临时目录 |
+| `zstd/ZstdCompressor` | 并行执行 tar 写入 stdout FIFO、读取 stderr FIFO，并用 `FlowableStreamParallelCopier` 把 stdout 写入 `ZstdOutputStream` |
+| `zstd/ZstdDecompressor` | ZSTD 恢复：`ZstdInputStream` → 匿名管道 → `extractTarFromFd`；失败关闭管道并传播错误 |
 
 ### `filesystem.root.fsm` — 第二 Root 服务
 | 类 | 职责 |

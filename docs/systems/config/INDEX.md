@@ -78,8 +78,9 @@ AppSnapshoter 使用 MMKV 作为唯一的配置持久化机制，辅以文件系
 
 | 常量 | 说明 |
 |------|------|
-| `DATA` | 应用内部数据 `/data/data/{pkg}` |
-| `USER` | 外部存储数据 |
+| `DATA` | `/data/media/{userId}/Android/data/{packageName}` |
+| `USER` | `/data/user/{userId}/{packageName}` |
+| `USER_DE` | `/data/user_de/{userId}/{packageName}` |
 | `OBB` | OBB 扩展文件 |
 | `MEDIA` | 媒体文件 |
 | `APK` | 应用 APK |
@@ -88,10 +89,10 @@ AppSnapshoter 使用 MMKV 作为唯一的配置持久化机制，辅以文件系
 
 | 模块 | 职责 |
 |------|------|
-| [`app`](../../modules/app/INDEX.md) | 全部配置类和配置 UI |
-| [`provider`](../../modules/provider/INDEX.md) | 快照时读取应用配置 |
+| [`app`](../../modules/app/INDEX.md) | 配置类、配置界面；快照时由 `SnapshotCreator` 读取 `AppConfigManager` |
+| [`provider`](../../modules/provider/INDEX.md) | 压缩与 Root 文件操作，不读应用配置 |
 
 ## 相关文档
 
 - [存储策略](../../architecture/cross-cutting/storage.md)
-- [分组集功能设计](../snapshot/GROUP_SET.md) — 拟增加 `groupset.json` 与 `GlobalConfig.archiveRoots`（draft）
+- [分组集](../snapshot/GROUP_SET.md) — `groupset.json` 与 `GlobalConfig.archiveRoots` 已落地

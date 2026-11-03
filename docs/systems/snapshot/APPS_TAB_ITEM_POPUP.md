@@ -52,7 +52,7 @@ summary: "应用 Tab 长按复用存档 Item popup 壳：上排「加入」选�
 |--------|------|
 | 复用 `ArchiveItemPopupMenu` / `layout_popup_menu.xml` 整份 | 强绑 `ArchivedApp`、存档列表、快照/锁定/删存档；应用 Tab 没有所属组 |
 | 快照、锁定、删存档、恢复 | 需要组上下文与存档树，仍只在存档 Tab popup |
-| 加入分组集内的组 | v1 目标组 = 独立组；集内组仍从存档 Tab `+` 添加 |
+| 加入分组集内的组 | 候选含独立组和集内组，顺序与 `archiveList` 的 `GroupCard` 一致；集内组显示为 `集名 / 组名` |
 | 长按当场新建独立组 | 建组仍走存档 Tab `AddGroupBottomSheet` |
 | 复制存档到多组 | 与归属方案一致，不做 |
 | 应用 Tab 多选批量入组 / 卸载 | 仍单 Item |

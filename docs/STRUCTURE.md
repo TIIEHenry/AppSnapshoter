@@ -13,7 +13,7 @@ summary: "已迁移至新文档系统，请访问 docs/architecture/overview.md"
 | 原内容 | 新位置 |
 |--------|--------|
 | 模块架构 | [系统架构总览](architecture/overview.md) |
-| 核心模块说明 | [模块文档](INDEX.md#模块文档) |
+| 核心模块说明 | [知识入口](INDEX.md) 中的模块表 |
 | 技术栈 | [系统架构总览 > 技术栈](architecture/overview.md#技术栈) |
 | 依赖关系 | [系统架构总览 > 模块依赖图](architecture/overview.md#模块依赖图) |
 

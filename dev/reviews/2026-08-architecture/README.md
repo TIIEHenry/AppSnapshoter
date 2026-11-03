@@ -9,9 +9,11 @@ summary: "对模块边界、Root IPC、压缩管线、状态管理、错误处�
 
 # 架构审查报告（2026-08）
 
+状态：当前有效。范围：2026-08 架构审查发现。处置跟踪在架构加固计划，不因审查结束而归档。
+
 > 审查方法：通读 `DESIGN.md` / `docs/architecture/*` 后，逐一核对核心代码路径——启动序列（`SnapshotApp`）、Root 服务接入（`ProvidersImpl` / `IServiceClient` / `FileSystemProviderImpl`）、压缩管线（`ZstdCompressor` / `FileSystemImpl` / `io-tar` JNI）、快照创建（`ArchiveMaker` / `SnapshotCreator`）、恢复（`ArchiveRestorer` / `DataRestorer`）、全局状态（`AppDataRepository` / `SnapshotViewModel`）与配置（`GlobalConfig` / `GroupConfig`）。
 >
-> 本文是**评估性**文档，描述性架构请看[架构总览](overview.md)。每项发现标注问题类与优先级：P1（正确性/契约）、P2（结构性债）、P3（可维护性）。
+> 本文是**评估性**文档，描述性架构请看[架构总览](../../../docs/architecture/overview.md)。每项发现标注问题类与优先级：P1（正确性/契约）、P2（结构性债）、P3（可维护性）。
 
 ---
 
@@ -183,7 +185,7 @@ SELinuxShell (chown/chcon via su)  ← 第三条 root 通道
 
 1. **`callTarCli` 是宽 root 原语**：AIDL 允许调用方传任意 tar argv，而 GNU tar 支持 `--to-command=CMD`（对每个成员执行任意命令）。因此"仅预定义方法、无任意命令执行"（DESIGN.md）在严格意义上不成立——`callTarCli` 等价于受限的 root 命令执行入口。**缓解因素**：libsu `RootService` 只能被本应用绑定，攻击面仅限本进程内代码。建议：在 root 侧对 argv 做白名单校验（只允许 `-c/-x/-p/-f/-C/--exclude/-X`），把"无任意命令执行"变成被强制的不变量而非口头承诺。
 2. **app 进程常驻 root main shell**（发现 3 的另一面）：即使收敛 SELinuxShell，`Shell.getShell()` 的 root 会话仍在 app 进程可用。若目标是"UI 层无 root"，需要盘点所有 `Shell.cmd` 调用点并逐步下沉。
-3. **快照明文平铺在共享存储**：这是 DESIGN.md 的自觉取舍（Syncthing 透明同步），但意味着任何持有 `MANAGE_EXTERNAL_STORAGE` 的应用可读取被备份应用的全部数据。[安全策略](cross-cutting/security.md) 应向用户显式披露此边界。
+3. **快照明文平铺在共享存储**：这是 DESIGN.md 的自觉取舍（Syncthing 透明同步），但意味着任何持有 `MANAGE_EXTERNAL_STORAGE` 的应用可读取被备份应用的全部数据。[安全策略](../../../docs/architecture/cross-cutting/security.md) 应向用户显式披露此边界。
 
 ---
 

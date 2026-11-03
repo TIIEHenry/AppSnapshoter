@@ -8,8 +8,7 @@ summary: "当前阶段 — 建立 docs/ + dev/ 两层文档体系"
 
 # Phase: 文档系统建设
 
-> 状态：in_progress
-> 预计完成：2026-06-17
+状态：被替代。现行约定是 [文档系统决策](../../../docs/decisions/document-system.md)。下面的勾选是 2026-06 的任务单，不要按它新建文档。
 
 ## 任务清单
 

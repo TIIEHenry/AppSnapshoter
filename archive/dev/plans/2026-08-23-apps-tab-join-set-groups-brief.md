@@ -1,5 +1,8 @@
 # OpenCode brief: 应用 Tab「加入」支持集内组
 
+状态：已完成。`AppsItemPopupMenu.showJoinGroupPicker` 已调用 `joinTargets`，集内组显示为「集名 / 组名」。
+覆盖需求：无（当时未编号；行为已写回应用 Tab 弹窗设计）。
+
 ## 背景
 
 v1 已落地（main @ 2c1b80e）：应用 Tab 长按 popup，上排「加入」仅可选**独立组**（`GroupCard.setId == null`）。

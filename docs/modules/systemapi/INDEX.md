@@ -8,11 +8,13 @@ summary: "Android 框架内部类桩，25 个文件，XML/Settings/系统属性�
 
 # systemapi 模块
 
+模块入口：[systemapi](../../../systemapi/README.md)。本页是文件清单。
+
 > 源码路径：`systemapi/src/main/java/`
 
 ## 概述
 
-提供 Android Framework 内部类的完整实现桩（非空壳），使 `provider` 和 `hiddenapi` 模块在编译时可以引用这些类。25 个源文件。
+提供 Android Framework 内部类的完整实现桩（非空壳），使 `provider` 和 `hiddenapi` 模块在编译时可以引用这些类。25 个源文件。`SettingsStateApi26` 与 `SettingsStateApi31` 写盘时先在锁内复制当前设置代际，再在锁外写入，避免序列化正在被修改的表。
 
 ## 关键类
 
@@ -28,7 +30,7 @@ summary: "Android 框架内部类桩，25 个文件，XML/Settings/系统属性�
 | 类 | 职责 |
 |---|------|
 | `BinaryXmlPullParser` / `BinaryXmlSerializer` | 二进制 XML 解析/序列化 |
-| `FastDataInput` / `FastDataOutput` | 快速二进制 I/O |
+| `FastDataInput` / `FastDataOutput` | 快速二进制 I/O；输出侧拒绝长于 65535 字节的数组 |
 | `FastXmlSerializer` | 快速 XML 序列化 |
 | `HexDump`、`ModifiedUtf8` | 编码工具 |
 | `XmlUtils`、`XmlPullParserWrapper`、`XmlSerializerWrapper` | XML 工具 |
@@ -37,13 +39,13 @@ summary: "Android 框架内部类桩，25 个文件，XML/Settings/系统属性�
 | 类 | 职责 |
 |---|------|
 | `SettingsState` | 设置状态管理基类 |
-| `SettingsStateApi26` | API 26+ 实现（SSAID 读写） |
-| `SettingsStateApi31` | API 31+ 实现（SSAID 读写） |
+| `SettingsStateApi26` | API 26+ 实现（SSAID 读写）。写盘前在锁内按 `mWriteGeneration` 复制 `Setting`，再在锁外序列化 |
+| `SettingsStateApi31` | API 31+ 实现（SSAID 读写），写盘顺序与 Api26 相同 |
 
 ### 其他
 | 类 | 职责 |
 |---|------|
-| `KXmlParser` / `KXMLSerializer` | KXML 解析器 |
+| `KXmlParser` / `KXMLSerializer` | KXML 解析器。标签未闭合就遇到文件尾时抛错，不把它当成正常结束 |
 | `libcore.internal.StringPool` | 字符串池 |
 | `libcore.io.IoUtils` | I/O 工具 |
 | `libcore.util.HexEncoding`、`XmlObjectFactory` | 编码和工厂 |

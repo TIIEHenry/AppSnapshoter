@@ -8,6 +8,8 @@ summary: "ADR（Architecture Decision Record）标准格式模板"
 
 # ADR-NNN: [决策标题]
 
+新的决策不要再用这份 frontmatter 模板。写到 `docs/decisions/<主题>.md`，标题下第一行用 `状态：当前有效。`，格式见 `scripts/wiki/formats.md`。
+
 > 状态：[proposed | accepted | deprecated | superseded]
 > 日期：YYYY-MM-DD
 > 关联：[相关 ADR 或文档链接]

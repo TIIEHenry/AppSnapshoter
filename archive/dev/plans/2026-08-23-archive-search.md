@@ -1,5 +1,7 @@
 # Archive Tab Search Implementation Plan
 
+状态：已完成。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development.
 
 **Goal:** Add archive-tab search (set name / group name / app label / package) as a view-layer filter without changing `archiveList` SSOT or persisting collapse.
