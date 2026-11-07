@@ -8,6 +8,7 @@
 | 看 2026-08 审查结论 | [架构审查](reviews/2026-08-architecture/README.md) |
 | 看 2026-10-24 分路审查 | [审查索引](reviews/2026-10-24/review-2026-10-24.md) |
 | 看 2026-11-06 架构重审（43 条已核对，待签收） | [架构审查](reviews/2026-11-06-architecture/README.md) |
+| 看 2026-11-06 项目全量审查 | [项目全量审查](reviews/2026-11-06-project/README.md) |
 | 查旧的决策编号 | [dev/decisions](decisions/INDEX.md)；新决定写在 [docs/decisions](../docs/decisions/document-system.md) |
 | 查接入前的文档系统任务单 | `dev/roadmap/active/phase-doc-system.md` 已替代，不要按它新建文档。现行约定见 [文档系统决策](../docs/decisions/document-system.md) |
 
