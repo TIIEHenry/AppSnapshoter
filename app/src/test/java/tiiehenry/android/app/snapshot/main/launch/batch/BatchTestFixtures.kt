@@ -13,6 +13,7 @@ import tiiehenry.android.snapshot.file.IFileSystem
 internal object BatchTestStubFileSystem : IFileSystem {
     override fun fileType(path: String) = 0
     override fun listDir(path: String) = mutableListOf<String>()
+    override fun listDirOrNull(path: String): MutableList<String>? = null
     override fun calculateSize(path: String) = 0L
     override fun mkdirs(path: String) = true
     override fun delete(path: String) = true

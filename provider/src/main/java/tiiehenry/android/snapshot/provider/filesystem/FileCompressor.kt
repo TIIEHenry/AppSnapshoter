@@ -19,22 +19,10 @@ class FileCompressor(val fs: IFileSystem, val context: Context) : IFileCompresso
         )
     }
 
-    override fun fileExtension(algorithm: String, type: String, file: String): String {
-        when (algorithm) {
-            CompressorAlgorithms.ALGORITHM_ZSTD -> return ".tar.zst"
-            else -> return ".tar"
-        }
-    }
+    override fun fileExtension(algorithm: String, type: String, file: String): String =
+        archiveExtension(algorithm)
 
-    override fun detectAlgorithm(file: String): String {
-        if (file.endsWith(".apk")) {
-            return CompressorAlgorithms.ALGORITHM_TAR
-        }
-        if (file.endsWith(".zst")) {
-            return CompressorAlgorithms.ALGORITHM_ZSTD
-        }
-        return CompressorAlgorithms.ALGORITHM_ZSTD
-    }
+    override fun detectAlgorithm(file: String): String = detectArchiveAlgorithm(file)
 
     override fun compress(
         algorithm: String,
@@ -123,20 +111,35 @@ class FileCompressor(val fs: IFileSystem, val context: Context) : IFileCompresso
         targetDir: String,
         callback: ICompressCallback
     ): ITaskHandler {
-        return when (algorithm) {
+        return when (decompressAlgorithm(algorithm, file)) {
             CompressorAlgorithms.ALGORITHM_ZSTD -> {
                 ZstdDecompressor.decompress(fs, file, targetDir, callback)
             }
 
-            CompressorAlgorithms.ALGORITHM_TAR -> {
-                TarDecompressor.decompress(fs, file, targetDir, callback)
-            }
-
             else -> {
-                // 默认尝试自动检测
-                val detectedAlgorithm = detectAlgorithm(file)
-                decompress(detectedAlgorithm, file, targetDir, callback)
+                TarDecompressor.decompress(fs, file, targetDir, callback)
             }
         }
     }
+}
+
+internal fun archiveExtension(algorithm: String): String = when (algorithm) {
+    CompressorAlgorithms.ALGORITHM_ZSTD -> ".tar.zst"
+    else -> ".tar"
+}
+
+/**
+ * Inverse of [archiveExtension]. `.apk` stays TAR for older snapshots. Unknown suffixes fall back
+ * to ZSTD, the default algorithm.
+ */
+internal fun detectArchiveAlgorithm(file: String): String = when {
+    file.endsWith(".zst") -> CompressorAlgorithms.ALGORITHM_ZSTD
+    file.endsWith(".tar") || file.endsWith(".apk") -> CompressorAlgorithms.ALGORITHM_TAR
+    else -> CompressorAlgorithms.ALGORITHM_ZSTD
+}
+
+/** An empty or unknown [algorithm] is detected from the file name. */
+internal fun decompressAlgorithm(algorithm: String?, file: String): String = when (algorithm) {
+    CompressorAlgorithms.ALGORITHM_ZSTD, CompressorAlgorithms.ALGORITHM_TAR -> algorithm
+    else -> detectArchiveAlgorithm(file)
 }

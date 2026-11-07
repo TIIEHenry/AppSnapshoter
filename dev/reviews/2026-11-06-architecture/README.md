@@ -78,7 +78,7 @@ r01-4 至 r01-7、r02-7、r04-2、r04-3、r04-6 至 r04-8、r05-2、r05-5 至 r0
 - 额外项目的目标路径：限制在本机决定的允许域内，制作、恢复预检、配置编辑三处同一判断，越界即失败。见 [额外项目的路径允许域](../../../docs/decisions/extra-item-restore-target.md)，需求 AS-06。
 - 「取消正在进行的恢复」：改写起点之后整段不可被协程取消；普通取消做完当前应用，强制取消立即中断并报告部分恢复。推翻了 2026-10-24 r10 的重跑和 r15-2 的项间中断。见 [恢复取消](../../../docs/decisions/restore-cancellation.md)，需求 AS-07。
 - 加固计划：结束旧计划，另立 [架构加固第二期](../../plans/2026-11-arch-hardening.md)。旧计划有他人未提交改动，等提交后改为「被替代」再归档。
-- 顺带发现 meta 包名与存档目录的一致性没有校验，记在 [inbox](../../inbox/security/meta-package-name-mismatch.md)。
+- 顺带发现 meta 包名与存档目录的一致性没有校验，记在 [inbox](../../../archive/dev/inbox/security/meta-package-name-mismatch.md)。
 
 ## 修复复审裁定
 

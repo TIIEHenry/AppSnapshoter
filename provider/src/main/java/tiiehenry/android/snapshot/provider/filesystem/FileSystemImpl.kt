@@ -51,6 +51,16 @@ class FileSystemImpl(
         return file.list()?.toMutableList() ?: mutableListOf()
     }
 
+    override fun listDirOrNull(path: String?): MutableList<String>? {
+        if (path == null) return null
+        return try {
+            fileSystemManager.getFile(path).list()?.toMutableList()
+        } catch (e: Exception) {
+            Log.e("FileSystemProvider", "listDirOrNull failed: $path", e)
+            null
+        }
+    }
+
     override fun calculateSize(path: String?): Long {
         if (path == null) return 0L
         val rootService = getRootService()

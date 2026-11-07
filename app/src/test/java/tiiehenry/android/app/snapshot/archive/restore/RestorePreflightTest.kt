@@ -174,4 +174,34 @@ class RestorePreflightTest {
         assertNull(prepared.permissions)
         assertTrue(prepared.warnings.isEmpty())
     }
+
+    private fun named(packageName: String?) = meta().apply { packageInfo.packageName = packageName }
+
+    @Test fun `manifest naming the archive directory's package may restore`() {
+        RestorePreflight.requirePackageMatchesDir(named("com.example"), "com.example", "/group/com.example")
+    }
+
+    @Test fun `manifest naming another package blocks restore`() {
+        val e = assertThrows(ArchivePackageMismatchException::class.java) {
+            RestorePreflight.requirePackageMatchesDir(named("com.evil"), "com.example", "/group/com.example")
+        }
+        assertEquals("com.evil", e.foundPackage)
+        assertEquals("com.example", e.directoryPackage)
+    }
+
+    @Test fun `manifest without a package name blocks restore`() {
+        assertThrows(ArchivePackageMismatchException::class.java) {
+            RestorePreflight.requirePackageMatchesDir(named(null), "com.example", "/group/com.example")
+        }
+        assertThrows(ArchivePackageMismatchException::class.java) {
+            RestorePreflight.requirePackageMatchesDir(MetaInfo(), "com.example", "/group/com.example")
+        }
+    }
+
+    @Test fun `restore target that differs from the archive directory blocks restore`() {
+        val e = assertThrows(ArchivePackageMismatchException::class.java) {
+            RestorePreflight.requirePackageMatchesDir(named("com.example"), "com.evil", "/group/com.example")
+        }
+        assertEquals("com.evil", e.foundPackage)
+    }
 }

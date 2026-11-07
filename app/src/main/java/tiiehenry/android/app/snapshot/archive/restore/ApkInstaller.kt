@@ -67,7 +67,7 @@ object ApkInstaller {
 
         try {
             val decompressor = fs.compressor
-            val algorithm = dataItem.algorithm.ifEmpty { decompressor.detectAlgorithm(archivedApksFile) }
+            val algorithm = dataItem.algorithm.orEmpty().ifEmpty { decompressor.detectAlgorithm(archivedApksFile) }
             val task = decompressor.decompress(algorithm, archivedApksFile, tempDir, compressCallback)
             task.start()
 

@@ -58,7 +58,9 @@ class TimelineFragment : Fragment() {
         exportDirPicker = GroupPathPickerHelper(this) { absolutePath, _ ->
             if (absolutePath.isNotEmpty() && absolutePath != "null") {
                 val exportDir = "$absolutePath/AppSnapshotExport"
-                batchOperator.batchExport(pendingExportEntries, pendingExportGroups, pendingExportTimeRange, exportDir)
+                batchOperator.batchExport(pendingExportEntries, pendingExportGroups, pendingExportTimeRange, exportDir) {
+                    timelineViewModel.clearSelection()
+                }
             }
         }
         exportDirPicker.register()
@@ -349,8 +351,9 @@ class TimelineFragment : Fragment() {
             .setTitle(R.string.timeline_restore)
             .setMessage(getString(R.string.timeline_restore_confirm, entries.size))
             .setPositiveButton(R.string.timeline_restore) { _, _ ->
-                batchOperator.batchRestore(entries, groups, timeRange, strategy)
-                timelineViewModel.clearSelection()
+                batchOperator.batchRestore(entries, groups, timeRange, strategy) {
+                    timelineViewModel.clearSelection()
+                }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()

@@ -70,24 +70,22 @@ internal sealed interface SnapshotManifest {
  * newly synced snapshots. A listing failure, or a directory whose manifest is missing or
  * unreadable, counts as a reference, as in `InstanceCatalog.referencesApk`.
  *
- * `IFileSystem.listDir` returns an empty list when listing fails, so a listing without
- * [mustContain] (the directory the APK is about to be deleted from) is not trusted.
+ * [entries] must tell a failed listing (null or throwing) from an empty directory, as
+ * `IFileSystem.listDirOrNull` does; `IFileSystem.listDir` reports both as empty.
  * A manifest without a digest may have been rewritten by an older version that drops
  * unknown fields, so it references both `{size}` and every `{size}-*` of its version.
  */
 internal fun sharedApkReferencedOnDisk(
-    entries: () -> List<String>,
+    entries: () -> List<String>?,
     manifestOf: (String) -> SnapshotManifest,
     versionCode: Long,
     stem: String,
-    mustContain: String = SharedApks.DIR_NAME,
 ): Boolean {
     val names = try {
         entries()
     } catch (_: Exception) {
         return true
-    }
-    if (mustContain !in names) return true
+    } ?: return true
     return names.any { name ->
         if (name == SharedApks.DIR_NAME || name == InstancePaths.ROOT_DIR) return@any false
         val manifest = try {

@@ -83,6 +83,8 @@
 - `TimelineBatchOperator.batchExport` 将 `val fs = SnapshotApp.getInstance().fileSystem` 与 `fs.mkdirs(destinationPath)` 移入 `launchGlobalBatch` 协程体内部（并用 `try/catch` 兜底）；`copyExportArchives` 改为 `overwrite = true`（或先删目标快照子目录），新增专门的导出复制失败文案替换 `:373` 的 `timeline_batch_no_success`。
 - `batchRestore`、`executeBatchDelete`、`batchExport` 统一在 `tryBeginBatchOperation()` 成功后回调 `onStarted` 清空多选；为删除和导出的 `loadingDialog` 注册 `setOnSuccessListener` 与 `setOnFailListener`；`executeBatchDelete` 按应用条目记录一次失败。
 
+**落地**（agent:mainthread-fixer，2026-11-07）：`TimelineBatchOperator.batchExport` 不再在主线程取 `fileSystem`，改在 `launchGlobalBatch` 的协程体里 `try { SnapshotApp.getInstance().fileSystem.also { it.mkdirs(destinationPath) } }`，解析或建目录抛错时把所有条目记为失败后返回，完成框照常收尾。`copyExportArchives` 改传 `overwrite = true`，同一目录再次导出、重试半成品都能成功（`LinkSafeFiles.copyEntry` 对已存在的目录合并、对文件替换，不跟随符号链接）；单条复制失败的原因改用新文案 `timeline_export_copy_failed`（三语）。`batchRestore`、`batchDelete`、`batchExport` 加 `onStarted` 参数，只在取得全局锁后调用；`TimelineFragment` 的恢复、删除、导出都改为在 `onStarted` 里 `clearSelection()`，被拒时保留多选，导出后退出多选。三个批处理的完成框统一经 `bindResultListeners` 绑「成功项」「失败项」。批删每个条目的删除循环抽成 `internal suspend fun deleteEntryArchives`，返回 `EntryDeleteOutcome(deletedAny, skippedLocked, failure)`，一个应用只记第一条失败、仍继续尝试其余存档；全部锁定的条目既不算成功也不算失败（与原来一致）。测试：新增 `TimelineBatchHelpersTest`（6 条：同一目录导出两次都成功、重试覆盖半成品、取消后不再复制、一个应用多份删不掉只记一次失败、抛错的删除记为失败且后续存档仍尝试、全锁定条目只计跳过）；`RootDepsOffMainThreadTest` 扫描 `batchExport` 在 `launchGlobalBatch(` 之前不出现 `fileSystem`。未做：真机验收；导出覆盖与「仅拿到锁才清多选」属行为变化，需求条目待补（本路不改 `docs/requirements/`）。
+
 ## r07-4 时间线并发查询无代际保护、已选中的「自定义」Chip 无法重开日期选择器，且退出多选后展开态失步
 
 状态：成立。

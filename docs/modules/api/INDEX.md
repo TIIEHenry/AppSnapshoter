@@ -2,8 +2,8 @@
 title: "api 模块"
 type: module
 status: active
-updated: 2026-06-17
-summary: "AIDL 接口 + Java/Kotlin 接口契约，7 个 AIDL + 19 个源文件"
+updated: 2026-11-07
+summary: "进程内接口、压缩器 AIDL 类型和数据类；IServiceClient 是待迁出的例外"
 ---
 
 # api 模块
@@ -14,13 +14,13 @@ summary: "AIDL 接口 + Java/Kotlin 接口契约，7 个 AIDL + 19 个源文件"
 
 ## 概述
 
-契约层，定义 Root 服务 IPC 的全部接口和数据类。**必须保持纯净** — 仅接口和数据类，无实现。26 个源文件（7 AIDL + 19 Java/Kotlin）。
+契约层，定义 app 侧使用的进程内接口、压缩器 AIDL 类型和数据类。主服务的 `ISnapShotRootService.aidl` 不在这里，在 `provider`。规则是只放接口和数据类、不写实现；`IServiceClient` 是已知例外，见下文「设计约束」。
 
 ## AIDL 接口
 
 | 文件 | 职责 |
 |------|------|
-| `IFileCompressor.aidl` | 压缩服务接口（异步、可取消） |
+| `IFileCompressor.aidl` | 压缩/解压入口，返回可取消的 `ITaskHandler`；实现在 app 进程，直接调用，不跨 Binder |
 | `ICompressCallback.aidl` | 压缩进度回调（onProgress、onComplete、onError） |
 | `ITaskHandler.aidl` | 任务控制（cancel、isCancelled） |
 | `AppInfo.aidl` | 应用信息 Parcelable 声明 |
@@ -59,17 +59,18 @@ summary: "AIDL 接口 + Java/Kotlin 接口契约，7 个 AIDL + 19 个源文件"
 ## 设计约束
 
 - `IPackageManager`、`IPermissionManager`、`IFileSystem` 和 AIDL 只放接口与数据类，不写 Root 业务实现。
-- `IServiceClient`、`Providers` 放在本模块，包含绑定实现，并依赖 Android framework。
+- `IServiceClient` 包含绑定实现并依赖 Android framework，是「不写实现」的已知例外。它唯一的子类在 `provider`，计划迁过去（[r01-3](../../../dev/reviews/2026-11-06-architecture/r01-module-boundaries.md)）；在此之前不要再往本模块加实现。`Providers` 是接口。
 - 会改系统状态的调用返回 `boolean`，失败不再用 `void` 吞掉。目前包括 `forceStopPackage`、`suspendPackage`、`unsuspendPackage`、`setAppPermission`、`setAppPermissions`、`setOpsMode`、`resetAppOps`、`setPackageSsaidAsUser`。
 - `getPermissions`、`getPackageSsaidAsUser` 读不到时抛异常，不返回空列表或 null 冒充「没有」；返回空才表示确实没有。
 - `IFileSystem.extractTarFromFd(ParcelFileDescriptor, String)` 从已经打开的描述符解压 tar。调用方保留自己的那份描述符。
+- `IFileSystem.listDir` 在路径不存在、不是目录或远端失败时也返回空表；要据列表删除或注销东西的调用方用 `listDirOrNull`，它只在可读的空目录返回空表，读不到返回 null。
 - `IFileSystem.chownRecursive`、`getFileSecurityContext`、`setFileSecurityContext` 由 Root 进程执行；`chownRecursive` 用 argv `chown -hR`，不可用时逐项 `Os.lchown`，都不跟随符号链接。`chownRecursive` 和 `setFileSecurityContext` 返回空串表示成功，否则返回失败原因；`getFileSecurityContext` 读不到时返回空串。
 
 ## 混合 AIDL/纯接口设计
 
 | 接口 | 类型 | 原因 |
 |------|------|------|
-| `IFileCompressor` | AIDL | 需要异步回调 + 可取消任务 |
+| `IFileCompressor` | AIDL 类型，进程内调用 | 定义成 AIDL 是为了回调和可取消任务；目前实现在 app 进程，`ITaskHandler.start()` 同步阻塞 |
 | `IPackageManager` | 纯 Java | 同步调用，进程内执行 |
 | `IPermissionManager` | 纯 Java | 同步调用，进程内执行 |
 | `IFileSystem` | 纯 Java | 同步调用，进程内执行 |

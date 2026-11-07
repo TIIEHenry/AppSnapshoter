@@ -74,11 +74,52 @@
         "docs": [
           "provider/README.md",
           "docs/modules/provider/*",
-          "docs/architecture/*",
+          "docs/architecture/overview.md",
+          "docs/architecture/root-service.md",
+          "docs/architecture/compression-pipeline.md",
           "docs/decisions/*",
           "docs/systems/snapshot/*",
           "docs/systems/compression/*"
         ]
+      },
+      {
+        "name": "root-connection",
+        "code": [
+          "provider/src/main/java/*/FileSystemProviderImpl.kt",
+          "provider/src/main/java/*/AppManagerImpl.kt",
+          "provider/src/main/java/*/ProvidersImpl.kt",
+          "provider/src/main/java/*/SnapShotRootServiceClient.java",
+          "api/src/main/java/*/IServiceClient.java"
+        ],
+        "docs": ["docs/architecture/root-service.md"]
+      },
+      {
+        "name": "tar-launch",
+        "code": [
+          "provider/src/main/java/*/TarCliLaunch.kt",
+          "provider/src/main/java/*/TarFifoTransfer.kt",
+          "provider/src/main/java/*/handler/FileSystemHandler.kt",
+          "io-tar/src/main/*"
+        ],
+        "docs": ["docs/architecture/compression-pipeline.md", "docs/systems/compression/INDEX.md"]
+      },
+      {
+        "name": "external-surface",
+        "code": [
+          "app/src/main/AndroidManifest.xml",
+          "app/src/main/java/*/external/*",
+          "instance-sdk/src/main/*"
+        ],
+        "docs": ["docs/architecture/cross-cutting/security.md"]
+      },
+      {
+        "name": "storage",
+        "code": [
+          "app/src/main/java/*/config/*",
+          "app/src/main/java/*/external/ExternalAccessStore.kt",
+          "app/src/main/java/*/utils/AppSuspendTracker.kt"
+        ],
+        "docs": ["docs/architecture/cross-cutting/storage.md"]
       },
       {
         "name": "api",

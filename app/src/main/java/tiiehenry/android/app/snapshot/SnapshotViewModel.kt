@@ -14,6 +14,7 @@ import tiiehenry.android.app.snapshot.group.busyMessageRes
 import tiiehenry.android.app.snapshot.main.launch.ArchiveListItem
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
 import tiiehenry.android.app.snapshot.repository.PathRegistrationResult
+import tiiehenry.android.app.snapshot.repository.RootDeps
 import tiiehenry.android.snapshot.app.UserInfoHide
 
 /**
@@ -85,34 +86,27 @@ class SnapshotViewModel : ViewModel() {
     fun resolveGroupSet(setId: String, fallback: SnapGroupSet? = null): SnapGroupSet? =
         groupSetList.value?.find { it.id == setId } ?: fallback
 
-    private fun appDeps() = SnapshotApp.getInstance().let {
-        Triple(SnapshotApp.getContext(), it.fileSystem, it.appManager)
-    }
+    /** Providers 在仓库作用域里由 [RootDeps.resolve] 解析；这里在主线程调用也不会触发重连检查。 */
+    private fun rootDeps() = RootDeps(
+        context = SnapshotApp.getContext(),
+        fileSystem = { SnapshotApp.getInstance().fileSystem },
+        appManager = { SnapshotApp.getInstance().appManager },
+    )
 
     fun loadData() {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.loadData(context, fileSystem, appManager)
+        repository.loadData(rootDeps())
     }
 
     fun loadGroups() {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.scheduleLoadGroups(context, fileSystem, appManager)
+        repository.scheduleLoadGroups(rootDeps())
     }
 
     fun refreshGroup(groupId: String) {
-        repository.refreshGroup(
-            context = SnapshotApp.getContext(),
-            fileSystem = { SnapshotApp.getInstance().fileSystem },
-            appManager = { SnapshotApp.getInstance().appManager },
-            groupId = groupId,
-        )
+        repository.refreshGroup(rootDeps(), groupId)
     }
 
     fun loadApps() {
-        repository.scheduleLoadApps(
-            fileSystem = { SnapshotApp.getInstance().fileSystem },
-            appManager = { SnapshotApp.getInstance().appManager },
-        )
+        repository.scheduleLoadApps(rootDeps())
     }
 
     fun uninstallApp(
@@ -121,8 +115,7 @@ class SnapshotViewModel : ViewModel() {
         onComplete: (tiiehenry.android.app.snapshot.group.UninstallAppResult) -> Unit,
     ) {
         repository.uninstallInstalledApp(
-            fileSystem = { SnapshotApp.getInstance().fileSystem },
-            appManager = { SnapshotApp.getInstance().appManager },
+            deps = rootDeps(),
             packageName = packageName,
             userId = userId,
             onComplete = onComplete,
@@ -135,8 +128,7 @@ class SnapshotViewModel : ViewModel() {
         userId: Int = 0,
         onComplete: ((PathRegistrationResult) -> Unit)? = null,
     ) {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.addGroup(context, fileSystem, appManager, name, path, userId, onComplete)
+        repository.addGroup(rootDeps(), name, path, userId, onComplete)
     }
 
     fun addGroupSet(
@@ -144,13 +136,11 @@ class SnapshotViewModel : ViewModel() {
         path: String,
         onComplete: ((PathRegistrationResult) -> Unit)? = null,
     ) {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.addGroupSet(context, fileSystem, appManager, name, path, onComplete)
+        repository.addGroupSet(rootDeps(), name, path, onComplete)
     }
 
     fun refreshGroupSet(setId: String, onComplete: ((Int) -> Unit)? = null) {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.refreshGroupSet(context, fileSystem, appManager, setId, onComplete)
+        repository.refreshGroupSet(rootDeps(), setId, onComplete)
     }
 
     fun deleteGroupSet(
@@ -158,8 +148,7 @@ class SnapshotViewModel : ViewModel() {
         mode: AppDataRepository.DeleteGroupSetMode = AppDataRepository.DeleteGroupSetMode.SET_ONLY,
         onComplete: ((Boolean) -> Unit)? = null,
     ) {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.deleteGroupSet(context, fileSystem, appManager, setId, mode, onComplete)
+        repository.deleteGroupSet(rootDeps(), setId, mode, onComplete)
     }
 
     fun setGroupSetCollapsed(setId: String, collapsed: Boolean) {
@@ -171,13 +160,11 @@ class SnapshotViewModel : ViewModel() {
     }
 
     fun saveArchiveRootsOrder(roots: List<ArchiveRoot>, onComplete: (() -> Unit)? = null) {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.saveArchiveRootsOrder(context, fileSystem, appManager, roots, onComplete)
+        repository.saveArchiveRootsOrder(rootDeps(), roots, onComplete)
     }
 
     fun saveGroupSetOrder(setId: String, basenames: List<String>, onComplete: (() -> Unit)? = null) {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.saveGroupSetOrder(context, fileSystem, appManager, setId, basenames, onComplete)
+        repository.saveGroupSetOrder(rootDeps(), setId, basenames, onComplete)
     }
 
     fun updateGroupPath(
@@ -187,10 +174,7 @@ class SnapshotViewModel : ViewModel() {
         userId: Int? = null,
         onComplete: ((PathRegistrationResult) -> Unit)? = null,
     ) {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.updateGroupPath(
-            context, fileSystem, appManager, groupId, newPath, newName, userId, onComplete
-        )
+        repository.updateGroupPath(rootDeps(), groupId, newPath, newName, userId, onComplete)
     }
 
     fun updateGroupSetPath(
@@ -200,15 +184,11 @@ class SnapshotViewModel : ViewModel() {
         accentColor: Int? = null,
         onComplete: ((PathRegistrationResult) -> Unit)? = null,
     ) {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.updateGroupSetPath(
-            context, fileSystem, appManager, setId, newPath, newName, accentColor, onComplete
-        )
+        repository.updateGroupSetPath(rootDeps(), setId, newPath, newName, accentColor, onComplete)
     }
 
     fun upgradeEmptyGroupToSet(groupId: String, setName: String, onComplete: ((Int) -> Unit)? = null) {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.upgradeEmptyGroupToSet(context, fileSystem, appManager, groupId, setName, onComplete)
+        repository.upgradeEmptyGroupToSet(rootDeps(), groupId, setName, onComplete)
     }
 
     fun addAppsToGroup(
@@ -216,11 +196,8 @@ class SnapshotViewModel : ViewModel() {
         appInfos: List<AppInfo>,
         callback: (tiiehenry.android.app.snapshot.group.AddAppsResult) -> Unit,
     ) {
-        val (context, fileSystem, appManager) = appDeps()
         repository.addAppsToGroup(
-            context = context,
-            fileSystem = fileSystem,
-            appManager = appManager,
+            deps = rootDeps(),
             groupId = groupId,
             currentGroups = groupList.value ?: emptyList(),
             appInfos = appInfos,
@@ -234,10 +211,7 @@ class SnapshotViewModel : ViewModel() {
         packageName: String,
         callback: (tiiehenry.android.app.snapshot.group.MoveAppResult) -> Unit,
     ) {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.moveAppBetweenGroups(
-            context, fileSystem, appManager, fromGroupId, toGroupId, packageName, callback
-        )
+        repository.moveAppBetweenGroups(rootDeps(), fromGroupId, toGroupId, packageName, callback)
     }
 
     fun setMembershipMode(
@@ -245,16 +219,12 @@ class SnapshotViewModel : ViewModel() {
         mode: tiiehenry.android.app.snapshot.group.GroupMembershipMode,
         callback: (tiiehenry.android.app.snapshot.group.SetMembershipModeResult) -> Unit,
     ) {
-        val (context, fileSystem, appManager) = appDeps()
-        repository.setMembershipMode(context, fileSystem, appManager, groupId, mode, callback)
+        repository.setMembershipMode(rootDeps(), groupId, mode, callback)
     }
 
     fun deleteGroup(groupId: String, deleteFiles: Boolean = false) {
-        val (context, fileSystem, appManager) = appDeps()
         repository.deleteGroup(
-            context = context,
-            fileSystem = fileSystem,
-            appManager = appManager,
+            deps = rootDeps(),
             groupId = groupId,
             currentGroups = groupList.value ?: emptyList(),
             deleteFiles = deleteFiles,

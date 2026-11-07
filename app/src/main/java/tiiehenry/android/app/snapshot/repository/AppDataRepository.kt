@@ -96,13 +96,14 @@ class AppDataRepository private constructor() {
     private var appsCatalogLoaded: Boolean = false
     val isAppsCatalogLoaded = MutableLiveData(false)
 
-    fun loadData(context: Context, fileSystem: IFileSystem, appManager: IAppManager) {
+    fun loadData(deps: RootDeps) {
         scope.launch {
             isAppsLoading.postValue(true)
             // loadApps 返回后已在自己的 finally 里清加载态。提前失败或取消时必须在这里清掉，
             // 否则 isAppsLoading 一直为 true，目录重试条件 !isAppsLoading 永不成立。
             var appsLoadFinished = false
             try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 val groups = loadGroups(context, fileSystem, appManager)
                 reconcileInstances(fileSystem, groups)
                 loadApps(fileSystem, appManager)
@@ -119,9 +120,10 @@ class AppDataRepository private constructor() {
         }
     }
 
-    fun scheduleLoadGroups(context: Context, fileSystem: IFileSystem, appManager: IAppManager) {
+    fun scheduleLoadGroups(deps: RootDeps) {
         scope.launch {
             try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 val groups = loadGroups(context, fileSystem, appManager)
                 reconcileInstances(fileSystem, groups)
             } catch (e: CancellationException) {
@@ -170,16 +172,10 @@ class AppDataRepository private constructor() {
         }
     }
 
-    fun refreshGroup(
-        context: Context,
-        fileSystem: () -> IFileSystem,
-        appManager: () -> IAppManager,
-        groupId: String,
-    ) {
+    fun refreshGroup(deps: RootDeps, groupId: String) {
         scope.launch {
             try {
-                val fs = fileSystem()
-                val manager = appManager()
+                val (context, fs, manager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     if (loadedGroups.none { it.id == groupId }) return@withLock
                     // Scan a detached model so UI readers neither wait on its lock nor see a partial list.
@@ -195,14 +191,12 @@ class AppDataRepository private constructor() {
         }
     }
 
-    fun scheduleLoadApps(
-        fileSystem: () -> IFileSystem,
-        appManager: () -> IAppManager,
-    ) {
+    fun scheduleLoadApps(deps: RootDeps) {
         scope.launch {
             isAppsLoading.postValue(true)
             try {
-                loadApps(fileSystem(), appManager())
+                val (_, fileSystem, appManager) = deps.resolve()
+                loadApps(fileSystem, appManager)
             } catch (e: Exception) {
                 Log.e(TAG, "scheduleLoadApps failed", e)
                 isAppsLoading.postValue(false)
@@ -211,8 +205,7 @@ class AppDataRepository private constructor() {
     }
 
     fun uninstallInstalledApp(
-        fileSystem: () -> IFileSystem,
-        appManager: () -> IAppManager,
+        deps: RootDeps,
         packageName: String,
         userId: Int,
         onComplete: (UninstallAppResult) -> Unit,
@@ -222,10 +215,17 @@ class AppDataRepository private constructor() {
                 withContext(Dispatchers.Main) { onComplete(UninstallAppResult.Busy) }
                 return@launch
             }
-            val ok = appManager().uninstallApk(packageName, userId)
+            val (_, fileSystem, appManager) = try {
+                deps.resolve()
+            } catch (e: Exception) {
+                Log.e(TAG, "uninstallInstalledApp: providers unavailable", e)
+                withContext(Dispatchers.Main) { onComplete(UninstallAppResult.Failed) }
+                return@launch
+            }
+            val ok = appManager.uninstallApk(packageName, userId)
             if (ok) {
                 isAppsLoading.postValue(true)
-                loadApps(fileSystem(), appManager())
+                loadApps(fileSystem, appManager)
                 withContext(Dispatchers.Main) { onComplete(UninstallAppResult.Success) }
             } else {
                 withContext(Dispatchers.Main) { onComplete(UninstallAppResult.Failed) }
@@ -458,9 +458,7 @@ class AppDataRepository private constructor() {
     }
 
     fun addGroup(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         name: String,
         path: String,
         userId: Int = 0,
@@ -468,6 +466,7 @@ class AppDataRepository private constructor() {
     ) {
         scope.launch {
             val result = try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     val normalizedPath = GroupSetMembership.normalizePath(path)
                     when {
@@ -480,10 +479,9 @@ class AppDataRepository private constructor() {
                             PathRegistrationResult.OccupiedByGroup
                         }
                         else -> {
+                            prepareRegistrationDirectory(normalizedPath, fileSystem::fileType, fileSystem::mkdirs)
+                                ?.let { return@withLock PathRegistrationResult.Error(it) }
                             val groupId = UUID.randomUUID().toString().substring(0, 7)
-                            if (!fileSystem.exists(normalizedPath)) {
-                                fileSystem.mkdirs(normalizedPath)
-                            }
                             val group = SnapGroup(groupId)
                             group.config.registerPath(normalizedPath, name, userId)
 
@@ -511,15 +509,14 @@ class AppDataRepository private constructor() {
     }
 
     fun addGroupSet(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         name: String,
         path: String,
         onComplete: ((PathRegistrationResult) -> Unit)? = null,
     ) {
         scope.launch {
             val result = try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     val normalizedPath = GroupSetMembership.normalizePath(path)
                     when {
@@ -532,9 +529,8 @@ class AppDataRepository private constructor() {
                             PathRegistrationResult.OccupiedByGroup
                         }
                         else -> {
-                            if (!fileSystem.exists(normalizedPath)) {
-                                fileSystem.mkdirs(normalizedPath)
-                            }
+                            prepareRegistrationDirectory(normalizedPath, fileSystem::fileType, fileSystem::mkdirs)
+                                ?.let { return@withLock PathRegistrationResult.Error(it) }
                             val setId = UUID.randomUUID().toString().substring(0, 7)
                             val set = SnapGroupSet(setId)
                             set.path = normalizedPath
@@ -573,7 +569,7 @@ class AppDataRepository private constructor() {
             groups = groupIds,
             pathsById = pathsById,
             groupOrder = set.groupOrder,
-            listDir = { fileSystem.listDir(it) },
+            listDir = { fileSystem.listDirOrNull(it) },
             fileType = { fileSystem.fileType(it) },
             groupJsonExists = { fileSystem.exists(it) },
         )
@@ -612,15 +608,14 @@ class AppDataRepository private constructor() {
     }
 
     fun refreshGroupSet(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         setId: String,
         onComplete: ((Int) -> Unit)? = null,
     ) {
         scope.launch {
             var count = 0
             try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     val set = (loadedSets.find { it.id == setId }
                         ?: SnapGroupSet(setId))
@@ -645,15 +640,14 @@ class AppDataRepository private constructor() {
     }
 
     fun deleteGroupSet(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         setId: String,
         mode: DeleteGroupSetMode = DeleteGroupSetMode.SET_ONLY,
         onComplete: ((Boolean) -> Unit)? = null,
     ) {
         scope.launch {
             val success = try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     val set = loadedSets.find { it.id == setId }
                         ?: SnapGroupSet(setId)
@@ -756,14 +750,13 @@ class AppDataRepository private constructor() {
     }
 
     fun saveArchiveRootsOrder(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         roots: List<ArchiveRoot>,
         onComplete: (() -> Unit)? = null,
     ) {
         scope.launch {
             try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     // ID 集合不变：只重排
                     val oldIds = GlobalConfig.groups.toSet()
@@ -782,15 +775,14 @@ class AppDataRepository private constructor() {
     }
 
     fun saveGroupSetOrder(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         setId: String,
         basenames: List<String>,
         onComplete: (() -> Unit)? = null,
     ) {
         scope.launch {
             try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     val set = loadedSets.find { it.id == setId }
                         ?: SnapGroupSet(setId)
@@ -807,9 +799,7 @@ class AppDataRepository private constructor() {
     }
 
     fun updateGroupPath(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         groupId: String,
         newPath: String,
         newName: String? = null,
@@ -818,6 +808,7 @@ class AppDataRepository private constructor() {
     ) {
         scope.launch {
             val result = try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     val group = loadedGroups.find { it.id == groupId }
                         ?: SnapGroup(groupId)
@@ -839,6 +830,8 @@ class AppDataRepository private constructor() {
                         }
                     }
 
+                    prepareRegistrationDirectory(normalized, fileSystem::fileType, fileSystem::mkdirs)
+                        ?.let { return@withLock PathRegistrationResult.Error(it) }
                     group.path = normalized
                     if (newName != null) group.name = newName
                     if (userId != null) group.userId = userId
@@ -875,9 +868,7 @@ class AppDataRepository private constructor() {
     }
 
     fun updateGroupSetPath(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         setId: String,
         newPath: String,
         newName: String? = null,
@@ -886,6 +877,7 @@ class AppDataRepository private constructor() {
     ) {
         scope.launch {
             val result = try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     val set = loadedSets.find { it.id == setId }
                         ?: SnapGroupSet(setId)
@@ -903,6 +895,8 @@ class AppDataRepository private constructor() {
                             }
                         }
                     }
+                    prepareRegistrationDirectory(normalized, fileSystem::fileType, fileSystem::mkdirs)
+                        ?.let { return@withLock PathRegistrationResult.Error(it) }
                     set.path = normalized
                     if (newName != null) set.name = newName
                     if (accentColor != null) set.accentColor = accentColor
@@ -923,9 +917,7 @@ class AppDataRepository private constructor() {
      * 将空 SnapGroup（path 将成为集目录）升级为分组集：先取消分组登记再 addGroupSet。
      */
     fun upgradeEmptyGroupToSet(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         groupId: String,
         setName: String,
         onComplete: ((Int) -> Unit)? = null,
@@ -933,6 +925,7 @@ class AppDataRepository private constructor() {
         scope.launch {
             var discovered = 0
             try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     val group = loadedGroups.find { it.id == groupId }
                         ?: SnapGroup(groupId)
@@ -962,9 +955,7 @@ class AppDataRepository private constructor() {
     }
 
     fun addAppsToGroup(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         groupId: String,
         currentGroups: List<SnapGroup>,
         appInfos: List<AppInfo>,
@@ -973,6 +964,7 @@ class AppDataRepository private constructor() {
         scope.launch {
             val resultItems = linkedMapOf<String, AddAppItemResult>()
             try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     val groups = loadedGroups.ifEmpty { currentGroups }
                     val group = groups.find { it.id == groupId }
@@ -1055,15 +1047,14 @@ class AppDataRepository private constructor() {
     }
 
     fun setMembershipMode(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         groupId: String,
         mode: GroupMembershipMode,
         onComplete: ((SetMembershipModeResult) -> Unit)? = null,
     ) {
         scope.launch {
             val outcome = try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     val groups = loadedGroups
                     val group = groups.find { it.id == groupId }
@@ -1103,18 +1094,22 @@ class AppDataRepository private constructor() {
     }
 
     fun moveAppBetweenGroups(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         fromGroupId: String,
         toGroupId: String,
         packageName: String,
         onComplete: ((MoveAppResult) -> Unit)? = null,
     ) {
         scope.launch {
-            val outcome = moveAppBetweenGroupsLocked(
-                context, fileSystem, appManager, fromGroupId, toGroupId, packageName
-            )
+            val outcome = try {
+                val (context, fileSystem, appManager) = deps.resolve()
+                moveAppBetweenGroupsLocked(
+                    context, fileSystem, appManager, fromGroupId, toGroupId, packageName
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "moveAppBetweenGroups failed", e)
+                MoveAppResult.Error(e.message ?: "move failed")
+            }
             withContext(Dispatchers.Main) {
                 onComplete?.invoke(outcome)
             }
@@ -1269,15 +1264,8 @@ class AppDataRepository private constructor() {
         }
     }
 
-    private fun isCompletePackageDir(fileSystem: IFileSystem, path: String): Boolean {
-        if (!fileSystem.exists(path) || fileSystem.fileType(path) != IFileType.TYPE_DIR) return false
-        return !isCompletelyEmptyDir(fileSystem, path)
-    }
-
     fun deleteGroup(
-        context: Context,
-        fileSystem: IFileSystem,
-        appManager: IAppManager,
+        deps: RootDeps,
         groupId: String,
         currentGroups: List<SnapGroup>,
         deleteFiles: Boolean = false,
@@ -1285,6 +1273,7 @@ class AppDataRepository private constructor() {
     ) {
         scope.launch {
             try {
+                val (context, fileSystem, appManager) = deps.resolve()
                 val removed = loadGroupsMutex.withLock {
                     val group = (loadedGroups.ifEmpty { currentGroups }).find { it.id == groupId }
                         ?: return@withLock false

@@ -11,9 +11,7 @@ import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
@@ -371,41 +369,37 @@ class GroupItemAdapter(
         private fun clearAllArchives(item: ArchivedApp, onComplete: () -> Unit) {
             viewModel.viewModelScope.launch {
                 val result = ArchiveManager.clearAllArchives(item)
-                withContext(Dispatchers.Main) {
-                    val ui = archiveMutationUi(
-                        result,
-                        R.string.group_delete_archive_success,
-                        snapshotViewModel.batchBusyMessageRes(),
-                    )
-                    Toast.makeText(binding.root.context, ui.messageRes, Toast.LENGTH_SHORT).show()
-                    if (result is ArchiveMutation.Done) ArchiveManager.reloadArchives(item, true)
-                    if (ui.refreshGrid) {
-                        groupsHolder.refresh(group, groupsHolder.binding.groupRecyclerView)
-                    }
-                    onComplete()
+                val ui = archiveMutationUi(
+                    result,
+                    R.string.group_delete_archive_success,
+                    snapshotViewModel.batchBusyMessageRes(),
+                )
+                Toast.makeText(binding.root.context, ui.messageRes, Toast.LENGTH_SHORT).show()
+                if (result is ArchiveMutation.Done) ArchiveManager.reloadArchives(item, true)
+                if (ui.refreshGrid) {
+                    groupsHolder.refresh(group, groupsHolder.binding.groupRecyclerView)
                 }
+                onComplete()
             }
         }
 
         private fun deleteAppCompletely(item: ArchivedApp, onComplete: () -> Unit) {
             viewModel.viewModelScope.launch {
                 val result = ArchiveManager.deleteAppCompletely(item, group)
-                withContext(Dispatchers.Main) {
-                    val ui = archiveMutationUi(
-                        result,
-                        R.string.group_delete_app_success,
-                        snapshotViewModel.batchBusyMessageRes(),
-                    )
-                    Toast.makeText(binding.root.context, ui.messageRes, Toast.LENGTH_SHORT).show()
-                    applyDeleteAppResult(
-                        success = ui.refreshGrid,
-                        apps = group.apps,
-                        item = item,
-                        refresh = { groupsHolder.refresh(group, groupsHolder.binding.groupRecyclerView) },
-                        loadGroups = { snapshotViewModel.loadGroups() },
-                    )
-                    onComplete()
-                }
+                val ui = archiveMutationUi(
+                    result,
+                    R.string.group_delete_app_success,
+                    snapshotViewModel.batchBusyMessageRes(),
+                )
+                Toast.makeText(binding.root.context, ui.messageRes, Toast.LENGTH_SHORT).show()
+                applyDeleteAppResult(
+                    success = ui.refreshGrid,
+                    apps = group.apps,
+                    item = item,
+                    refresh = { groupsHolder.refresh(group, groupsHolder.binding.groupRecyclerView) },
+                    loadGroups = { snapshotViewModel.loadGroups() },
+                )
+                onComplete()
             }
         }
 

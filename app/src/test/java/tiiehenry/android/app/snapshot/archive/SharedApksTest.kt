@@ -29,7 +29,7 @@ class SharedApksTest {
         disk: Map<String, SnapshotManifest>,
         versionCode: Long = 7,
         stem: String,
-        entries: () -> List<String> = { disk.keys.toList() + SharedApks.DIR_NAME },
+        entries: () -> List<String>? = { disk.keys.toList() + SharedApks.DIR_NAME },
     ) = sharedApkReferencedOnDisk(entries, { disk.getValue(it) }, versionCode, stem)
 
     private fun fsWithType(type: Int): IFileSystem = object : IFileSystem by BatchTestStubFileSystem {
@@ -127,13 +127,14 @@ class SharedApksTest {
         assertFalse(referenced(disk, stem = "123-aa"))
     }
 
-    @Test fun `empty listing keeps the APK`() {
-        assertTrue(referenced(emptyMap(), stem = "123-aa", entries = { emptyList() }))
+    @Test fun `listing reported as failed keeps the APK`() {
+        assertTrue(referenced(emptyMap(), stem = "123-aa", entries = { null }))
     }
 
-    @Test fun `listing without the apks directory keeps the APK`() {
+    @Test fun `readable listing is trusted without the apks directory`() {
         val disk = mapOf("other-content" to SnapshotManifest.Read(meta(7, 123, "bb")))
-        assertTrue(referenced(disk, stem = "123-aa", entries = { disk.keys.toList() }))
+        assertFalse(referenced(disk, stem = "123-aa", entries = { disk.keys.toList() }))
+        assertFalse(referenced(emptyMap(), stem = "123-aa", entries = { emptyList() }))
     }
 
     @Test fun `entry reported as missing right after listing keeps the APK`() {

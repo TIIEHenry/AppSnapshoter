@@ -60,6 +60,21 @@ object ArchiveRestorer {
         }
     }
 
+    private fun validateRestorePackage(context: Context, archivedApp: ArchivedApp, archiveItem: ArchiveItem) {
+        try {
+            RestorePreflight.requirePackageMatchesDir(
+                archiveItem.metaInfo,
+                archiveItem.appInfo.packageName,
+                archivedApp.packageDir
+            )
+        } catch (e: ArchivePackageMismatchException) {
+            throw IllegalStateException(
+                context.getString(R.string.archive_package_mismatch, e.foundPackage, e.directoryPackage),
+                e
+            )
+        }
+    }
+
     /**
      * 调用方必须已持有 [ArchivedApp.packageDir] 的占用（全局批处理或该目录的包级锁）；
      * 这里不再取锁，因为锁不可重入，再取会拒绝调用方自己。
@@ -239,6 +254,7 @@ object ArchiveRestorer {
         beforeOverwrite: suspend () -> Unit = {},
     ) {
         validateRestoreUserId(archiveItem)
+        validateRestorePackage(context, archivedApp, archiveItem)
 
         val appInfo = archiveItem.appInfo
         val packageName = appInfo.packageName
@@ -334,6 +350,7 @@ object ArchiveRestorer {
         selectedTypes: Set<String>
     ) {
         validateRestoreUserId(archiveItem)
+        validateRestorePackage(context, archivedApp, archiveItem)
 
         val appInfo = archiveItem.appInfo
         val packageName = appInfo.packageName

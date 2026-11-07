@@ -105,9 +105,9 @@ flowchart TB
 
 Root 服务通过 `UserManagerHidden.getUsers()` 获取系统全部用户，并用 `getInstalledPackagesAsUser` 按用户枚举已安装应用。
 
-关键代码：`provider/.../PackageManagerDelegate.kt` — `getInstalledAppInfos()`、`getUsers()`。
+关键代码：`provider/.../PackageManagerDelegate.kt` — `getInstalledPackageNames(flags, userId)`、`getUsers()`。
 
-`AppManagerImpl.getInstalledPackages` 现按 `userId` 过滤缓存，语义与性能均正确。
+`AppManagerImpl.getInstalledPackages(flags, userId)` 不再缓存全用户列表，每次只向 Root 服务查询该用户、原样透传 `flags`；查询失败时抛异常，由目录扫描判该用户失败，不当成「没有应用」（见 [r02-2](../../../dev/reviews/2026-11-06-project/r02-provider.md)）。
 
 ### 3.2 分组绑定用户
 

@@ -425,8 +425,11 @@ sequenceDiagram
 | 源无、目标有且完整 | **AlreadyAtTarget**：补元数据成功 |
 | 源有、目标有且完整非空 | `TargetNonEmpty` |
 | 源有、目标有且判定残缺 | 删残缺目标后重试 copy |
+| 源无、目标有但不完整 | `Error`（源包目录缺失），不补元数据 |
 | 源无、目标无 | `Error` |
 | 只迁了目录、图标仍在源 | 补迁图标，可重入 |
+
+「完整」指目标包目录里至少有一份带 `meta-info.json` 的快照目录（不以 `.` 开头），或 `instances/{id}/meta-info.json` 的固定实例；只有 `apks/`、空 `instances/` 或只带 pending 清单不算（`PackageDirTransfer.isCompletePackageDir`）。目录比较时，列目录失败、条目 stat 失败或遇到符号链接、FIFO 等普通文件和目录以外的节点，整棵树按不可比较处理：不删目标、不判定复制完成；`move` 失败后的复制只在源树可比较时进行，复制核对要求源的文件（同长度）和目录（含深层空目录）都到达目标，否则删掉复制品、保留源。
 
 **禁止 fallback add：** 源不存在时默认失败。唯一例外须同时满足「无任何独占 owner」且产品显式允许（本方案默认不启用该例外）。
 

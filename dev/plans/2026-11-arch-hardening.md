@@ -25,9 +25,9 @@
 这些不算计划项，但下面各批要在它们之后开始：
 
 - 2026-11-06 修复的 7 条 P1 与修复复审的本轮修完成真机验收，步骤见各问题的「落地」段。复审额外要验的：r07-1 的 `BlockingFifoTest` 仪器化用例；r08-1 的 `cmd package install`（含 split APK）在 Magisk、KernelSU、APatch 上各一台；root 服务里 `ProcessBuilder` 退出码是否可靠（卸载不存在的包应非零）；r08-2 的 GBK 文件名恢复后属主；r10-1 在 SSAID 写回失败的 ROM 上恢复后有记录、不再落入「自上次恢复以来」。
-- r06 的六条文档漂移改掉。
+- r06 的六条文档漂移改掉。已处理（2026-11-07，agent:docs-fixer）：r06-1 至 r06-7 涉及的现行文档、`AGENTS.md` 和 `docs/wiki.json` 提醒已按代码现状改，见各条落地记录。未完成：`DESIGN.md` 第 2、3 条原则与「混合 AIDL/纯接口」三处在 `remind.ask_user` 里，建议文本写在 r06-1、r06-4、r06-5 的「待用户确认」段，等用户确认；r06-2 的代码部分（补 `INTERNET`、隐藏 MCP 开关）留待后续。
 - r04-4、r03-6 涉及的他人未提交改动在提交前处理。已处理（2026-11-06），见两条的落地记录；`assembleRelease` 已于 2026-11-07 通过。
-- r04-2（主线程取 `fileSystem`）单独先修。
+- r04-2（主线程取 `fileSystem`）单独先修。已修（2026-11-07，agent:mainthread-fixer）：仓库入口改收 `RootDeps`、在协程内解析，`RootDepsOffMainThreadTest` 守住；同类的项目审查 r08-4（`ArchiveManager`）、r07-3（时间线导出）一并修，见三条的落地记录。未完成：杀 root 服务进程后的真机验收。
 
 ## 任务清单
 
@@ -40,7 +40,7 @@
 
 - [ ] 按 [额外项目的路径允许域](../../docs/decisions/extra-item-restore-target.md) 落地 `ExtraItemTargets` 与三处接入，覆盖 r02-2 余项。
 - [ ] `security.md` 威胁模型改为「快照内容与共享存储上的配置是不可信输入」。
-- [ ] 处理 [meta 包名与存档目录不一致](../inbox/security/meta-package-name-mismatch.md) 的分诊结论。
+- [x] 处理 [meta 包名与存档目录不一致](../../archive/dev/inbox/security/meta-package-name-mismatch.md) 的分诊结论。2026-11-07 随项目审查 r05-1 落地：加载时以包目录名为权威包名，恢复前校验清单包名与目标包名，见 [r05-1](../reviews/2026-11-06-project/r05-config-group.md) 落地记录。
 
 ### 第 3 批：Root 表面收窄
 
@@ -48,8 +48,9 @@
 - [ ] r02-3：`stdOut`、`stdErr`、`pipeFile` 限定在缓存目录；`onTransact` 校验调用方 uid。
 - [ ] r02-1：11 处 `RemoteException` 换成能过 Binder 的异常，加源码扫描测试。
 - [ ] 第 2 批的目标允许域下沉到 root 解压入口。
+- [ ] r06-2 代码部分：给 `app` 补 `android.permission.INTERNET` 并在真机确认 MCP 能监听；补上之前在设置页隐藏 MCP 开关，并在 `INSTANCE.md` 写清现状。
 - [ ] `AppLauncher` 的 `am moveTaskToFront` 在 Android 16 上是未知命令（退出 255），每次都靠回退到 `am start`；换成可用的调用或删掉这一步。
-- [ ] r10-3 余项：`IFileSystem.listDirOrNull`，让列目录失败和空目录可区分；之后去掉 `SharedApks` 里「列表须含 `apks`」的间接判断。
+- [x] r10-3 余项：`IFileSystem.listDirOrNull`，让列目录失败和空目录可区分；之后去掉 `SharedApks` 里「列表须含 `apks`」的间接判断。已完成（agent:repo-fixer，2026-11-07，随项目审查 r06-3 落地）：`FileSystemImpl` 透传 libsu 的 null；`sharedApkReferencedOnDisk` 收 `List<String>?`，null 保留 APK，去掉 `mustContain`；分组集发现与 `PackageDirTransfer` 也改用它。`ArchiveManager.clearAllArchives` 的 `sharedApksRemovable`（重列须含 `apks`）和 `cleanupArchivedApks` 的版本目录判断仍用 `listDir`，未改。
 
 ### 第 4 批：边界机械检查
 

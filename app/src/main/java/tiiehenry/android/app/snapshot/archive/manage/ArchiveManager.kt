@@ -1,5 +1,7 @@
 package tiiehenry.android.app.snapshot.archive.manage
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.SharedApks
@@ -32,9 +34,8 @@ object ArchiveManager {
         archiveItem: ArchiveItem,
         packageOpHeld: Boolean = false,
     ): ArchiveMutation = mutate(item.packageDir, packageOpHeld) {
-        val fs = SnapshotApp.getInstance().fileSystem
         deleteArchiveThenCleanup(
-            delete = { fs.delete(archiveItem.path) },
+            delete = { SnapshotApp.getInstance().fileSystem.delete(archiveItem.path) },
             cleanup = { cleanupArchivedApks(item, archiveItem) }
         )
     }
@@ -50,7 +51,7 @@ object ArchiveManager {
         val versionCode = packageInfo.versionCode
         val stem = SharedApks.stem(packageInfo)
         val referencedBySnapshot = sharedApkReferencedOnDisk(
-            entries = { fs.listDir(item.packageDir) },
+            entries = { fs.listDirOrNull(item.packageDir) },
             manifestOf = { name ->
                 readSnapshotManifest(fs, Paths.get(item.packageDir, name).absolutePathString())
             },
@@ -88,9 +89,8 @@ object ArchiveManager {
      */
     suspend fun clearAllArchives(item: ArchivedApp, packageOpHeld: Boolean = false): ArchiveMutation =
         mutate(item.packageDir, packageOpHeld) {
-        val fs = SnapshotApp.getInstance().fileSystem
-
         try {
+            val fs = SnapshotApp.getInstance().fileSystem
             // 删除存档子目录，但保留图标文件
             val archiveNames = fs.listDir(item.packageDir)
             // Check the directory, not decoded metadata: a corrupt instance.json
@@ -134,9 +134,8 @@ object ArchiveManager {
         group: SnapGroup,
         packageOpHeld: Boolean = false,
     ): ArchiveMutation = mutate(item.packageDir, packageOpHeld) {
-        val fs = SnapshotApp.getInstance().fileSystem
-
         try {
+            val fs = SnapshotApp.getInstance().fileSystem
             val packageDeleted = fs.delete(item.packageDir)
             val iconInside = iconResidesInPackageDir(item.packageDir, item.iconFile)
             val iconDeleted = if (packageDeleted && !iconInside) fs.delete(item.iconFile) else true
@@ -152,12 +151,11 @@ object ArchiveManager {
      * @param item 应用快照项
      * @param forceReload 是否强制重新加载
      */
-    suspend fun reloadArchives(item: ArchivedApp, forceReload: Boolean = true) {
-        val fs = SnapshotApp.getInstance().fileSystem
-        val appManager = SnapshotApp.getInstance().appManager
+    suspend fun reloadArchives(item: ArchivedApp, forceReload: Boolean = true): Unit = withContext(Dispatchers.IO) {
         try {
-            item.loadArchives(fs, appManager, forceReload)
-        }catch (e: Exception){
+            val app = SnapshotApp.getInstance()
+            item.loadArchives(app.fileSystem, app.appManager, forceReload)
+        } catch (e: Exception) {
             e.printStackTrace()
         }
     }
@@ -175,6 +173,8 @@ object ArchiveManager {
      * Serialize archive mutations with instance backup/restore on the same
      * packageDir. Callers already holding the guard (single snapshot, global
      * batch) pass [alreadyHeld] so this does not try to re-enter it.
+     * [block] runs on [Dispatchers.IO] whatever the caller's dispatcher: resolving the
+     * file system provider on the main thread throws when the root service must reconnect.
      */
     private suspend fun mutate(
         packageDir: String,
@@ -184,7 +184,7 @@ object ArchiveManager {
         packageDir,
         busy = ArchiveMutation.Busy,
         alreadyHeld = alreadyHeld,
-        block = { ArchiveMutation.Done(block()) },
+        block = { ArchiveMutation.Done(withContext(Dispatchers.IO) { block() }) },
     )
 }
 

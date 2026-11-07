@@ -276,7 +276,6 @@ class InstanceSheet : BottomSheetDialogFragment() {
                                     check.info.name,
                                     check.info.account,
                                     check.info.note,
-                                    check.info.externalId,
                                 )
                             }
                         }
@@ -482,7 +481,9 @@ class InstanceSheet : BottomSheetDialogFragment() {
         }
         scope.launch {
             try {
-                val message = InstanceStore(storeContext, app, progress).block()
+                val message = withContext(Dispatchers.IO) {
+                    InstanceStore(storeContext, app, progress).block()
+                }
                 withContext(Dispatchers.Main) {
                     if (isAdded) toast(message)
                 }

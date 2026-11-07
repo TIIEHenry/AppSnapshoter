@@ -27,7 +27,8 @@ internal data class GroupSetDiscoveryResult(
 )
 
 /**
- * 列目录或任一子项 stat 失败则整次放弃。
+ * 集目录本身不是目录、列目录失败（[listDir] 抛异常或返回 null）或任一子项 stat 失败，则整次放弃。
+ * [listDir] 必须把失败和空目录分开，空列表会注销集内全部成员。
  * 名字以 `.` 开头的真实子目录与普通目录一样看类型和 group.json。
  * 像包名且没有 group.json 的目录不进名单。
  */
@@ -52,6 +53,12 @@ internal fun discoverGroupSetMembers(
     )
 
     val normalizedSet = GroupSetMembership.normalizePath(setPath)
+    val setType = try {
+        fileType(normalizedSet)
+    } catch (e: Exception) {
+        return aborted("setPath stat failed: ${e.message}")
+    }
+    if (setType != IFileType.TYPE_DIR) return aborted("setPath is not a directory: $setType")
     val names = try {
         listDir(normalizedSet)
     } catch (e: Exception) {

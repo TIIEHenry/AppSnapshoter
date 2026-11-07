@@ -13,4 +13,8 @@
 | 分组批量恢复 | [GROUP_BATCH_RESTORE.md](systems/snapshot/GROUP_BATCH_RESTORE.md) 及其章节目录 | 章节开头的「落地前」描述不是第二套现状；未做项只以总览里的两条例外为准 |
 | 2026-08 架构审查 | [审查记录](../dev/reviews/2026-08-architecture/README.md) | 不要把它放回 `docs/architecture/` 当设计正文 |
 | 模块说明 | 各模块 `README.md` | `docs/modules/*/INDEX.md` 是明细，不是第二套入口 |
+| 进程拓扑、Root 通道、Root 连接与重连 | [Root 服务架构](architecture/root-service.md)，连接与重连看其中「连接生命周期」 | [架构总览](architecture/overview.md) 的分层图只是概览；[安全策略](architecture/cross-cutting/security.md) 只链接重连行为，不另写 |
+| 安全不变量与对外控制面 | [安全策略](architecture/cross-cutting/security.md) | `DESIGN.md`「Root 操作安全隔离」写的是原则，「永远不直接接触」「无任意命令执行」不是现状依据 |
+| 存储布局与配置持久化 | [存储策略](architecture/cross-cutting/storage.md) | `DESIGN.md`「MMKV 作为唯一配置持久化」不是现状：可同步的配置是 JSON 文件 |
+| 压缩管线与 tar 启动方式 | [压缩管线](architecture/compression-pipeline.md) | [io-tar 模块页](modules/io-tar/INDEX.md) 只描述 `TarJNI` 的解压路径，不代表压缩侧 |
 | 旧架构长文的去向 | [架构总览](architecture/overview.md) | [STRUCTURE.md](STRUCTURE.md) |

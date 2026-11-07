@@ -166,6 +166,27 @@ class InstanceCatalog(
     }
 
     /**
+     * 丢弃一次未发布成功的提交。`.committing` 里的清单在发布前已改成正式名，
+     * 留着它会被 [reconcileDetailed] 当成崩溃遗留的完整提交转正。删不掉时把清单
+     * 改回待提交名，使它只能被当作未完成的备份删除。
+     * @return true 表示 `.committing` 已不存在或不再能被转正。
+     */
+    fun discardCommit(id: String): Boolean {
+        if (!InstanceNames.isSlotId(id)) return false
+        val committing = committingPath(id)
+        return try {
+            if (!fs.exists(committing) || fs.delete(committing)) return true
+            val manifest = Paths.get(committing, MetaInfoHelper.META_INFO_FILE_NAME).absolutePathString()
+            val pending = Paths.get(committing, MetaInfoHelper.PENDING_META_INFO_FILE_NAME).absolutePathString()
+            if (fs.fileType(manifest) == IFileType.TYPE_NONE) return true
+            if (fs.exists(pending) && !fs.delete(pending)) return false
+            fs.move(manifest, pending)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /**
      * 把同一 id 收成一个目录：有正式槽就删掉临时副本，没有就从临时目录恢复那一份。
      * 正式槽的元数据损坏时，先用 `.bak`/`.tmp` 恢复；在元数据可读之前不删除任何恢复副本。
      * @return false 表示仍有未处理的恢复副本，下次收成应重试。

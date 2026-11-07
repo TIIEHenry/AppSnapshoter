@@ -40,9 +40,11 @@ class InstanceStore(
     private val archivedApp: ArchivedApp,
     private val dialog: IItemProgressDialog,
 ) {
-    private val fs = SnapshotApp.getInstance().fileSystem
-    private val appManager = SnapshotApp.getInstance().appManager
-    private val catalog = InstanceCatalog(fs, archivedApp.packageDir)
+    // Resolving the providers may wait for a Root service rebind, which throws on the
+    // main thread; touch them only from IO work.
+    private val fs by lazy { SnapshotApp.getInstance().fileSystem }
+    private val appManager by lazy { SnapshotApp.getInstance().appManager }
+    private val catalog by lazy { InstanceCatalog(fs, archivedApp.packageDir) }
     private val packageName = archivedApp.appInfo.packageName
     private val userId = archivedApp.appInfo.userId
 
@@ -67,27 +69,57 @@ class InstanceStore(
         context.getString(R.string.instance_updated, current.name)
     }
 
+    /** 只改名称、账号、备注；绑定以锁内读到的为准，只经 [bind] / [unbind] 改写。 */
     suspend fun edit(
         id: String,
         name: String,
         account: String,
         note: String,
-        externalId: String = "",
     ): String = guarded {
         val current = catalog.read(id)
             ?: throw InstanceException(context.getString(R.string.instance_missing), InstanceError.NOT_FOUND)
-        val info = requireInfo(name, account, note, exceptId = id, externalId = externalId)
+        val info = requireInfo(name, account, note, exceptId = id, externalId = current.externalId)
         catalog.writeCommitted(
             catalog.slotPath(id),
             current.copy(
                 name = info.name,
                 account = info.account,
                 note = info.note,
-                externalId = info.externalId,
                 updatedAt = System.currentTimeMillis(),
             ),
         )
         context.getString(R.string.instance_edited, info.name)
+    }
+
+    suspend fun bind(id: String, externalId: String): String = guarded {
+        val requested = externalId.trim()
+        if (requested.isEmpty()) {
+            throw InstanceException(context.getString(R.string.instance_external_invalid), InstanceError.VALIDATION)
+        }
+        val current = catalog.read(id)
+            ?: throw InstanceException(context.getString(R.string.instance_missing), InstanceError.NOT_FOUND)
+        if (!InstanceProtocol.mayBind(current.externalId, requested)) {
+            throw InstanceException(context.getString(R.string.instance_missing), InstanceError.NOT_FOUND)
+        }
+        val info = requireInfo(current.name, current.account, current.note, exceptId = id, externalId = requested)
+        writeExternalId(current, info.externalId)
+    }
+
+    suspend fun unbind(id: String, expectedExternalId: String): String = guarded {
+        val current = catalog.read(id)
+            ?: throw InstanceException(context.getString(R.string.instance_missing), InstanceError.NOT_FOUND)
+        if (!InstanceProtocol.mayUnbind(current.externalId, expectedExternalId.trim())) {
+            throw InstanceException(context.getString(R.string.instance_missing), InstanceError.NOT_FOUND)
+        }
+        writeExternalId(current, "")
+    }
+
+    private fun writeExternalId(current: AppInstance, externalId: String): String {
+        catalog.writeCommitted(
+            catalog.slotPath(current.id),
+            current.copy(externalId = externalId, updatedAt = System.currentTimeMillis()),
+        )
+        return context.getString(R.string.instance_edited, current.name)
     }
 
     suspend fun restore(id: String, expectedExternalId: String? = null): String = guarded {
@@ -240,6 +272,12 @@ class InstanceStore(
             // Cleanup must never replace the real failure with a filesystem one.
             // A leftover recovery directory is retried by the next guarded reconcile.
             val reconcileResult = runCatching {
+                if (!published && ownsCommittingDir) {
+                    // The caller is told this backup failed, so neither this reconcile
+                    // nor a later one may publish it. A new id has no older copy to keep.
+                    if (!catalog.discardCommit(id)) return@runCatching ReconcileResult.Failed
+                    if (existing == null) catalog.deleteSlot(id)
+                }
                 if (published || ownsCommittingDir || fs.exists(catalog.previousPath(id))) {
                     catalog.reconcileDetailed(id)
                 } else {

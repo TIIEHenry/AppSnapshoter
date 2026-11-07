@@ -29,6 +29,8 @@
 - 不变量：单个 MCP 客户端连接的超时、断连、畸形报文或写回失败不得逃逸出客户端处理入口，也不得终止监听线程或应用进程。
 - 测试：在 `McpInstanceServerTest` 中向客户端处理函数传入抛 `SocketTimeoutException` 和 `IOException` 的流，断言调用正常返回不抛异常。
 
+**落地**（agent:instance-fixer，2026-11-07）：`McpInstanceServer` 拆出 `internal fun serveClient(input, output): Boolean`，读头、读体、`answer` 和写回全部在其中 `try/catch (e: Exception)`，失败返回 false；`handle(client)` 只设 `soTimeout` 并在外层再包一层 `try/catch` 吞掉 `getInputStream` / `close` 的异常。`start()` 为每个监听器建 `ThreadPoolExecutor`（4 个守护线程，`ArrayBlockingQueue(16)`），`RejectedExecutionException` 时直接关闭新连接，监听线程退出时 `shutdown()`。测试（`McpInstanceServerTest`）：`client_read_timeout_does_not_escape`、`client_reset_during_body_does_not_escape`、`client_closed_before_response_does_not_escape`、`complete_request_gets_http_response`。`INSTANCE.md` 的 MCP 小节补了连接上限和单连接失败不影响进程。未做：真机上用 `nc 127.0.0.1 47331` 空连 10 秒、或并发 20 个空连接，确认应用不崩、MCP 仍可用。
+
 ## r04-2 外部切换实例 `InstanceConfirmations.ask` 误判通知与后台启动成功，且 `getOperation` 不推进 10 分钟确认超时，导致调用方在无确认入口时挂起长达 24 小时
 
 状态：成立。
@@ -87,6 +89,8 @@
 - 不变量：`bind` 的 `externalId` 正规化后必须非空且满足 `InstanceProtocol.ownsInstance(current.externalId, info.externalId)`；`unbind` 的 `expectedExternalId` 必须非空且与 `current.externalId` 严格相等（未绑定实例或归属不匹配一律抛 `InstanceError.NOT_FOUND`），归属判断与元数据写入在同一把 `PackageOpGuard` 锁内完成。
 - 测试：在 `InstanceInfoTest` / `ExternalAccessTest` 中补充绑定与解绑归属校验纯函数单测，覆盖空 `externalId` 拒绝、未绑定实例解绑拒绝及已绑定实例跨调用方抢绑拒绝。
 
+**落地**（agent:instance-fixer，2026-11-07）：`InstanceStore` 新增 `bind(id, externalId)` 与 `unbind(id, expectedExternalId)`，都在 `guarded` 内 `catalog.read(id)` 后判归属，经 `writeExternalId` 只改 `externalId` 与 `updatedAt`；`bind` 先把 `externalId` 去空白，为空抛 `InstanceError.VALIDATION`（`instance_external_invalid`，对外为 `FAILED`），再用 `requireInfo` 查同卡重复。归属判断抽成纯函数 `InstanceProtocol.mayBind` / `mayUnbind`。`InstanceGateway.perform` 直接调这两个方法，删去锁外的 `bind`。方案外一处：`InstanceStore.edit` 去掉 `externalId` 参数，改为保留锁内读到的 `current.externalId`，否则应用内编辑会用表单打开时的旧值冲掉并发写入的绑定；`InstanceSheet` 调用随之改。测试（`ExternalAccessTest`）：`bind_requires_external_id_and_ownership`、`unbind_only_clears_own_binding`。`INSTANCE.md` 的 `externalId` 条补了空值、未绑定解绑和锁内判断。未做：`InstanceStore.bind` / `unbind` 依赖 `SnapshotApp` 与 `PackageOpGuard`，没有锁内并发的单测；真机用两个调用方并发 `bindInstance` 同一实例，确认只有一方成功。
+
 ## r04-4 `InstanceSheet` 非恢复操作在主线程构造 `InstanceStore` 并立即解析 `fileSystem`，Root 服务断连需重绑时直接在主线程抛异常失败
 
 状态：成立。
@@ -112,6 +116,8 @@
 - 不变量：任何 `IFileSystem` / `IAppManager` 的获取与重连等待只发生在后台线程，主线程不直接调用 `SnapshotApp.getInstance().fileSystem`。
 - 测试：在架构审查 r04-2 的主线程 `fileSystem` 源码扫描单测中一并纳入 `InstanceStore.kt` 与 `InstanceSheet.kt`，断言主线程入口不直接求值 `fileSystem`。
 
+**落地**（agent:instance-fixer，2026-11-07）：`InstanceStore` 的 `fs`、`appManager`、`catalog` 改为 `by lazy`，构造时不再取 `SnapshotApp.fileSystem`；`InstanceSheet.runOp` 把 `InstanceStore(storeContext, app, progress).block()` 包进 `withContext(Dispatchers.IO)`，`detached` 两条路径都一样。`list()` 仍要求调用方在后台线程：`InstanceGateway` 在 Binder 线程调用，`InstanceSheet` 自己用 `InstanceCatalog` 且已在 IO 上。架构审查 r04-2 的主线程扫描单测在仓库里不存在，改为新增 `InstanceProviderThreadTest`：`store_resolves_providers_lazily`、`sheet_builds_store_on_io`、`sheet_reads_file_system_only_on_io`。`INSTANCE.md` 边界情况补了一句。未做：真机上杀掉 Root 服务后在实例表里新建、更新、编辑、删除，确认走 IO 重连而不是弹「Root service reconnecting」。
+
 ## r04-5 `InstanceStore.backup` 在新建实例的 `publishCommit` 失败抛错后，`finally` 的 `reconcileDetailed` 会将未发布的 `.committing` 目录转正为正式实例
 
 状态：成立。
@@ -136,6 +142,8 @@
 - 若 `publishCommit(id)` 在 `existing != null`（更新已有实例）时失败且 `!published`，同样先确保旧槽位 `{id}` 从 `{id}.previous` 恢复后删除 `{id}.committing`，禁止未成功的 `publishCommit` 在 `finally` 或后续 `reconcileAll` 中把本次失败的新备份转正。
 - 不变量：`backup` 向调用方抛出异常时，新建实例不得在磁盘上留下正式槽位或可被 `reconcileAll` 转正的 `.committing` 目录。
 - 测试：在 `InstanceCatalogTest` 中新增用例，模拟新建实例的 `publishCommit` 因 `allowMove = false` 失败后执行失败清理与后续 `reconcileAll()`，断言最终不存在 `slot` 与 `slot.committing`。
+
+**落地**（agent:instance-fixer，2026-11-07）：`InstanceCatalog` 新增 `discardCommit(id)`：删 `{id}.committing`，删不掉就把其中的 `meta-info.json` 改回 `meta-info.pending.json`，使 `reconcileDetailed` 只会把它当未完成的备份删除；返回 false 表示两步都失败。`InstanceStore.backup` 的 `finally` 在 `!published && ownsCommittingDir` 时先 `discardCommit(id)`（失败则不再收成，保留现场），新建实例（`existing == null`）再 `deleteSlot(id)`，之后才按原条件 `reconcileDetailed(id)`；更新失败因此回到 `{id}` 或 `.previous` 里的旧那一份。测试（`InstanceCatalogTest`，`MemoryFs` 加 `rejectMove`）：`failed publish of a new instance leaves no slot after reconcile`、`undeletable failed commit is demoted so reconcile cannot publish it`、`failed publish of an update keeps the old slot`。`backup` 本身依赖 `ArchiveMaker` 与 `SnapshotApp`，`finally` 的分支没有单测。进程在发布中途被杀时，下次收成仍会转正 `.committing`（没有调用方收到失败），`INSTANCE.md` 已写明。未做：真机验收。
 
 ## r04-6 `InstanceConfirmActivity` 确认后不把操作状态切到 `running`，且恢复期间若发生配置变更重建会泄漏进度弹窗并直接关闭页面
 

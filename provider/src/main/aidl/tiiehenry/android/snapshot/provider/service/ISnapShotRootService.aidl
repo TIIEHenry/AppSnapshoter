@@ -20,6 +20,8 @@ interface ISnapShotRootService {
     // ==================== 应用管理方法 ====================
     List<AppInfo> getInstalledAppInfos();
     List<AppStorage> getInstalledAppStorages();
+    // Package names installed for one user, core system packages excluded.
+    List<String> getInstalledPackageNames(int flags, int userId);
     List<UserInfo> getUsers();
     List<String> getPackageSourceDir(String packageName, int userId);
 

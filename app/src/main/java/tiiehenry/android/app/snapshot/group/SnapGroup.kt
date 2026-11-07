@@ -1,6 +1,7 @@
 package tiiehenry.android.app.snapshot.group
 
 import android.content.Context
+import android.content.pm.PackageInfo
 import android.util.Log
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.config.GroupConfig
@@ -148,16 +149,20 @@ data class SnapGroup(
                     }
                     try {
                         val packageInfo = appManager.getPackageInfo(pkgName, 0, userId)
+                        val latestAppInfo = app.latestArchive?.appInfo
                         val newAppInfo = if (packageInfo != null) {
-                            app.latestArchive?.appInfo ?: AppInfo.from(packageInfo)
+                            installedAppInfo(packageInfo)
                         } else {
-                            app.latestArchive?.appInfo ?: AppInfo(
+                            AppInfo(
                                 fs = fs,
                                 appManager = appManager,
                                 packageName = pkgName,
-                                userId = userId
+                                userId = userId,
+                                versionName = latestAppInfo?.versionName,
+                                versionCode = latestAppInfo?.versionCode ?: 0,
                             )
                         }
+                        newAppInfo.archiveLabel = latestAppInfo?.archiveLabel
                         // 先设置存档图标文件路径，再赋值给 app.appInfo
                         newAppInfo.archiveIconFile = iconFile
                         GroupLog.d(TAG, "Setting archiveIconFile for $pkgName: $iconFile")
@@ -171,6 +176,14 @@ data class SnapGroup(
             apps.clear()
             apps.addAll(loaded)
             return apps
+        }
+    }
+
+    companion object {
+        internal var installedAppInfo: (PackageInfo) -> AppInfo = { AppInfo.from(it) }
+
+        internal fun resetInstalledAppInfo() {
+            installedAppInfo = { AppInfo.from(it) }
         }
     }
 }

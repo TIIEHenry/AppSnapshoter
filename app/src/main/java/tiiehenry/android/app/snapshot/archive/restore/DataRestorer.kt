@@ -36,14 +36,15 @@ object DataRestorer {
             throw MissingDataFileException(dataItem, dataFile)
         }
 
+        val packageName = archiveItem.appInfo.packageName
         val packageInfo = appManager.getPackageInfo(
-            archiveItem.metaInfo.packageInfo.packageName,
+            packageName,
             0,
             archiveItem.metaInfo.userId
         )
         val uid = packageInfo?.applicationInfo?.uid ?: throw MissingUidException(
             dataItem,
-            archiveItem.metaInfo.packageInfo.packageName
+            packageName
         )
 
         val pathContext = fs.getFileSecurityContext(targetDir).orEmpty()
@@ -78,7 +79,7 @@ object DataRestorer {
         }
 
         val decompressor = fs.compressor
-        val algorithm = dataItem.algorithm.ifEmpty { decompressor.detectAlgorithm(dataFile) }
+        val algorithm = dataItem.algorithm.orEmpty().ifEmpty { decompressor.detectAlgorithm(dataFile) }
         val task = decompressor.decompress(algorithm, dataFile, targetDir, compressCallback)
         task.start()
 
@@ -160,7 +161,7 @@ object DataRestorer {
         }
 
         val decompressor = fs.compressor
-        val algorithm = dataItem.algorithm.ifEmpty { decompressor.detectAlgorithm(dataFile) }
+        val algorithm = dataItem.algorithm.orEmpty().ifEmpty { decompressor.detectAlgorithm(dataFile) }
         val staging = if (dataItem.isSourceFile) {
             Paths.get(parentDir, ".snapshot-restore-${UUID.randomUUID()}").toString().also {
                 if (!fs.mkdirs(it)) throw IllegalStateException(it)

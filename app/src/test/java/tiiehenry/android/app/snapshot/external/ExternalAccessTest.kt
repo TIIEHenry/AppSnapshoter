@@ -200,6 +200,24 @@ class ExternalAccessTest {
     }
 
     @Test
+    fun bind_requires_external_id_and_ownership() {
+        assertFalse(InstanceProtocol.mayBind("", ""))
+        assertTrue(InstanceProtocol.mayBind("", "xai/acct-1"))
+        assertTrue(InstanceProtocol.mayBind("xai/acct-1", "xai/acct-1"))
+        assertFalse(InstanceProtocol.mayBind("xai/acct-1", "xai/acct-2"))
+        assertFalse(InstanceProtocol.mayBind("xai/acct-1", ""))
+    }
+
+    @Test
+    fun unbind_only_clears_own_binding() {
+        assertFalse(InstanceProtocol.mayUnbind("", ""))
+        assertFalse(InstanceProtocol.mayUnbind("", "xai/acct-1"))
+        assertFalse(InstanceProtocol.mayUnbind("xai/acct-1", ""))
+        assertFalse(InstanceProtocol.mayUnbind("xai/acct-1", "xai/acct-2"))
+        assertTrue(InstanceProtocol.mayUnbind("xai/acct-1", "xai/acct-1"))
+    }
+
+    @Test
     fun list_instances_hides_other_external_ids() {
         val instances = listOf(
             instance("unbound", ""),

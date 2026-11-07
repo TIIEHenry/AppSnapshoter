@@ -34,6 +34,7 @@ private class SizeFileSystem(
     override fun calculateSize(path: String) = sizeOf(path)
     override fun fileType(path: String) = error("unused")
     override fun listDir(path: String) = error("unused")
+    override fun listDirOrNull(path: String) = error("unused")
     override fun mkdirs(path: String) = error("unused")
     override fun delete(path: String) = error("unused")
     override fun exists(path: String) = error("unused")

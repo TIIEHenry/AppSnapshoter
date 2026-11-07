@@ -2,7 +2,7 @@
 title: "压缩管线架构"
 type: architecture
 status: active
-updated: 2026-10-25
+updated: 2026-11-07
 summary: "TAR+ZSTD 流式压缩；压缩使用 FIFO，恢复使用带错误通道的匿名管道"
 ---
 
@@ -70,15 +70,19 @@ graph LR
 - `stat()` 查询 UID/GID
 - 性能远超 Java 递归
 
-### TAR 打包
+### tar 进程的两条启动路径
 
-**文件**：`io-tar/.../TarJNI.kt` + `jni.cpp`
+两条路径都在 Root 进程启动同一个已解压的 `libtar-cli.so`（`useLegacyPackaging`，见构建指南），但启动方式和保证不同：
 
-- `fork()` 后 `execve` 已解压的 `libtar-cli.so`（`useLegacyPackaging`，见构建指南）
-- `dup2()` 重定向 STDIN/STDOUT/STDERR
-- 支持 FIFO 输入（管道接收数据流）
-- 支持已有文件描述符输入，供 ZSTD 恢复的匿名管道使用
-- `prctl(PR_SET_PDEATHSIG)` 防止孤儿进程
+| | 压缩（打包） | 解压（恢复） |
+|---|---|---|
+| 入口 | `FileSystemImpl` 调 `rootService.callTarCli` | `FileSystemImpl` 调 `extractTarFromFd` / `extractTar` |
+| 启动方式 | `FileSystemHandler.callTarCli` 用 Java `ProcessBuilder(tarCliCommand(...))`，标准流用 `Redirect.to(File)` 接到调用方给的路径（FIFO） | `TarJNI.callCliWithInputFd` / `callCli`（`io-tar/.../jni.cpp`）：`fork()`，子进程 `dup2()` 好 STDIN/STDOUT/STDERR 后 `execve` |
+| 父进程死亡信号 | 没有。Root 服务进程被杀时，tar 会被 init 收养并继续运行 | `prctl(PR_SET_PDEATHSIG, SIGTERM)` |
+| 超时 | 没有；取消靠关掉 FIFO 读端让 tar 写失败 | 没有 |
+| 输入 | `pipeFile` 为空时是 `/dev/null` | 已打开的描述符（匿名管道）或文件路径 |
+
+改压缩侧的取消、退出码或标准流处理，要改 `FileSystemHandler.callTarCli` 与 `TarCliLaunch.kt`，改 `jni.cpp` 对压缩没有作用。压缩侧缺少的终止保证由 [r03-5](../../dev/reviews/2026-11-06-architecture/r03-compression-pipeline.md) 跟踪。
 
 ### ZSTD 压缩
 

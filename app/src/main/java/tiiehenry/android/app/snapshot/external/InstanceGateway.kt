@@ -133,8 +133,8 @@ class InstanceGateway(private val context: Context) {
                 "createInstance" -> worker.create(request.name, request.account, request.note, request.externalId)
                 "updateInstance" -> updateOwned(worker, request)
                 "deleteInstance" -> deleteOwned(worker, request)
-                "bindInstance" -> bind(worker, request, request.externalId)
-                "unbindInstance" -> bind(worker, request, "")
+                "bindInstance" -> worker.bind(request.instanceId, request.externalId)
+                "unbindInstance" -> worker.unbind(request.instanceId, request.externalId)
                 else -> InstanceProtocol.error(ExternalAccess.FAILED, "unknown method")
             }.let { text -> if (text.startsWith("{")) text else InstanceProtocol.okMessage(text) }
         } catch (e: InstanceException) {
@@ -160,17 +160,6 @@ class InstanceGateway(private val context: Context) {
         InstanceError.RESTORE_FAILED -> context.getString(R.string.instance_restore_failed)
         InstanceError.DELETE_FAILED -> context.getString(R.string.instance_delete_failed)
         else -> e.message.orEmpty()
-    }
-
-    private suspend fun bind(worker: InstanceStore, request: InstanceRequest, writeExternalId: String): String {
-        val current = worker.list().find { it.id == request.instanceId }
-            ?: return InstanceProtocol.error(ExternalAccess.INSTANCE_NOT_FOUND)
-        // 绑定归属：已绑定的实例只允许同一 externalId 的调用方改写或清空，
-        // 防止一个调用方偷换或抹掉另一个调用方的绑定。不匹配按不存在处理，不暴露归属。
-        if (!InstanceProtocol.ownsInstance(current.externalId, request.externalId)) {
-            return InstanceProtocol.error(ExternalAccess.INSTANCE_NOT_FOUND)
-        }
-        return worker.edit(current.id, current.name, current.account, current.note, writeExternalId)
     }
 
     private suspend fun updateOwned(worker: InstanceStore, request: InstanceRequest): String {

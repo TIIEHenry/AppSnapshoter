@@ -98,6 +98,7 @@
     <string name="timeline_export_confirm">确定导出 %d 个应用的快照？</string>
     <string name="timeline_export_select_dir">选择导出目录</string>
     <string name="timeline_export_done">导出完成: %1$d 成功, %2$d 失败</string>
+    <string name="timeline_export_copy_failed">复制快照到导出目录失败</string>
     <string name="timeline_no_selection">请先选择要操作的应用</string>
     <string name="timeline_restore_confirm">确定为 %d 个应用恢复快照？</string>
     <string name="timeline_delete_confirm">将删除 %1$d 个应用在时间区域内的 %2$d 个快照（%3$d 个已锁定将跳过），是否继续？</string>
@@ -187,6 +188,7 @@
 
     <!-- 存档恢复 -->
     <string name="archive_user_mismatch">存档用户（%1$d）与当前分组用户（%2$d）不一致，已阻止恢复以防止数据写入错误目录</string>
+    <string name="archive_package_mismatch">存档记录的包名（%1$s）与存档目录（%2$s）不一致，已阻止恢复以防止数据写入其他应用</string>
     <string name="archive_preparing_restore">正在准备恢复存档</string>
     <string name="archive_preparing_advanced_restore">正在准备高级恢复</string>
     <string name="archive_restore_failed">恢复失败: %s</string>

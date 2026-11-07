@@ -47,6 +47,59 @@ class GroupSetDiscoveryTest {
     }
 
     @Test
+    fun `set path that is missing or not a directory keeps members even with an empty listing`() {
+        for (setType in listOf(IFileType.TYPE_NONE, IFileType.TYPE_OTHER, IFileType.TYPE_FILE)) {
+            val result = discoverGroupSetMembers(
+                setPath = "/backup/set",
+                groups = listOf("keep"),
+                pathsById = mapOf("keep" to "/backup/set/keep"),
+                groupOrder = listOf("keep"),
+                listDir = { emptyList() },
+                fileType = { path -> if (path == "/backup/set") setType else IFileType.TYPE_DIR },
+                groupJsonExists = { false },
+            )
+
+            assertFalse(result.committed)
+            assertEquals(listOf("keep"), result.groups)
+            assertTrue(result.removedIds.isEmpty())
+            assertEquals(listOf("keep"), result.groupOrder)
+        }
+    }
+
+    @Test
+    fun `set path stat throw keeps members`() {
+        val result = discoverGroupSetMembers(
+            setPath = "/backup/set",
+            groups = listOf("keep"),
+            pathsById = mapOf("keep" to "/backup/set/keep"),
+            groupOrder = listOf("keep"),
+            listDir = { emptyList() },
+            fileType = { path -> if (path == "/backup/set") error("binder") else IFileType.TYPE_DIR },
+            groupJsonExists = { false },
+        )
+
+        assertFalse(result.committed)
+        assertTrue(result.removedIds.isEmpty())
+    }
+
+    @Test
+    fun `readable empty set directory unregisters its members`() {
+        val result = discoverGroupSetMembers(
+            setPath = "/backup/set",
+            groups = listOf("gone"),
+            pathsById = mapOf("gone" to "/backup/set/gone"),
+            groupOrder = listOf("gone"),
+            listDir = { emptyList() },
+            fileType = { IFileType.TYPE_DIR },
+            groupJsonExists = { false },
+        )
+
+        assertTrue(result.committed)
+        assertEquals(listOf("gone"), result.removedIds)
+        assertTrue(result.groupOrder.isEmpty())
+    }
+
+    @Test
     fun `fileType throw does not unregister other members or save group order`() {
         val result = discoverGroupSetMembers(
             setPath = "/backup/set",

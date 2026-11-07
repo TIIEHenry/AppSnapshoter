@@ -2,26 +2,30 @@
 title: "系统架构总览"
 type: architecture
 status: active
-updated: 2026-06-17
-summary: "AppSnapshoter 模块关系、依赖图、技术栈和核心架构模式"
+updated: 2026-11-07
+summary: "AppSnapshoter 模块关系、依赖图、按进程分层、技术栈和核心架构模式"
 ---
 
 # 系统架构总览
+
+本页只做导航和概览。进程拓扑与 Root 通道以 [Root 服务架构](root-service.md) 为准，安全不变量与对外控制面以 [安全策略](cross-cutting/security.md) 为准，存储布局以 [存储策略](cross-cutting/storage.md) 为准，压缩管线以 [压缩管线](compression-pipeline.md) 为准。
 
 ## 模块依赖图
 
 ```mermaid
 graph TD
-    app[":app<br/>UI 层 · 87 Kotlin 文件"]
-    api[":api<br/>AIDL + 接口 · 26 文件"]
-    provider[":provider<br/>Root 服务 · 34 文件"]
-    hiddenapi[":hiddenapi<br/>隐藏 API · 11 文件"]
-    systemapi[":systemapi<br/>系统桩 · 25 文件"]
-    ionativefs[":io-nativefs<br/>JNI 文件系统 · 2 文件"]
+    app[":app<br/>UI 层 · 对外控制面"]
+    instancesdk[":instance-sdk<br/>对外 AIDL"]
+    api[":api<br/>进程内接口 + 压缩器 AIDL 类型"]
+    provider[":provider<br/>app 进程客户端 + Root 服务"]
+    hiddenapi[":hiddenapi<br/>隐藏 API"]
+    systemapi[":systemapi<br/>系统桩"]
+    ionativefs[":io-nativefs<br/>JNI 文件系统"]
     iotar[":io-tar<br/>JNI TAR · 内嵌 GNU tar"]
     iozstd[":io-zstd<br/>JNI ZSTD · 内嵌 zstd-jni"]
 
     app --> api
+    app --> instancesdk
     app --> hiddenapi
     app --> provider
     provider --> api
@@ -32,43 +36,39 @@ graph TD
     provider --> iozstd
 ```
 
-## 分层架构
+## 分层架构（按进程）
+
+模块和进程不是一一对应：`provider` 一半在 app 进程，一半在 Root 进程。下图按进程画，以 [Root 服务架构](root-service.md) 的客户端图为准。
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│                      UI 层 (:app)                        │
-│  MainActivity · LauncherFragment · TimelineFragment      │
-│  SnapshotViewModel · AppsViewModel · TimelineViewModel   │
-│  ViewBinding + DataBinding · Material3 · Navigation      │
-│  中性灰主题 · 紧凑顶栏 · 悬浮毛玻璃底栏 · 87 Kotlin 文件  │
-├─────────────────────────────────────────────────────────┤
-│                   契约层 (:api)                           │
-│  ISnapShotRootService (AIDL, 30+ 方法)                   │
-│  IPackageManager · IPermissionManager · IFileSystem      │
-│  IFileCompressor · ICompressCallback · ITaskHandler      │
-│  26 文件 (7 AIDL + 19 Java/Kotlin)                       │
-├─────────────────────────────────────────────────────────┤
-│              Root 服务层 (:provider)                      │
-│  ┌─ SnapshotRootService (主 AIDL 服务)                   │
-│  │   ├─ AppManagementHandler (PackageManagerDelegate     │
-│  │   │    + ProcessManager + AppLauncher)                │
-│  │   ├─ PermissionManagementHandler                      │
-│  │   ├─ SsaidManagementHandler                           │
-│  │   └─ FileSystemHandler                                │
-│  ├─ FileSystemManagerRootService (libsu-nio)             │
-│  ├─ FileSystemImpl (混合文件系统)                         │
-│  └─ FileCompressor → Zstd/Tar Compressor/Decompressor    │
-│  34 文件 · 12 包 · 双 Root 服务                           │
-├─────────────────────────────────────────────────────────┤
-│                   原生层 (:io-*)                          │
-│  io-nativefs: FTS 遍历 + stat (C++, 76 行)              │
-│  io-tar: fork + dup2 + GNU tar (C++, 141 行 + 64K 行)   │
-│  io-zstd: zstd-jni 流式压缩/解压 (内嵌完整 zstd 源码)    │
-├─────────────────────────────────────────────────────────┤
-│                   辅助层                                  │
-│  hiddenapi: @RefineAs 字节码精化 (11 文件)               │
-│  systemapi: 内部类桩 — XML/Settings/SystemProperties (25) │
-└─────────────────────────────────────────────────────────┘
+App 进程（UID: app）
+├─ UI 层 (:app)
+│   MainActivity · LauncherFragment · TimelineFragment
+│   SnapshotViewModel · AppsViewModel · TimelineViewModel · LauncherViewModel
+│   ViewBinding + DataBinding · Material3 · Navigation
+├─ 对外控制面 (:app，契约在 :instance-sdk)
+│   InstanceControlService · InstanceProvider · McpInstanceServer
+├─ 契约 (:api)
+│   IAppManager · IPackageManager · IPermissionManager · IFileSystem
+│   IFileCompressor · ICompressCallback · ITaskHandler（AIDL 类型，进程内直接调用）
+├─ 客户端 (:provider 的 app 进程部分)
+│   ProvidersImpl · AppManagerImpl · FileSystemProviderImpl
+│   FileSystemImpl（普通操作走 libsu-nio，特权操作走主服务）
+│   FileCompressor → Zstd/Tar Compressor/Decompressor（ZSTD 计算在本进程，用 :io-zstd）
+└─ libsu 主 shell（AppShell，只用于 root 检测和启动 Root 服务）
+        │ ISnapShotRootService (AIDL)        │ FileSystemManager (libsu-nio)
+        ▼                                    ▼
+Root 进程（UID: root）
+├─ SnapshotRootService.Impl (:provider)
+│   ├─ AppManagementHandler（PackageManagerDelegate + ProcessManager + AppLauncher）
+│   ├─ PermissionManagementHandler
+│   ├─ SsaidManagementHandler（用 :systemapi 的 SettingsState 桩）
+│   └─ FileSystemHandler
+│        ├─ 压缩：ProcessBuilder 启动 libtar-cli.so
+│        ├─ 解压：TarJNI（:io-tar）fork + execve
+│        └─ 目录大小：NativeFileSystem（:io-nativefs）
+├─ FileSystemManagerRootService (:provider，libsu-nio)
+└─ 隐藏 API：:hiddenapi（@RefineAs 字节码精化）
 ```
 
 ## 核心架构模式
@@ -88,7 +88,7 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
        (libsu-nio FileSystemManager)       (高效文件 I/O)
 ```
 
-- **SnapshotRootService**：30+ AIDL 方法，4 个领域 Handler
+- **SnapshotRootService**：主 AIDL 服务，4 个领域 Handler
 - **FileSystemManagerRootService**：libsu-nio `FileSystemManager` binder，高效文件读写
 - App 层通过 `Providers` 接口访问，不直接引用实现类
 
@@ -113,24 +113,17 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 
 ### 4. 配置持久化
 
-```
-MMKV 默认实例 → GlobalConfig (分组排序、时间线预设)
-MMKV 分组实例 → GroupConfig (每分组配置)
-文件系统     → group.json + 快照文件
-              + /storage/emulated/0/Android/snapshot/
-```
+MMKV 只存本机状态（分组登记、存档 Tab 顺序、时间线预设、各分组和分组集的 `rootPath`、对外服务同意名单等），不随 Syncthing 同步。分组的快照项、排除和动作配置是分组目录里的 `items.json`、`excludes.json`、`action.json`，应用配置在快照根的 `app_configs/`，都随快照目录同步。实例和键的完整清单见 [存储策略](cross-cutting/storage.md)。
 
 ## 统计
 
+文件数和方法数不在这里手写，需要时按源码现数。
+
 | 指标 | 数量 |
 |------|------|
-| Gradle 模块 | 8 |
-| 总源文件（非 native 库） | ~165 |
-| Kotlin 文件（app） | 87 |
-| AIDL 接口 | 7 |
+| Gradle 模块 | 9 |
 | Root 服务 | 2 |
 | ViewModel | 4 |
-| BottomSheet | 10 |
 | JNI 模块 | 3（nativefs + tar + zstd） |
 
 ## 技术栈
@@ -140,7 +133,7 @@ MMKV 分组实例 → GroupConfig (每分组配置)
 | 语言 | Kotlin（app, provider）、Java（api）、C/C++（io-*） |
 | UI | ViewBinding + DataBinding、Material3、Navigation Component |
 | 异步 | Kotlin Coroutines、Flow、StateFlow |
-| 存储 | MMKV（配置）、文件系统（快照） |
+| 存储 | MMKV（本机状态）、JSON 文件（可同步的配置）、文件系统（快照） |
 | 序列化 | FastJSON2（主）、Moshi、Gson（可用） |
 | 图片 | Glide（kapt） |
 | Root | libsu（Magisk/KernelSU/APatch） |

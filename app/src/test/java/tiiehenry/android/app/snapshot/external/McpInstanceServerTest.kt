@@ -1,10 +1,17 @@
 package tiiehenry.android.app.snapshot.external
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import org.json.JSONObject
 
 class McpInstanceServerTest {
@@ -90,6 +97,51 @@ class McpInstanceServerTest {
             .getJSONObject(0)
             .getString("text")
         assertTrue(text.startsWith("list_instances:中文"))
+    }
+
+    @Test
+    fun client_read_timeout_does_not_escape() {
+        val input = object : InputStream() {
+            override fun read(): Int = throw SocketTimeoutException("read timed out")
+        }
+        assertFalse(server.serveClient(input, ByteArrayOutputStream()))
+    }
+
+    @Test
+    fun client_reset_during_body_does_not_escape() {
+        val header = "Content-Length: 10\r\nAuthorization: Bearer token\r\n\r\n".toByteArray()
+        val input = object : InputStream() {
+            private var index = 0
+            override fun read(): Int =
+                if (index < header.size) header[index++].toInt() and 0xff else throw IOException("reset")
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (index < header.size) return super.read(b, off, len)
+                throw IOException("reset")
+            }
+        }
+        assertFalse(server.serveClient(input, ByteArrayOutputStream()))
+    }
+
+    @Test
+    fun client_closed_before_response_does_not_escape() {
+        val body = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""".toByteArray()
+        val request = "Content-Length: ${body.size}\r\nAuthorization: Bearer token\r\n\r\n".toByteArray() + body
+        val output = object : OutputStream() {
+            override fun write(b: Int) = throw SocketException("broken pipe")
+        }
+        assertFalse(server.serveClient(ByteArrayInputStream(request), output))
+    }
+
+    @Test
+    fun complete_request_gets_http_response() {
+        val body = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""".toByteArray()
+        val request = "Content-Length: ${body.size}\r\nAuthorization: Bearer token\r\n\r\n".toByteArray() + body
+        val output = ByteArrayOutputStream()
+        assertTrue(server.serveClient(ByteArrayInputStream(request), output))
+        val text = output.toString(Charsets.UTF_8.name())
+        assertTrue(text.startsWith("HTTP/1.1 200 OK\r\n"))
+        assertTrue(text.contains("get_operation"))
     }
 
 }

@@ -2,7 +2,7 @@
 title: "io-tar 模块"
 type: module
 status: active
-updated: 2026-10-25
+updated: 2026-11-07
 summary: "JNI TAR 归档，内嵌 GNU tar，子进程 exec 已解压的 libtar-cli.so"
 ---
 
@@ -15,6 +15,8 @@ summary: "JNI TAR 归档，内嵌 GNU tar，子进程 exec 已解压的 libtar-c
 ## 概述
 
 JNI 封装 GNU tar。父进程 `fork()` 之后，子进程把标准流 `dup2` 好，再 `execve` 旁边的 `libtar-cli.so`。这个文件必须由包管理器解到 `nativeLibraryDir`（见构建指南的原生库打包），APK 内的 `base.apk!/lib/...` 路径不能执行。
+
+本模块的 fork 路径只用于解压（`extractTar`、`extractTarFromFd`）。压缩侧不经 `TarJNI`：`provider` 的 `FileSystemHandler.callTarCli` 用 Java `ProcessBuilder` 启动同一个 `libtar-cli.so`，下面第 5 步的父进程死亡信号对压缩不成立，见 [压缩管线](../../architecture/compression-pipeline.md)。
 
 ## 源文件
 

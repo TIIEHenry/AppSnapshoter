@@ -12,7 +12,6 @@ import android.graphics.Bitmap
 import android.os.UserHandle
 import android.util.Log
 import kotlinx.coroutines.runBlocking
-import tiiehenry.android.snapshot.app.AppInfo
 import tiiehenry.android.snapshot.provider.utils.drawableToBitmap
 import tiiehenry.android.snapshot.app.AppPermission
 import tiiehenry.android.snapshot.app.AppStorage
@@ -31,7 +30,6 @@ class AppManagerImpl(
 ) : IAppManager {
 
     private val packageManager: PackageManager = context.packageManager
-    private val appInfos = mutableListOf<AppInfo>()
 
     private fun rootService(): ISnapShotRootService =
         rootServiceClient.client ?: throw IllegalStateException("Root service not connected")
@@ -55,36 +53,16 @@ class AppManagerImpl(
 
     // ==================== 应用信息 ====================
 
-    private fun fetchInstalledAppInfos(): List<AppInfo> {
-        val infos = safeCall("fetchInstalledAppInfos", mutableListOf()) {
-            getInstalledAppInfos()
-        }
-        infos.removeIf { it.packageName == context.packageName }
-        synchronized(appInfos) {
-            appInfos.clear()
-            appInfos.addAll(infos)
-        }
-        return infos
-    }
-
-    private fun getInstalledAppInfosCached(): List<AppInfo> {
-        if (appInfos.isEmpty()) {
-            fetchInstalledAppInfos()
-        }
-        return appInfos
-    }
-
     override fun getUsers(): List<UserInfoHide> {
         return safeCall("getUsers", emptyList()) { getUsers() }
             .map { UserInfoHide(it.id, it.name ?: "") }
     }
 
-    override fun getInstalledPackages(flags: Int, userId: Int): List<String> {
-        fetchInstalledAppInfos()
-        return getInstalledAppInfosCached()
-            .filter { it.userId == userId }
-            .map { it.packageName }
-    }
+    /** Throws when the root service cannot list the user, so the catalog scan marks it failed. */
+    override fun getInstalledPackages(flags: Int, userId: Int): List<String> =
+        installedPackagesForUser(flags, userId, context.packageName) { f, u ->
+            rootService().getInstalledPackageNames(f, u)
+        }
 
     override fun getPackageInfo(packageName: String, flags: Int, userId: Int): PackageInfo? {
         return runBlocking {
@@ -339,4 +317,15 @@ class AppManagerImpl(
         const val DIR_TYPE_SOURCE = 1
         const val DIR_TYPE_NATIVE = 2
     }
+}
+
+internal fun installedPackagesForUser(
+    flags: Int,
+    userId: Int,
+    selfPackage: String,
+    query: (flags: Int, userId: Int) -> List<String>?,
+): List<String> {
+    val names = query(flags, userId)
+        ?: throw IllegalStateException("No package list for user $userId")
+    return names.filter { it != selfPackage }
 }

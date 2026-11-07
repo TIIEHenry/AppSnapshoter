@@ -5,9 +5,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -30,6 +36,13 @@ class McpInstanceServer(
             throw e
         }
         socket = server
+        val workers = ThreadPoolExecutor(
+            MAX_CLIENTS,
+            MAX_CLIENTS,
+            0L,
+            TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue(MAX_QUEUED_CLIENTS),
+        ) { runnable -> Thread(runnable, "instance-mcp-client").apply { isDaemon = true } }
         Thread({
             try {
                 while (running.get()) {
@@ -38,11 +51,16 @@ class McpInstanceServer(
                         client.close()
                         continue
                     }
-                    Thread { handle(client) }.start()
+                    try {
+                        workers.execute { handle(client) }
+                    } catch (e: RejectedExecutionException) {
+                        closeQuietly(client)
+                    }
                 }
             } catch (e: Exception) {
                 if (running.get()) Log.w(TAG, "mcp stopped", e)
             } finally {
+                workers.shutdown()
                 try {
                     server.close()
                 } catch (e: Exception) {
@@ -70,29 +88,54 @@ class McpInstanceServer(
 
     fun isRunning(): Boolean = running.get()
 
-    private fun handle(client: java.net.Socket) {
-        client.use { socket ->
-            socket.soTimeout = SOCKET_TIMEOUT_MS
-            val input = socket.getInputStream()
-            val header = readHeader(input) ?: return
+    // Runs on a pool thread: an uncaught exception here would kill the whole app process.
+    private fun handle(client: Socket) {
+        try {
+            client.use { socket ->
+                socket.soTimeout = SOCKET_TIMEOUT_MS
+                serveClient(socket.getInputStream(), socket.getOutputStream())
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "mcp client dropped", e)
+        }
+    }
+
+    /**
+     * 处理一个连接的一次请求。超时、断连、畸形报文和写回失败都只结束这个连接，
+     * 返回 false，不向调用线程抛出。
+     */
+    internal fun serveClient(input: InputStream, output: OutputStream): Boolean {
+        return try {
+            val header = readHeader(input) ?: return false
             val length = header.lineSequence()
                 .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
                 ?.substringAfter(':')
                 ?.trim()
                 ?.toIntOrNull()
-                ?: return
-            if (length < 0 || length > MAX_BODY_BYTES) return
+                ?: return false
+            if (length < 0 || length > MAX_BODY_BYTES) return false
             val auth = header.lineSequence()
                 .firstOrNull { it.startsWith("Authorization:", ignoreCase = true) }
                 ?.substringAfter(':')
                 ?.trim()
                 .orEmpty()
-            val body = readExactly(input, length) ?: return
+            val body = readExactly(input, length) ?: return false
             val response = answer(auth, String(body, Charsets.UTF_8))
             val bytes = response.toByteArray()
-            val out = socket.getOutputStream()
-            out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
-            out.write(bytes)
+            output.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+            output.write(bytes)
+            output.flush()
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun closeQuietly(client: Socket) {
+        try {
+            client.close()
+        } catch (e: Exception) {
+            Log.d(TAG, "mcp close client", e)
         }
     }
 
@@ -185,6 +228,8 @@ class McpInstanceServer(
         private const val MAX_HEADER_BYTES = 16 * 1024
         private const val MAX_BODY_BYTES = 1024 * 1024
         private const val SOCKET_TIMEOUT_MS = 10_000
+        private const val MAX_CLIENTS = 4
+        private const val MAX_QUEUED_CLIENTS = 16
 
         fun sha256(text: String): String =
             MessageDigest.getInstance("SHA-256").digest(text.toByteArray())

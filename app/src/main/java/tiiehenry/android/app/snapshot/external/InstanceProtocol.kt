@@ -25,6 +25,14 @@ object InstanceProtocol {
     fun ownsInstance(instanceExternalId: String, callerExternalId: String): Boolean =
         instanceExternalId.isEmpty() || instanceExternalId == callerExternalId
 
+    /** 绑定必须写入非空 externalId，且实例未绑定或已属于同一调用方。 */
+    fun mayBind(instanceExternalId: String, callerExternalId: String): Boolean =
+        callerExternalId.isNotEmpty() && ownsInstance(instanceExternalId, callerExternalId)
+
+    /** 解绑只清自己的绑定；未绑定实例或空 externalId 都按不存在处理。 */
+    fun mayUnbind(instanceExternalId: String, callerExternalId: String): Boolean =
+        callerExternalId.isNotEmpty() && instanceExternalId == callerExternalId
+
     /** Unbound instances stay visible; bound ones only to their owning external id. */
     fun visibleInstances(instances: List<AppInstance>, externalId: String): List<AppInstance> =
         instances.filter { it.externalId.isEmpty() || it.externalId == externalId }

@@ -45,6 +45,8 @@
 | r06-3 | 收窄 | `FileSystemImpl.listDir` 在目录不可读或远端失败时返回空列表而非 `null`，`discoverGroupSetMembers` 将其当作空目录处理，导致 `refreshGroupSet` 等路径把分组集内所有已登记子分组从 `GlobalConfig.groups` 中误注销并清空其 MMKV |
 | r06-4 | 收窄 | `PackageDirTransfer.isCompletePackageDir` 只要目标目录非空就视为已完整迁移；`collectRelativeTree` 忽略 `TYPE_OTHER` / `TYPE_NONE`（含异常回退值）且仍置 `listed = true`，存在残留空壳被当成已迁移或漏拷后删源的风险 |
 
+**落地（agent:main，2026-11-07）**：上表 5 条 P1 与 P2 中的 r02-2、r02-3、r04-3、r04-4、r04-5、r07-3、r08-4 已改代码，由 agent:provider-fixer（r02）、agent:instance-fixer（r04）、agent:meta-pkg-fixer（r05-1）、agent:repo-fixer（r06-3、r06-4）、agent:mainthread-fixer（r07-3、r08-4，连同架构审查 r04-2）并行实施，各条小节末尾有落地记录。合并后 `assembleDebug` 通过，`:provider` 82 个、`:app` 400 个单测全部通过。真机验收都还没做；新行为对应的需求条目待用户确认后再补，建议文本写在各条落地记录里。
+
 ### P2：中危（功能失效、主线程重连断言崩溃、并发竞态、恢复/保留策略偏差）
 
 | 编号 | 判定 | 问题与影响 |

@@ -21,6 +21,12 @@ public interface SettingsState {
 
     boolean insertSettingLocked(String name, String value, String tag, boolean makeDefault, String packageName);
 
+    /**
+     * Drops any pending delayed write and writes the state on the calling thread.
+     * Returns false when the write failed; nothing is rescheduled in that case.
+     */
+    boolean persistSyncLocked();
+
     interface Setting {
         String getValue();
     }

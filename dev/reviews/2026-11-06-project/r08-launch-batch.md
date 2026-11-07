@@ -102,6 +102,8 @@
 - 守住「`ArchiveManager` 的所有 `suspend` 入口无论从哪个调度器调用，均不在主线程解析 `Providers` 或执行文件系统 IPC」的不变量；顺手清理 `GroupItemAdapter.kt:373`、`:393` 和 `ArchiveItemPopupMenu.kt:241` 中冗余的 `withContext(Dispatchers.Main)`。
 - 验证：新增源码扫描或调度器单测确认 `ArchiveManager` 入口在 `Dispatchers.IO` 下求值依赖，并在杀掉 root 服务进程后长按应用打开弹窗或删档验证不崩溃。
 
+**落地**（agent:mainthread-fixer，2026-11-07）：按方案第一条在 `ArchiveManager` 内部收口。`mutate` 把 `block` 包进 `withContext(Dispatchers.IO)`（在 `withPackageOp` 取锁之后、finally 同步释放之前，取消时锁照常释放），`deleteArchive`、`clearAllArchives`、`deleteAppCompletely` 因此无论从哪个调度器调用都在 IO 上解析 `fileSystem` 并做文件操作；`reloadArchives` 整体改为 `withContext(Dispatchers.IO)`。`clearAllArchives`、`deleteAppCompletely` 的 `val fs = SnapshotApp.getInstance().fileSystem` 移进各自的 try，`deleteArchive` 改在 `deleteArchiveThenCleanup` 的 `delete` lambda 里取（那里已有 catch），解析失败得到 `Done(false)` 而不是抛到主线程协程。`GroupItemAdapter.clearAllArchives` / `deleteAppCompletely` 与 `ArchiveItemPopupMenu` 打开弹窗时的冗余 `withContext(Dispatchers.Main)` 删除，调用方仍在 `LauncherViewModel.viewModelScope`（主线程）上只做界面更新。时间线批删、保留策略、`SnapshotCreator` 本来就在 IO 上，多一次同调度器切换。`RootDepsOffMainThreadTest` 的 `ArchiveManager mutations and reload switch to the io dispatcher themselves` 用源码扫描守住两处 `withContext(Dispatchers.IO)`。未做：真机验收（杀 root 服务进程后长按应用、删档）。
+
 ## r08-5 `SnapshotCreator` 在快照已发布后执行 `afterCommit` 取消检查与卸载，抛错时跳过保留策略并将已落盘的快照报告为失败
 
 状态：成立。

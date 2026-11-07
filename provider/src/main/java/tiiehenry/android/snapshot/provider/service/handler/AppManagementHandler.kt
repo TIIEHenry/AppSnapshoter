@@ -37,6 +37,9 @@ class AppManagementHandler(
     fun getInstalledAppStorages(): List<tiiehenry.android.snapshot.app.AppStorage> =
         packageManagerDelegate.getInstalledAppStorages()
 
+    fun getInstalledPackageNames(flags: Int, userId: Int): List<String> =
+        packageManagerDelegate.getInstalledPackageNames(flags, userId)
+
     fun getUsers(): List<UserInfo> = packageManagerDelegate.getUsers()
 
     fun getPackageSourceDir(packageName: String, userId: Int): List<String> =

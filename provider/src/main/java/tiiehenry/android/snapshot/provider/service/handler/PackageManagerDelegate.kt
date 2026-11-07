@@ -64,6 +64,11 @@ class PackageManagerDelegate(
         return infos
     }
 
+    fun getInstalledPackageNames(flags: Int, userId: Int): List<String> =
+        mPackageManagerHidden.getInstalledPackagesAsUser(flags, userId)
+            .map { it.packageName }
+            .filter { it !in CORE_SYSTEM_PACKAGES }
+
     fun getInstalledAppStorages(): List<AppStorage> {
         val packages = mutableListOf<Pair<Int, PackageInfo>>()
         val storages = mutableListOf<AppStorage>()

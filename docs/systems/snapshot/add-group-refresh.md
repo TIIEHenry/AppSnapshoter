@@ -102,15 +102,15 @@ scope.launch {
 ```kotlin
 // SnapshotViewModel（修复后）
 fun loadGroups() {
-    repository.scheduleLoadGroups(context, fileSystem, appManager)
+    repository.scheduleLoadGroups(rootDeps())
 }
 
 fun addGroup(name: String, path: String, userId: Int = 0) {
-    repository.addGroup(context, fileSystem, appManager, name, path, userId)
+    repository.addGroup(rootDeps(), name, path, userId)
 }
 ```
 
-`scheduleLoadGroups` 在 `repository.scope` 中 `launch { loadGroups(...) }`。
+`scheduleLoadGroups` 在 `repository.scope` 中 `launch { loadGroups(...) }`。`rootDeps()` 只打包取 Provider 的函数，`RootDeps.resolve()` 在协程的 try 内执行（2026-11 架构审查 r04-2），门面在主线程调用不会触发 `FileSystemProviderImpl` 的主线程检查。
 
 ### 4.3 互斥：`loadGroupsMutex`
 

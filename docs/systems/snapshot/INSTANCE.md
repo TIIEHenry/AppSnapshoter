@@ -2,7 +2,7 @@
 title: "固定实例"
 type: system
 status: draft
-updated: 2026-10-30
+updated: 2026-11-07
 summary: "固定实例的目录、单备份规则，以及需应用内授权的对外 Service/Provider 与本机 MCP"
 ---
 
@@ -114,11 +114,11 @@ summary: "固定实例的目录、单备份规则，以及需应用内授权的�
 - 目录名是 id，不是名称。id 匹配 `^[A-Za-z0-9_-]{1,64}$`，由本应用生成。
 - 实例绑定在一张应用卡片上：`packageDir` 决定目标应用、用户和分组，不能换到另一张卡片。
 - `account` 是给人看的账号名，同一张卡片里非空账号不能重复。
-- `externalId` 是调用方的账号编号。HarnessManager 写成 `提供者/账号 id`，例如 `xai/acct-1`。同一张卡片里非空编号不能重复。调用方用 `bindInstance` 写入，用 `unbindInstance` 清空。这是绑定关系的来源，不从账号名字猜测。已绑定的实例只允许同一 `externalId` 的调用方改写或清空；别人按 `INSTANCE_NOT_FOUND` 处理，不暴露归属。`unbindInstance` 也必须在请求里带上当前 `externalId`，否则同样按 `INSTANCE_NOT_FOUND` 处理，不能凭实例 id 清掉别人的绑定。
+- `externalId` 是调用方的账号编号。HarnessManager 写成 `提供者/账号 id`，例如 `xai/acct-1`。同一张卡片里非空编号不能重复。调用方用 `bindInstance` 写入，用 `unbindInstance` 清空。这是绑定关系的来源，不从账号名字猜测。已绑定的实例只允许同一 `externalId` 的调用方改写或清空；别人按 `INSTANCE_NOT_FOUND` 处理，不暴露归属。`unbindInstance` 也必须在请求里带上当前 `externalId`，否则同样按 `INSTANCE_NOT_FOUND` 处理，不能凭实例 id 清掉别人的绑定；对未绑定实例解绑也是 `INSTANCE_NOT_FOUND`。`bindInstance` 的 `externalId` 去掉首尾空白后不能为空，否则 `FAILED`。绑定和解绑在 `PackageOpGuard` 内重读实例、判归属、只改 `externalId` 与 `updatedAt`；应用内「编辑资料」不改 `externalId`。
 - 账号类型和实例所在的应用分开设置。每种 Provider 在调用方自己的设置里指定一个 Android 包名。xAI 账号的实例可以是浏览器，也可以是官方客户端。AppSnapshoter 只认这个包名对应的应用卡片，不根据 Provider 猜应用。白名单管的是这些宿主应用。
 - 应用内恢复、更新、删除都要先确认。外部 `switchInstance` 不直接覆盖数据，而是弹出本应用的确认页；用户点确认后才恢复。取消则不变。正在使用的数据不会自动写回别的实例。
 - 每个 id 只保留一份备份。更新是整目录替换，不在 id 下再留时间戳子目录。
-- `{id}.committing` 与 `{id}.previous` 只在替换过程中出现。操作结束或下次启动收成一个 `{id}`：正式目录在就删掉临时副本；正式目录不在就从 `.previous` / `.committing` 恢复那一份。
+- `{id}.committing` 与 `{id}.previous` 只在替换过程中出现。操作结束或下次启动收成一个 `{id}`：正式目录在就删掉临时副本；正式目录不在就从 `.previous` / `.committing` 恢复那一份。备份已向调用方报失败时，本次的 `.committing` 不得再被转正：先删掉它，删不掉就把其中的 `meta-info.json` 改回 `meta-info.pending.json`，收成只会把它当未完成的备份删除；新建实例还会删掉该 id 的全部目录，更新则回到 `{id}` / `.previous` 里的旧那一份。只有进程在发布中途被杀、没有任何一方收到失败时，收成才会转正 `.committing`。
 - `instance.json` 采用 `.tmp` 写入、旧文件转 `.bak`、再发布新文件的顺序。发布后删不掉 `.bak` 算写入失败。列出和授权只读正式文件：正式文件还在但读不出或解不出时返回空，不用旁边的 `.bak` / `.tmp` 顶上，避免旧 `externalId` 继续被当成主人。`.bak` / `.tmp` 只在确认正式文件不存在时才作为这次读取的内容，典型情况是改名到 `.bak` 之后、新文件落地之前崩溃。收成时先确认正式文件可解码；正式文件损坏则用 `.bak`，其次 `.tmp` 替换，只有最终元数据可读后才删除恢复副本。任何一步失败都保留副本，留给下一次受 `PackageOpGuard` 保护的收成重试。
 - 清单读取分三种结果：就绪、确认不可用、读取未决。只有确认缺失或结构无效才算不可用；读取抛异常是未决，必须保留正式槽和 `.previous`，不能拿旁边的副本替换。发布时新槽已就位、只差删除 `.previous` 属于清理债务，可留到下次收成；替换来源的移动失败要让本次备份失败。
 - 名称在同一张卡片内唯一。非空账号也唯一。账号可空。
@@ -237,6 +237,7 @@ Provider 只实现 `listInstances` 对应的查询（单行 JSON 信封，列名
 MCP 是上述 Service 的另一扇门，不是另一套数据。
 
 - 只监听 `127.0.0.1`，不监听局域网。
+- 每个连接在固定 4 个线程的池里处理，最多排队 16 个，满了直接关闭新连接。单个连接的超时（10 秒）、断连、畸形报文或写回失败只结束这个连接，不终止监听线程，也不让应用进程崩溃。
 - 工具与 AIDL 对齐：`list_instances`、`switch_instance`、`create_instance`、`update_instance`、`delete_instance`、`bind_instance`、`unbind_instance`、`get_operation`。
 - 创建、更新、删除返回 `operationId` 后，用 `get_operation` 轮询到 `done` 或 `error`；MCP 不额外维护一套进度状态。
 - 请求必须带本应用签发的令牌。令牌只以哈希保存，轮换后旧令牌立即失效。
@@ -281,7 +282,7 @@ MCP 是上述 Service 的另一扇门，不是另一套数据。
 - 确认页在用户点确认时会重新检查总开关、调用方同意、白名单和当前证书；撤销授权后，已经弹出的确认请求也会被拒绝。
 - 待确认请求有数量上限和 10 分钟有效期，避免外部进程反复请求撑大内存。
 - 实例恢复不写普通存档的「上次恢复」记录，批量恢复不会因此误选普通存档。
-- 从实例表发起的恢复使用独立的 `SupervisorJob` 和 `applicationContext`，页面重建不会取消恢复；若恢复仍被取消，先在不可取消上下文里把同一份恢复做完，再继续抛出取消。创建、更新、编辑、删除仍随页面生命周期取消。
+- 从实例表发起的恢复使用独立的 `SupervisorJob` 和 `applicationContext`，页面重建不会取消恢复；若恢复仍被取消，先在不可取消上下文里把同一份恢复做完，再继续抛出取消。创建、更新、编辑、删除仍随页面生命周期取消。所有操作都在 IO 线程构造 `InstanceStore`，`InstanceStore` 也只在首次使用时取 `fileSystem` / `appManager`，Root 服务需要重连时不会在主线程失败。
 - 删除普通存档或清空存档时，只要实例目录仍存在（即使 `instance.json` 损坏），就保留共享 `apks/`；读不到实例清单时按「仍被引用」处理。
 - 普通存档的删除、清空、完全删除现在与实例备份/恢复共用 `PackageOpGuard`；批量删除和保留策略已持锁时传 `packageOpHeld = true`，不会重复加锁。
 - 启动加载分组后会做一次受 `PackageOpGuard` 保护的实例目录收成，处理进程中断留下的 `.committing` / `.previous` 和损坏的 `instance.json`。忙碌目录或未收成的目录留到下一次分组加载再试，不会因为一次失败被永久跳过。

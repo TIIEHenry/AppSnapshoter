@@ -26,6 +26,8 @@
 - 在 `SsaidManagementHandler.kt` 中用进程内同一把锁（如按 `userId` 或全局锁 `synchronized(lock)`）包裹 `getSettingLocked`、`insertSettingLocked` 与同步落盘调用，守住「同一用户 `settings_ssaid.xml` 读写互斥且 `setPackageSsaidAsUser` 返回前已完成原子落盘并校验结果」的不变量（注意当新旧值相同时 `insertSettingLocked` 返回 `false` 代表无需变更而非写盘失败）。
 - 新增单测（在临时目录构造 `settings_ssaid.xml`）验证连续多次写入不同包 SSAID 后 XML 同时保留全部条目、写盘失败时返回 `false`，且多次调用不会新增残留 `ssaid_handler` 线程。
 
+**落地**（agent:provider-fixer，2026-11-07）：`systemapi` 的 `SettingsState` 接口加 `persistSyncLocked(): Boolean`，`SettingsStateApi26` / `SettingsStateApi31` 实现为先 `removeMessages(MSG_PERSIST_SETTINGS)` 再在调用线程执行 `doWriteState(false)`；`doWriteState` 改为返回是否写成，参数 `rescheduleOnFailure` 只在 Handler 消息路径为 true，同步路径失败时不再排后台重试。`SsaidManagementHandler.kt` 新增 `internal class SsaidStore`：读和写都在同一把进程级锁内进行，每次调用新建 `SettingsState` 重读文件（没有按 `userId` 缓存实例，因为 system_server 也写这个文件，跨调用缓存会把旧条目写回去）；`insertSettingLocked` 返回 true 时以 `persistSyncLocked()` 的结果作返回值，返回 false 时只在文件里已是同值才算成功。`HandlerThread` 改为文件级 `lazy` 单例，整个进程只启动一个，只用于满足构造参数。`setPackageSsaidAsUser` 只有落盘成功才返回 true，落盘失败返回 false 并打日志。测试：新增 `SsaidStoreTest`（5 条）：`a write returns true only after the value is on disk`、`a failed disk write returns false`、`an unchanged value succeeds without a write`、`each call re-reads the file so entries written by the system are kept`、`concurrent writes for different packages keep every entry`（24 个并发写最终全部保留，且同一时刻最多一个调用在访问 `SettingsState`）。线程只启动一次这一点 JVM 单测验不了，靠代码审读。文档：`docs/architecture/root-service.md`、`docs/modules/provider/INDEX.md`、`docs/modules/systemapi/INDEX.md`。需真机验：（1）API 26–30 与 31+ 各恢复一次带 SSAID 的快照，确认 `settings_ssaid.xml` 立即写入且其他应用条目还在；（2）批量恢复后 `ps -T` 查 Root 进程只有一个 `ssaid_handler`；（3）system_server 内存里的 SSAID 表会不会在它下次写盘时盖掉我们的写入，这个限制本次没有改。
+
 ## r02-2 `AppManagerImpl.getInstalledPackages` 返回未加锁的可变缓存引用，且忽略 `flags` 并无条件触发全用户重拉
 
 状态：成立。
@@ -50,6 +52,8 @@
 - 避免在 `loadApps` 按用户遍历时重复全量拉取并加载标签：在 `ISnapShotRootService.aidl` 与 `PackageManagerDelegate.kt` 暴露按 `(flags, userId)` 查询包名列表的方法供 `AppManagerImpl.getInstalledPackages(flags, userId)` 直接委托，或仅在显式刷新/缓存为空时拉取一次全用户列表。
 - 新增单测验证多用户场景下 `loadApps` 不会对每个用户重复触发全用户包枚举，`flags` 能正确透传，且并发调用 `getInstalledPackages` 不抛 `ConcurrentModificationException`。
 
+**落地**（agent:provider-fixer，2026-11-07）：采用方案第一种。`ISnapShotRootService.aidl` 新增 `getInstalledPackageNames(int flags, int userId)`，经 `SnapshotRootService`、`AppManagementHandler` 落到 `PackageManagerDelegate.getInstalledPackageNames`，后者只对该用户调 `getInstalledPackagesAsUser(flags, userId)`，排除 `CORE_SYSTEM_PACKAGES`，不调 `loadLabel`。`AppManagerImpl` 删掉 `appInfos` 缓存和 `fetchInstalledAppInfos` / `getInstalledAppInfosCached`，`getInstalledPackages` 改经顶层 `internal fun installedPackagesForUser` 直接委托，每次返回新列表，并去掉本应用包名。没有共享的可变状态，并发问题也就没有了。方案外的一处行为变化：原来的 `safeCall` 在 Root 服务失败时返回空列表，`loadApps` 会把它当成「该用户没有应用」发布并标记已加载；现在服务未连接或回复为 null 时抛 `IllegalStateException`，`scanInstalledCatalog` 记该用户失败、不发布，由页面按 `AppsCatalogUi.MAX_VISIBLE_ATTEMPTS` 退避重试，与 `InstalledCatalog` 的既有约定一致。`getInstalledAppInfos` 这条 AIDL 现在 app 侧已无调用方，暂时保留。测试：新增 `InstalledPackagesForUserTest`（5 条）：`flags and user are forwarded and only that user is queried`、`one query per user call`、`the app itself is left out`、`the result does not alias the list from the service`、`a missing reply fails instead of reading as no apps`。文档：`docs/systems/snapshot/multi-user-adaptation.md`、`docs/architecture/root-service.md`、`docs/modules/provider/INDEX.md`。需真机验：多用户（含分身或工作资料）设备上应用页刷新，每个用户的列表正确，加载耗时明显短于原来；Root 服务被杀后应用页显示进度并重试，不显示空列表。
+
 ## r02-3 `FileCompressor.detectAlgorithm` 把任意后缀的 `.apk` 判为 TAR，且默认分支把 `.tar` 归档误判为 ZSTD
 
 状态：成立。
@@ -73,6 +77,8 @@
 - 修改 `FileCompressor.detectAlgorithm`（`FileCompressor.kt:29-37`）：对以 `.tar.zst` 或 `.zst` 结尾的路径返回 `CompressorAlgorithms.ALGORITHM_ZSTD`，对以 `.tar`（及兼容 `.apk`）结尾的路径返回 `CompressorAlgorithms.ALGORITHM_TAR`，守住「`fileExtension` 产出的归档后缀都能被 `detectAlgorithm` 还原为对应算法」的不变量。
 - 在 `DataRestorer.kt:81,163` 与 `ApkInstaller.kt:70` 将 `dataItem.algorithm.ifEmpty` 改为 `dataItem.algorithm.orEmpty().ifEmpty`，防止 JSON 缺失 `algorithm` 字段反序列化为 `null` 时触发空指针。
 - 在 `provider/src/test` 下新增 `FileCompressorTest`，覆盖 `.tar.zst`、`.zst`、`.tar` 的 `fileExtension` 与 `detectAlgorithm` 往返一致性，以及 `decompress` 传入空算法时的回退路由。
+
+**落地**（agent:provider-fixer，2026-11-07）：`FileCompressor.kt` 抽出顶层 `internal` 函数 `archiveExtension`（`fileExtension` 委托它）、`detectArchiveAlgorithm`（`.zst` 判 ZSTD，`.tar` 和兼容旧快照的 `.apk` 判 TAR，其他后缀仍回退 ZSTD）和 `decompressAlgorithm`（已知算法原样使用，空、null 或未知算法按文件名检测）。`decompress` 改为按 `decompressAlgorithm` 分派，不再递归调用自己。app 侧 `DataRestorer.kt` 两处和 `ApkInstaller.kt` 一处改为 `dataItem.algorithm.orEmpty().ifEmpty { ... }`。测试：新增 `FileCompressorAlgorithmTest`（6 条）：`every produced extension detects back to its algorithm`、`extensions match the archive formats`、`suffixes map to algorithms`、`an unknown suffix falls back to zstd`、`a known algorithm is used as given`、`an empty, missing or unknown algorithm is detected from the file`。需真机验：手工去掉 `meta-info.json` 中某项的 `algorithm` 字段后，分别恢复 TAR 和 ZSTD 快照，均能成功。
 
 ## r02-4 单路径 `createTarArchive` 未拒绝前导 `-` 的排除项与路径，且 `sourceDir` 为根目录或盘符根时构造出错误的 `-C` 与成员名
 

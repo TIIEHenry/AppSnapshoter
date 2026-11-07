@@ -175,6 +175,66 @@ class InstanceCatalogTest {
         assertEquals("old", catalog.read("slot")?.externalId)
     }
 
+    @Test
+    fun `failed publish of a new instance leaves no slot after reconcile`() {
+        val fs = MemoryFs()
+        fs.dir(ROOT)
+        fs.file("$ROOT/slot.committing/meta-info.json", manifestJson)
+        fs.file("$ROOT/slot.committing/instance.json", instanceJson)
+        fs.allowMove = false
+        val catalog = InstanceCatalog(fs, "/pkg") { fs.read(it) }
+
+        assertFalse(catalog.publishCommit("slot"))
+        fs.allowMove = true
+        assertTrue(catalog.discardCommit("slot"))
+        assertTrue(catalog.reconcileAll())
+        assertFalse(fs.exists("$ROOT/slot"))
+        assertFalse(fs.exists("$ROOT/slot.committing"))
+    }
+
+    @Test
+    fun `undeletable failed commit is demoted so reconcile cannot publish it`() {
+        val fs = MemoryFs()
+        fs.dir(ROOT)
+        fs.file("$ROOT/slot.committing/meta-info.json", manifestJson)
+        fs.file("$ROOT/slot.committing/instance.json", instanceJson)
+        fs.rejectMove = { source, _ -> source == "$ROOT/slot.committing" }
+        var deletable = false
+        fs.rejectDelete = { path -> path == "$ROOT/slot.committing" && !deletable }
+        val catalog = InstanceCatalog(fs, "/pkg") { fs.read(it) }
+
+        assertFalse(catalog.publishCommit("slot"))
+        fs.rejectMove = { _, _ -> false }
+        assertTrue(catalog.discardCommit("slot"))
+        assertFalse(fs.exists("$ROOT/slot.committing/meta-info.json"))
+        assertTrue(fs.exists("$ROOT/slot.committing/meta-info.pending.json"))
+
+        assertFalse(catalog.reconcileAll())
+        assertFalse(fs.exists("$ROOT/slot"))
+        deletable = true
+        assertTrue(catalog.reconcileAll())
+        assertFalse(fs.exists("$ROOT/slot"))
+        assertFalse(fs.exists("$ROOT/slot.committing"))
+    }
+
+    @Test
+    fun `failed publish of an update keeps the old slot`() {
+        val fs = MemoryFs()
+        fs.file("$ROOT/slot/meta-info.json", manifestJson)
+        fs.file("$ROOT/slot/instance.json", instanceJson)
+        fs.file("$ROOT/slot.committing/meta-info.json", manifestJson)
+        fs.file("$ROOT/slot.committing/instance.json", instanceJson.replace("\"name\":\"name\"", "\"name\":\"new\""))
+        fs.rejectMove = { source, _ -> source == "$ROOT/slot.committing" }
+        val catalog = InstanceCatalog(fs, "/pkg") { fs.read(it) }
+
+        assertFalse(catalog.publishCommit("slot"))
+        assertTrue(catalog.discardCommit("slot"))
+        assertTrue(catalog.reconcileAll())
+        assertEquals("name", catalog.read("slot")?.name)
+        assertFalse(fs.exists("$ROOT/slot.committing"))
+        assertFalse(fs.exists("$ROOT/slot.previous"))
+    }
+
     private val backupJson =
         """{"id":"slot","name":"name","account":"","note":"","externalId":"old","createdAt":1,"updatedAt":1}"""
 
@@ -190,6 +250,7 @@ private class MemoryFs : IFileSystem {
 
     private val root = Node(directory = true)
     var allowMove = true
+    var rejectMove: (String, String) -> Boolean = { _, _ -> false }
     var rejectDelete: (String) -> Boolean = { false }
 
     fun dir(path: String) {
@@ -237,6 +298,9 @@ private class MemoryFs : IFileSystem {
 
     override fun listDir(path: String): MutableList<String> =
         find(path)?.children?.keys?.toMutableList() ?: mutableListOf()
+
+    override fun listDirOrNull(path: String): MutableList<String>? =
+        find(path)?.takeIf { it.directory }?.children?.keys?.toMutableList()
 
     override fun calculateSize(path: String) = 0L
     override fun mkdirs(path: String): Boolean {
@@ -292,7 +356,7 @@ private class MemoryFs : IFileSystem {
     override fun cleanDir(path: String) = false
 
     override fun move(sourcePath: String, targetPath: String): Boolean {
-        if (!allowMove) return false
+        if (!allowMove || rejectMove(sourcePath, targetPath)) return false
         val node = detach(sourcePath) ?: return false
         val destination = find(parent(targetPath))
         if (destination == null) {

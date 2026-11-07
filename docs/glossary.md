@@ -33,7 +33,7 @@ summary: "项目中使用的专业术语和缩写定义"
 | **Root Service** | 通过 libsu 运行在 Root 进程中的服务。本项目有两个：`SnapshotRootService`（主 AIDL）和 `FileSystemManagerRootService`（libsu-nio） |
 | **Handler** | Root 服务内部的领域委托类（`AppManagementHandler`、`PermissionManagementHandler` 等），隔离各功能域 |
 | **Providers** | App 层访问 Root 服务的统一入口接口，由 `ProvidersImpl` 实现 |
-| **AIDL** | Android Interface Definition Language，用于跨进程通信接口定义。本项目 `ISnapShotRootService` 有 30+ 方法 |
+| **AIDL** | Android Interface Definition Language，用于跨进程通信接口定义。本项目真正跨进程的 AIDL 是 `ISnapShotRootService`（方法清单以 `.aidl` 文件为准）；`IFileCompressor` 等压缩器接口也定义成 AIDL，但在 app 进程内直接调用 |
 | **libsu** | topjohnwu 开发的 Android Root Shell 管理库，本项目用于 Root 服务 IPC |
 | **libsu-nio** | libsu 的 NIO 扩展，提供 `FileSystemManager` 用于高效 Root 文件 I/O |
 

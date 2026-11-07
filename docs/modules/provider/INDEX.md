@@ -2,8 +2,8 @@
 title: "provider 模块"
 type: module
 status: active
-updated: 2026-06-17
-summary: "Root 服务实现 — 双 Root 服务架构，34 个源文件，12 个包"
+updated: 2026-11-07
+summary: "app 进程客户端与压缩器 + Root 进程的双 Root 服务实现"
 ---
 
 # provider 模块
@@ -14,7 +14,7 @@ summary: "Root 服务实现 — 双 Root 服务架构，34 个源文件，12 个
 
 ## 概述
 
-Root 服务实现层，运行在 Root 进程中。采用**双 Root 服务架构**：主 AIDL 服务 + FileSystemManager 服务。34 个源文件（30 Kotlin + 2 Java + 2 AIDL），12 个包。
+本模块同时承载两种角色。app 进程里是客户端：`ProvidersImpl`、`AppManagerImpl`、`FileSystemProviderImpl`、`FileSystemImpl`、`FileCompressor` 和各压缩器，ZSTD 计算也在 app 进程。Root 进程里是**双 Root 服务**：主 AIDL 服务 + FileSystemManager 服务，以及四个 Handler。下面各包标了所在进程；连接与重绑见 [Root 服务架构 · 连接生命周期](../../architecture/root-service.md#连接生命周期)。
 
 ## 双 Root 服务架构
 
@@ -29,9 +29,11 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
   ├─ FileSystemProviderImpl            ├─ PermissionManagementHandler
   │    └─ FileSystemImpl              ├─ SsaidManagementHandler
   │         (IFileSystem)             └─ FileSystemHandler
+  │         └─ FileCompressor
+  │              (Zstd/Tar 压缩器)
   │
-  └─ FileSystemProviderImpl ── AIDL ──→ FileSystemManagerRootService
-       (libsu-nio FileSystemManager)       (FileSystemManager binder)
+  └─ FileSystemProviderImpl ── libsu-nio ──→ FileSystemManagerRootService
+       (FileSystemManager)                     (FileSystemManager binder)
 ```
 
 ## 包结构与关键类
@@ -43,9 +45,9 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 | `SnapShotRootServiceClient` | 客户端 Binder，单例 per 包，管理服务连接/断开 |
 | `StatFsResult` | 文件系统统计数据类（Parcelable） |
 
-**AIDL 接口 `ISnapShotRootService`** — 30+ 方法，覆盖：
+**AIDL 接口 `ISnapShotRootService`**（方法清单以 `.aidl` 文件为准），覆盖：
 - 连接测试：`testConnection()`
-- 应用管理：`getInstalledAppInfos`、`installApk`、`uninstallApk`、`forceStopPackage` 等
+- 应用管理：`getInstalledPackageNames`（单用户包名）、`getInstalledAppInfos`、`installApk`、`uninstallApk`、`forceStopPackage` 等
 - 权限管理：`grantRuntimePermission`、`revokeRuntimePermission`、`setOpsMode` 等
 - SSAID 管理：`getPackageSsaidAsUser`、`setPackageSsaidAsUser`
 - 文件系统：`readStatFs`、`callTarCli`、`calculateTreeSize`、`extractTar` 等
@@ -59,16 +61,16 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 | `ProcessManager` | 进程管理（`am force-stop`、`pm clear`、`pm suspend`、`isRunning`） |
 | `AppLauncher` | 应用启动（`am moveTaskToFront` 或 `am start --user`） |
 | `PermissionManagementHandler` | 权限操作（`PackageManagerHidden` + `AppOpsManagerHidden` 反射） |
-| `SsaidManagementHandler` | SSAID 读写（直接操作 `settings_ssaid.xml`，API 26/31 双实现） |
-| `FileSystemHandler` | 文件系统操作（`calculateTreeSize`、`callTarCli`、`chown`、`chownRecursive`（argv `chown -hR`，不可用时逐项 `Os.lchown`）、SELinux 上下文读写、`md5`、`extractTar`） |
+| `SsaidManagementHandler` | SSAID 读写（直接操作 `settings_ssaid.xml`，API 26/31 双实现）。锁与落盘在 `SsaidStore`：每次调用在进程锁内重读文件，写入后同步落盘，失败返回 `false` |
+| `FileSystemHandler` | 文件系统操作（`calculateTreeSize`、`callTarCli`（压缩侧，用 `ProcessBuilder` 启动 `libtar-cli.so`，argv 不校验）、`chown`、`chownRecursive`（argv `chown -hR`，不可用时逐项 `Os.lchown`）、SELinux 上下文读写、`md5`、`extractTar`） |
 
 ### `appmanager` — 客户端应用管理（App 进程）
 | 类 | 职责 |
 |---|------|
 | `ProvidersImpl` | 实现 `Providers` 接口，服务入口，懒创建 `AppManagerImpl` 和 `FileSystemProviderImpl` |
-| `AppManagerImpl` | 同时实现 `IAppManager`、`IPackageManager`、`IPermissionManager`，`runBlocking` 桥接协程 |
+| `AppManagerImpl` | 同时实现 `IAppManager`、`IPackageManager`、`IPermissionManager`，`runBlocking` 桥接协程；主服务断开时不触发重绑 |
 
-### `filesystem` — 文件系统层
+### `filesystem` — 文件系统层（App 进程）
 | 类 | 职责 |
 |---|------|
 | `FileSystemProviderImpl` | 绑定 `FileSystemManagerRootService`，提供 `FileSystemImpl` |
@@ -77,7 +79,7 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 | `IAlgorithmCompressor` | 压缩算法接口 |
 | `MD5Utils` | MD5 计算 |
 
-### `filesystem.compressors` — 压缩算法实现
+### `filesystem.compressors` — 压缩算法实现（App 进程，tar 本身由 Root 服务启动）
 | 类 | 职责 |
 |---|------|
 | `tar/TarCompressor` | TAR 打包：创建 stderr FIFO → 并发执行 `createTarArchive()` + 读 stderr |
@@ -85,7 +87,7 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 | `zstd/ZstdCompressor` | 并行执行 tar 写入 stdout FIFO、读取 stderr FIFO，并用 `FlowableStreamParallelCopier` 把 stdout 写入 `ZstdOutputStream` |
 | `zstd/ZstdDecompressor` | ZSTD 恢复：`ZstdInputStream` → 匿名管道 → `extractTarFromFd`；失败关闭管道并传播错误 |
 
-### `filesystem.root.fsm` — 第二 Root 服务
+### `filesystem.root.fsm` — 第二 Root 服务（Root 进程）
 | 类 | 职责 |
 |---|------|
 | `FileSystemManagerRootService` | 独立 Root 服务，暴露 libsu-nio `FileSystemManager` binder |
@@ -119,8 +121,6 @@ Root 进程执行的命令一律是显式 argv，用 `ProcessBuilder` 启动，�
 
 | 指标 | 数量 |
 |------|------|
-| 源文件 | 34（30 Kotlin + 2 Java + 2 AIDL） |
-| 包 | 12 |
 | Root 服务 | 2（SnapshotRootService + FileSystemManagerRootService） |
 | Handler | 4 领域 7 个类 |
 | 压缩器 | 4（TarCompressor + TarDecompressor + ZstdCompressor + ZstdDecompressor） |

@@ -1,14 +1,20 @@
 package tiiehenry.android.app.snapshot.group
 
+import android.content.pm.PackageInfo
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tiiehenry.android.app.snapshot.app.AppInfo
+import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.main.launch.batch.BatchTestStubAppManager
 import tiiehenry.android.app.snapshot.main.launch.batch.BatchTestStubFileSystem
+import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.fs.IFileType
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -178,6 +184,87 @@ class SnapGroupLoadTest {
         }
         assertTrue(group.apps.isEmpty())
         assertEquals(2, groupLists)
+    }
+
+    @After
+    fun tearDown() {
+        ArchivedApp.resetArchiveReaders()
+        SnapGroup.resetInstalledAppInfo()
+    }
+
+    @Test
+    fun forgedLatestManifestDoesNotRenameAnUninstalledApp() {
+        val groupPath = "/snap/g"
+        val packageDir = childPath(groupPath, "com.example")
+        val group = SnapGroup("g").detach(groupPath)
+        val fs = archiveGroupFs(groupPath, packageDir, listOf("old", "forged"))
+        ArchivedApp.metaReader = { _, path ->
+            if (path.contains("/forged/")) {
+                testMeta("com.evil", makeTime = 2L)
+            } else {
+                testMeta("com.example", makeTime = 1L).apply { packageInfo.label = "Example" }
+            }
+        }
+        val app = group.loadApps(unusedContext, fs, BatchTestStubAppManager, true).single()
+        assertEquals("com.example", app.appInfo.packageName)
+        assertEquals("Example", app.appInfo.archiveLabel)
+        assertEquals(setOf("old"), app.archives.keys)
+        assertFalse(app.archivesComplete)
+    }
+
+    @Test
+    fun installedAppKeepsSystemPackageInfoWhenArchivesExist() {
+        val groupPath = "/snap/g"
+        val packageDir = childPath(groupPath, "com.example")
+        val group = SnapGroup("g").detach(groupPath)
+        val fs = archiveGroupFs(groupPath, packageDir, listOf("a"))
+        ArchivedApp.metaReader = { _, _ ->
+            testMeta("com.example").apply { packageInfo.label = "Example" }
+        }
+        val installed = allocateWithoutConstructor(PackageInfo::class.java).apply {
+            packageName = "com.example"
+        }
+        val appManager = object : IAppManager by BatchTestStubAppManager {
+            override fun getPackageInfo(packageName: String, flags: Int, userId: Int): PackageInfo? =
+                installed.takeIf { packageName == "com.example" }
+        }
+        SnapGroup.installedAppInfo = { info ->
+            AppInfo(BatchTestStubFileSystem, appManager, info.packageName, 0, "2.0", 2L)
+                .apply { packageInfo = info }
+        }
+        val app = group.loadApps(unusedContext, fs, appManager, true).single()
+        assertSame(installed, app.appInfo.packageInfo)
+        assertNotSame(app.latestArchive!!.appInfo, app.appInfo)
+        assertEquals("Example", app.appInfo.archiveLabel)
+        assertEquals(childPath(groupPath, "com.example.png"), app.appInfo.archiveIconFile)
+    }
+
+    private fun archiveGroupFs(groupPath: String, packageDir: String, archives: List<String>): ScriptedFileSystem {
+        val fs = ScriptedFileSystem()
+        fs.onListDir = { path ->
+            when (path) {
+                groupPath -> mutableListOf("com.example")
+                packageDir -> archives.toMutableList()
+                else -> mutableListOf()
+            }
+        }
+        fs.onFileType = { path ->
+            if (path.endsWith("/${MetaInfoHelper.META_INFO_FILE_NAME}")) {
+                IFileType.TYPE_FILE
+            } else {
+                IFileType.TYPE_DIR
+            }
+        }
+        return fs
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> allocateWithoutConstructor(type: Class<T>): T {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val field = unsafeClass.getDeclaredField("theUnsafe")
+        field.isAccessible = true
+        return unsafeClass.getMethod("allocateInstance", Class::class.java)
+            .invoke(field.get(null), type) as T
     }
 
     private fun keptApp(group: SnapGroup, pkg: String): ArchivedApp {

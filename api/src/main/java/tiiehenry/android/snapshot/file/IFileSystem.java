@@ -13,6 +13,12 @@ public interface IFileSystem {
 
     List<String> listDir(String path);
 
+    /**
+     * Unlike {@link #listDir}, a path that cannot be listed (missing, not a directory, or a
+     * remote I/O failure) returns null; only a readable empty directory returns an empty list.
+     */
+    List<String> listDirOrNull(String path);
+
     long calculateSize(String path);
 
     boolean mkdirs(String path);

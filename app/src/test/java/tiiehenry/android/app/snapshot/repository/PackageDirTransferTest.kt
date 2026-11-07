@@ -135,6 +135,124 @@ class PackageDirTransferTest {
         assertTrue(emptyTarget.exists("/dst/pkg"))
         assertTrue(emptyTarget.exists("/src/pkg/data"))
     }
+
+    @Test
+    fun `special entry in the target is not a residual and keeps both sides`() = runBlocking {
+        val fs = memoryFs()
+        fs.file("/src/pkg/data", 1)
+        fs.file("/src/pkg/more", 2)
+        fs.file("/dst/pkg/data", 1)
+        fs.special("/dst/pkg/link")
+        var commits = 0
+
+        val result = transferPackageDirectory(fs, "/src/pkg", "/dst/pkg") { commits++ }
+
+        assertEquals(MoveAppResult.TargetNonEmpty, result)
+        assertEquals(0, commits)
+        assertTrue(fs.events.isEmpty())
+        assertTrue(fs.exists("/dst/pkg/link"))
+        assertTrue(fs.exists("/src/pkg/more"))
+    }
+
+    @Test
+    fun `source with a special entry is not copied when move fails`() = runBlocking {
+        val fs = memoryFs()
+        fs.allowMove = false
+        fs.dir("/dst")
+        fs.file("/src/pkg/snap/data", 1)
+        fs.special("/src/pkg/snap/link")
+        var commits = 0
+
+        val result = transferPackageDirectory(fs, "/src/pkg", "/dst/pkg") { commits++ }
+
+        assertTrue(result is MoveAppResult.Error)
+        assertEquals(0, commits)
+        assertFalse(fs.events.any { it.startsWith("copy:") || it.startsWith("delete:") })
+        assertTrue(fs.exists("/src/pkg/snap/link"))
+        assertFalse(fs.exists("/dst/pkg"))
+    }
+
+    @Test
+    fun `copy that drops a deep empty directory keeps the source`() = runBlocking {
+        val fs = memoryFs()
+        fs.allowMove = false
+        fs.dir("/dst")
+        fs.file("/src/pkg/snap/data", 1)
+        fs.dir("/src/pkg/snap/deep/empty")
+        fs.afterCopy = { fs.remove("/dst/pkg/snap/deep") }
+        var commits = 0
+
+        val result = transferPackageDirectory(fs, "/src/pkg", "/dst/pkg") { commits++ }
+
+        assertTrue(result is MoveAppResult.Error)
+        assertEquals(0, commits)
+        assertTrue(fs.exists("/src/pkg/snap/deep/empty"))
+        assertFalse(fs.exists("/dst/pkg"))
+    }
+
+    @Test
+    fun `copy whose target cannot be listed keeps the source`() = runBlocking {
+        val fs = memoryFs()
+        fs.allowMove = false
+        fs.dir("/dst")
+        fs.file("/src/pkg/snap/data", 1)
+        fs.afterCopy = { fs.unlistable += "/dst/pkg/snap" }
+        var commits = 0
+
+        val result = transferPackageDirectory(fs, "/src/pkg", "/dst/pkg") { commits++ }
+
+        assertTrue(result is MoveAppResult.Error)
+        assertEquals(0, commits)
+        assertTrue(fs.exists("/src/pkg/snap/data"))
+    }
+
+    @Test
+    fun `copy with deep empty directories completes and deletes the source`() = runBlocking {
+        val fs = memoryFs()
+        fs.allowMove = false
+        fs.dir("/dst")
+        fs.file("/src/pkg/snap/data", 1)
+        fs.dir("/src/pkg/snap/deep/empty")
+        var commits = 0
+
+        val result = transferPackageDirectory(fs, "/src/pkg", "/dst/pkg") { commits++ }
+
+        assertEquals(MoveAppResult.Moved, result)
+        assertEquals(1, commits)
+        assertFalse(fs.exists("/src/pkg"))
+        assertTrue(fs.exists("/dst/pkg/snap/deep/empty"))
+    }
+
+    @Test
+    fun `complete package dir needs a committed snapshot or instance`() {
+        val onlyApks = memoryFs()
+        onlyApks.dir("/dst/pkg/apks")
+        assertFalse(isCompletePackageDir(onlyApks, "/dst/pkg"))
+
+        val pendingOnly = memoryFs()
+        pendingOnly.file("/dst/pkg/.snapshot-1.pending/meta-info.pending.json", 1)
+        pendingOnly.file("/dst/pkg/snap/meta-info.pending.json", 1)
+        assertFalse(isCompletePackageDir(pendingOnly, "/dst/pkg"))
+
+        val stray = memoryFs()
+        stray.file("/dst/pkg/note.txt", 1)
+        stray.dir("/dst/pkg/instances/slot1.committing")
+        stray.file("/dst/pkg/instances/slot1.committing/meta-info.json", 1)
+        assertFalse(isCompletePackageDir(stray, "/dst/pkg"))
+
+        val snapshot = memoryFs()
+        snapshot.dir("/dst/pkg/apks")
+        snapshot.file("/dst/pkg/snap/meta-info.json", 1)
+        assertTrue(isCompletePackageDir(snapshot, "/dst/pkg"))
+
+        val instance = memoryFs()
+        instance.file("/dst/pkg/instances/slot1/meta-info.json", 1)
+        assertTrue(isCompletePackageDir(instance, "/dst/pkg"))
+
+        snapshot.unlistable += "/dst/pkg"
+        assertFalse(isCompletePackageDir(snapshot, "/dst/pkg"))
+        assertFalse(isCompletePackageDir(memoryFs(), "/dst/pkg"))
+    }
 }
 
 private fun memoryFs(): MemoryFs = MemoryFs()
@@ -144,6 +262,7 @@ private class MemoryFs : IFileSystem {
         val directory: Boolean,
         var length: Long = 0,
         val children: MutableMap<String, Node> = linkedMapOf(),
+        val special: Boolean = false,
     )
 
     private class ParentRef(val node: Node, val name: String)
@@ -153,6 +272,8 @@ private class MemoryFs : IFileSystem {
     var allowMove = true
     var allowCopy = true
     var rejectDelete: (String) -> Boolean = { false }
+    val unlistable = mutableSetOf<String>()
+    var afterCopy: () -> Unit = {}
 
     fun dir(path: String) {
         ensureDir(path)
@@ -161,6 +282,16 @@ private class MemoryFs : IFileSystem {
     fun file(path: String, length: Long) {
         val parent = ensureDir(parentPath(path))
         parent.children[leaf(path)] = Node(directory = false, length = length)
+    }
+
+    /** 符号链接、FIFO 等，[fileType] 报 [IFileType.TYPE_OTHER]。 */
+    fun special(path: String) {
+        val parent = ensureDir(parentPath(path))
+        parent.children[leaf(path)] = Node(directory = false, special = true)
+    }
+
+    fun remove(path: String) {
+        parentOf(path)?.let { it.node.children.remove(it.name) }
     }
 
     private fun segments(path: String) = path.split('/').filter { it.isNotEmpty() }
@@ -208,7 +339,7 @@ private class MemoryFs : IFileSystem {
     }
 
     private fun copyNode(node: Node): Node {
-        val copied = Node(directory = node.directory, length = node.length)
+        val copied = Node(directory = node.directory, length = node.length, special = node.special)
         for ((name, child) in node.children) {
             copied.children[name] = copyNode(child)
         }
@@ -217,12 +348,19 @@ private class MemoryFs : IFileSystem {
 
     override fun fileType(path: String): Int {
         val node = find(path) ?: return IFileType.TYPE_NONE
-        return if (node.directory) IFileType.TYPE_DIR else IFileType.TYPE_FILE
+        return when {
+            node.special -> IFileType.TYPE_OTHER
+            node.directory -> IFileType.TYPE_DIR
+            else -> IFileType.TYPE_FILE
+        }
     }
 
-    override fun listDir(path: String): MutableList<String> {
-        val node = find(path) ?: return mutableListOf()
-        if (!node.directory) return mutableListOf()
+    override fun listDir(path: String): MutableList<String> = listDirOrNull(path) ?: mutableListOf()
+
+    override fun listDirOrNull(path: String): MutableList<String>? {
+        if (path in unlistable) return null
+        val node = find(path) ?: return null
+        if (!node.directory) return null
         return node.children.keys.toMutableList()
     }
 
@@ -299,6 +437,7 @@ private class MemoryFs : IFileSystem {
         val dst = parentOf(target) ?: return false
         if (dst.node.children.containsKey(dst.name) && !overwrite) return false
         dst.node.children[dst.name] = copyNode(node)
+        afterCopy()
         return true
     }
 }

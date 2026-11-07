@@ -73,6 +73,19 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
                     GroupLog.e("SnapedApp", "Failed to parse meta info: $jsonFile")
                     continue
                 }
+                if (!manifestMatchesPackageDir(metaInfo, packageDir)) {
+                    GroupLog.w(
+                        "SnapedApp",
+                        "Archive $archiveName package=${metaInfo.packageInfo?.packageName} " +
+                            "differs from directory ${packageNameOfDir(packageDir)}, skipped"
+                    )
+                    failed = true
+                    synchronized(archives) {
+                        archives.remove(archiveName)
+                        completeArchiveNames.remove(archiveName)
+                    }
+                    continue
+                }
                 if (metaInfo.userId != group.userId) {
                     GroupLog.w(
                         "SnapedApp",
@@ -83,7 +96,7 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
                 val archiveAppInfo = AppInfo(
                     fs,
                     appManager,
-                    packageInfo.packageName,
+                    packageNameOfDir(packageDir),
                     group.userId,
                     packageInfo.versionName,
                     packageInfo.versionCode
@@ -149,6 +162,15 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
         }
 
     companion object {
+        /**
+         * The package directory name is the only trusted package name. meta-info.json lives on
+         * shared storage and can be rewritten by a sync peer or another app.
+         */
+        fun packageNameOfDir(packageDir: String): String = Paths.get(packageDir).fileName.toString()
+
+        fun manifestMatchesPackageDir(metaInfo: MetaInfo, packageDir: String): Boolean =
+            metaInfo.packageInfo?.packageName == packageNameOfDir(packageDir)
+
         internal var metaReader: (IFileSystem, String) -> MetaInfo? = { fs, path ->
             MetaInfoHelper.read(fs, path)
         }

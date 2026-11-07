@@ -187,6 +187,57 @@ class ArchivedAppLoadTest {
         assertEquals(2, packageLists)
     }
 
+    @Test
+    fun manifestNamingAnotherPackageIsSkippedAndDoesNotRenameTheApp() {
+        val packageDir = "/snap/g/com.example"
+        val app = archivedApp(packageDir)
+        val fs = archiveFs(packageDir, listOf("old", "forged")) { path ->
+            if (path.endsWith("/${MetaInfoHelper.META_INFO_FILE_NAME}")) {
+                IFileType.TYPE_FILE
+            } else {
+                IFileType.TYPE_DIR
+            }
+        }
+        ArchivedApp.metaReader = { _, path ->
+            if (path.contains("/forged/")) {
+                testMeta("com.evil", makeTime = 2L)
+            } else {
+                testMeta("com.example", makeTime = 1L)
+            }
+        }
+        app.loadArchives(fs, BatchTestStubAppManager, false)
+        assertEquals(listOf("old"), app.archives.keys.toList())
+        assertFalse(app.archivesComplete)
+        assertEquals("com.example", app.latestArchive!!.appInfo.packageName)
+        assertEquals("com.example", app.appInfo.packageName)
+    }
+
+    @Test
+    fun manifestWithoutPackageInfoIsSkipped() {
+        val packageDir = "/snap/g/com.example"
+        val app = archivedApp(packageDir)
+        val fs = archiveFs(packageDir, listOf("a")) { path ->
+            if (path.endsWith("/${MetaInfoHelper.META_INFO_FILE_NAME}")) {
+                IFileType.TYPE_FILE
+            } else {
+                IFileType.TYPE_DIR
+            }
+        }
+        ArchivedApp.metaReader = { _, _ -> testMeta("com.example").apply { packageInfo = null } }
+        app.loadArchives(fs, BatchTestStubAppManager, false)
+        assertTrue(app.archives.isEmpty())
+        assertFalse(app.archivesComplete)
+        assertFalse(app.hasAppInfo())
+    }
+
+    @Test
+    fun manifestMatchesOnlyItsOwnPackageDirectory() {
+        assertTrue(ArchivedApp.manifestMatchesPackageDir(testMeta("com.example"), "/snap/g/com.example"))
+        assertFalse(ArchivedApp.manifestMatchesPackageDir(testMeta("com.evil"), "/snap/g/com.example"))
+        assertFalse(ArchivedApp.manifestMatchesPackageDir(testMeta("com.example"), "/snap/g/com.example.x"))
+        assertEquals("com.example", ArchivedApp.packageNameOfDir("/snap/g/com.example"))
+    }
+
     private fun archivedApp(packageDir: String): ArchivedApp {
         val group = SnapGroup("g").detach("/snap/g")
         return ArchivedApp(group, packageDir, "$packageDir.png")

@@ -2,8 +2,8 @@
 title: "Root 服务架构"
 type: architecture
 status: active
-updated: 2026-06-17
-summary: "双 Root 服务架构 — SnapshotRootService (AIDL) + FileSystemManagerRootService (libsu-nio)"
+updated: 2026-11-07
+summary: "进程拓扑与 Root 通道：SnapshotRootService (AIDL) + FileSystemManagerRootService (libsu-nio)、app 进程客户端、连接生命周期"
 ---
 
 # Root 服务架构
@@ -12,8 +12,10 @@ summary: "双 Root 服务架构 — SnapshotRootService (AIDL) + FileSystemManag
 
 AppSnapshoter 采用**双 Root 服务架构**，将 Root 特权操作分为两个独立服务：
 
-1. **SnapshotRootService** — 主 AIDL 服务，暴露 30+ RPC 方法
+1. **SnapshotRootService** — 主 AIDL 服务，承载应用管理、权限、SSAID 和特权文件操作，方法清单以 `ISnapShotRootService.aidl` 为准
 2. **FileSystemManagerRootService** — 文件 I/O 服务，暴露 libsu-nio `FileSystemManager` binder
+
+`provider` 模块同时承载两种角色：Root 进程里的这两个服务，以及 app 进程里的客户端（`ProvidersImpl`、`AppManagerImpl`、`FileSystemImpl`、`FileCompressor` 和各压缩器）。压缩与解压的 ZSTD 计算在 app 进程，只有 tar 进程和特权文件操作在 Root 侧。
 
 ## 启动流程
 
@@ -26,6 +28,7 @@ sequenceDiagram
     participant FSR as FileSystemManagerRootService
 
     App->>MMKV: 初始化
+    App->>App: AppShell.initMainShell()
     App->>Provider: 创建 ProvidersImpl
     Provider->>SRS: RootService.bind() → SnapShotRootServiceClient
     Provider->>FSR: RootService.bind() → FileSystemManager
@@ -37,8 +40,9 @@ sequenceDiagram
 
 `SnapshotApp.onCreate()` 中：
 1. MMKV 初始化
-2. 创建 `ProvidersImpl` 实例
-3. 确认 `Shell.getShell().isRoot` 为真后，才调用 `bindRootService()`，同时绑定两个 Root 服务
+2. `AppShell.initMainShell` 设置 libsu 默认 shell（`su`、`FLAG_MOUNT_MASTER`、`nsenter` 进入全局挂载命名空间）。后面的 `isRoot` 判断和 libsu 启动 Root 服务进程都用这个 builder，所以它必须在第 4 步之前
+3. 创建 `ProvidersImpl` 实例
+4. 确认 `Shell.getShell().isRoot` 为真后，才调用 `bindRootService()`，同时绑定两个 Root 服务
 
 ## 双 Root 服务设计
 
@@ -55,11 +59,11 @@ SnapshotRootService.Impl
 │   ├── ProcessManager          (force-stop、clear、suspend)
 │   └── AppLauncher             (启动应用)
 ├── PermissionManagementHandler ← PackageManagerHidden, AppOpsManagerHidden
-├── SsaidManagementHandler      (SSAID 读写，独立 HandlerThread)
+├── SsaidManagementHandler      (SSAID 读写，进程内一把锁、同步落盘)
 └── FileSystemHandler           (文件操作、tar、chown、递归 chown、SELinux 上下文、md5)
 ```
 
-四个 Handler 都在 Root 进程里创建。应用管理和权限 Handler 使用上面列出的隐藏 API。SSAID Handler 读写 `settings_ssaid.xml`。文件系统 Handler 不调用这四个 Hidden 类。
+四个 Handler 都在 Root 进程里创建。应用管理和权限 Handler 使用上面列出的隐藏 API。SSAID Handler 读写 `settings_ssaid.xml`：每次调用在同一把进程锁内重新读文件，写入后经 `persistSyncLocked()` 同步落盘，落盘成功才返回 `true`；整个进程只有一个 `ssaid_handler` 线程。文件系统 Handler 不调用这四个 Hidden 类。
 
 Handler 需要执行 `pm`、`am`、`appops`、`chcon`、`chown` 等命令时，经 `provider/.../root/RootArgv` 构造显式 argv，再由 `RootCommand` 用 `ProcessBuilder` 在 Root 进程内启动，不经 `sh`，也不需要 `su`。`pm`、`am`、`appops` 在 Android 9 起是末行 `cmd <服务> "$@"` 且不 `exec` 的 sh 包装脚本，超时只能杀掉 sh，干活的 `cmd` 会留成孤儿，所以 argv 直接以 `/system/bin/cmd package|activity|appops` 开头。`RootCommand` 超时后强杀进程、再等它退出最多 2 秒，返回 `code = -1` 和含 “may still be running” 的说明：`cmd` 已交给 system_server 的工作（例如安装提交）不会因此撤销。安装类命令的超时是 1800 秒。`Impl` 在会进入命令的入口（`uninstallApk`、`forceStopPackage`、`clearAppData`、`suspendPackage`、`unsuspendPackage`、`launchApp`、`resetAppOps`）按 Android 包名规则校验 `packageName`，不合规抛 `IllegalArgumentException`。
 
@@ -80,7 +84,7 @@ ProvidersImpl                    ← 实现 Providers 接口，服务入口
   ├─ SnapShotRootServiceClient   ← 继承 api 里的 IServiceClient
   ├─ AppManagerImpl              ← 实现 IPackageManager + IPermissionManager
   │     未连接时抛 IllegalStateException；多数方法经 safeCall 把异常换成默认值（改状态的方法为 false），方法返回的 false 原样传出；
-  │     getPermissions、getPackageSsaidAsUser 不经 safeCall，失败时抛 IllegalStateException，返回空才表示「没有」
+  │     getInstalledPackages、getPermissions、getPackageSsaidAsUser 不经 safeCall，失败时抛 IllegalStateException，返回空才表示「没有」
   │     （Handler 端也抛 IllegalStateException 而非 RemoteException，后者在服务端抛出时调用方只读到空回复）
   ├─ FileSystemProviderImpl      ← 绑定 FileSystemManagerRootService
   │     └─ FileSystemImpl        ← 实现 IFileSystem
@@ -92,18 +96,36 @@ ProvidersImpl                    ← 实现 Providers 接口，服务入口
         └─ TarCompressor / TarDecompressor
 ```
 
-`IServiceClient` 放在 `api` 模块。`fetchRemote` 只能在主线程调用，返回 `CompletableFuture`。`waitFetch` 只能在工作线程调用，最多等待 `BIND_TIMEOUT`（15 秒）。每次新的绑定或 `unbindService` 都会增加 `bindGeneration`；晚到的连接、断开和 binder death 若代际不一致就丢弃，避免旧连接覆盖新客户端。`waitFetch` 超时后若缓存里的 binder 仍可用，仍返回该客户端。
+`IServiceClient` 放在 `api` 模块，这是 `api`「只放接口和数据类」规则的已知例外，计划迁到 `provider`（[r01-3](../../dev/reviews/2026-11-06-architecture/r01-module-boundaries.md)）。`fetchRemote` 只能在主线程调用，返回 `CompletableFuture`。`waitFetch` 只能在工作线程调用，最多等待 `BIND_TIMEOUT`（15 秒）。每次新的绑定或 `unbindService` 都会增加 `bindGeneration`；晚到的连接、断开和 binder death 若代际不一致就丢弃，避免旧连接覆盖新客户端。`waitFetch` 超时后若缓存里的 binder 仍可用，仍返回该客户端。
+
+## 连接生命周期
+
+本节是 Root 服务断开与重绑行为的唯一归属，其他文档只链接这里。两个服务各自绑定，死亡后的处理不同：
+
+| 服务 | 绑定 | 死亡后 | 何时重绑 |
+|------|------|--------|----------|
+| `SnapshotRootService` | `ProvidersImpl.bindRootService()` 调 `SnapShotRootServiceClient.fetchRemote` | `IServiceClient` 的 DeathRecipient 或断开回调把 `client` 置空，不主动重连 | 下一次经 `Providers.fileSystem` 取文件系统或调用 `FileSystemImpl` 的特权方法时，`FileSystemProviderImpl.awaitRootService` 在主线程重新 `fetchRemote`，工作线程最多等 10 秒加 `waitFetch` |
+| `FileSystemManagerRootService` | `FileSystemProviderImpl.onInstall()` | 自己挂的 DeathRecipient 清掉 binder 和 `FileSystemManager`，并在主线程 `unbind` | 下一次 `awaitManager` 时重新 `onInstall()`，最多等 10 秒 |
+
+经 `IAppManager`（以及同一实例的 `IPackageManager`、`IPermissionManager`）的调用不会触发重绑：`AppManagerImpl` 只读 `client`，为空就抛 `IllegalStateException`，多数方法再经 `safeCall` 换成默认值。所以 Root 服务被杀后，应用列表、权限、强停等调用会一直失败，直到某次文件系统调用把主服务绑回来。`IServiceClient.addConnectionObserver` 在仓库里没有调用方，已显示的列表不会因重连自动刷新。重连在主线程等待会抛出，调用方必须在工作线程。两条客户端路径的连接语义统一见 [r02-5](../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md)。
 
 ## 接口设计
 
-### AIDL 接口（跨进程，异步）
+### AIDL 接口（跨进程）
 
-| 接口 | 方法数 | 域 |
-|------|--------|-----|
-| `ISnapShotRootService` | 30+ | 全部 Root 操作 |
-| `IFileCompressor` | 7 | 压缩/解压（异步回调） |
-| `ICompressCallback` | 4 | `onStart`、`onProgress`、`onDone`、`onError` |
-| `ITaskHandler` | 4 | `id`、`state`、`start`、`cancel` |
+| 接口 | 域 |
+|------|-----|
+| `ISnapShotRootService` | 全部 Root 操作，方法清单以 `provider/src/main/aidl/.../ISnapShotRootService.aidl` 为准 |
+
+### AIDL 类型、进程内调用
+
+`IFileCompressor`、`ICompressCallback`、`ITaskHandler` 在 `api/src/main/aidl` 里定义为 AIDL，但 `ISnapShotRootService` 没有任何方法收发它们。`FileSystemImpl` 与 `FileCompressor` 都在 app 进程构造，调用方直接调用这些 Stub，不经 Binder。`ITaskHandler.start()` 同步阻塞，直到整个压缩或解压结束才返回；`ICompressCallback` 在调用 `start()` 的线程或压缩器内部线程回调，不在 Binder 线程（任务契约见 [r03-3](../../dev/reviews/2026-11-06-architecture/r03-compression-pipeline.md)）。
+
+| 接口 | 域 |
+|------|-----|
+| `IFileCompressor` | 压缩/解压入口，返回 `ITaskHandler` |
+| `ICompressCallback` | `onStart`、`onProgress`、`onDone`、`onError` |
+| `ITaskHandler` | `id`、`state`、`start`、`cancel` |
 
 ### 纯 Java 接口（进程内，同步）
 
@@ -114,18 +136,14 @@ ProvidersImpl                    ← 实现 Providers 接口，服务入口
 | `IFileSystem` | `FileSystemImpl` | 文件操作、tar、压缩 |
 | `Providers` | `ProvidersImpl` | 服务绑定和管理 |
 
-### 混合设计决策
+### 混合设计的现状
 
-| 用 AIDL | 用纯接口 |
-|---------|---------|
-| 需要异步回调（压缩进度） | 同步调用（查询应用列表） |
-| 需要可取消任务 | 性能敏感（避免 IPC 开销） |
-| 跨进程安全 | 进程内执行即可 |
+真正跨进程的只有 `ISnapShotRootService` 与 libsu-nio 的 `FileSystemManager`。`IPackageManager`、`IPermissionManager`、`IFileSystem` 是进程内接口，实现再经这两个 binder 进入 Root 进程。压缩器沿用 AIDL 类型，但目前在 app 进程内直接调用，不提供异步或跨进程隔离；[架构加固实施计划](../../dev/plans/2026-08-arch-hardening.md)「非目标」明确不做 `IFileCompressor` 真跨进程化。
 
 ## 安全隔离
 
 - Root 进程崩溃不影响 UI 进程
-- AIDL 只暴露已声明的操作。`callTarCli` 把参数交给 `libtar-cli.so`
+- AIDL 只暴露已声明的操作。`callTarCli` 把参数原样交给 `libtar-cli.so`，没有白名单
 - 压缩和解压的字节流用 `ParcelFileDescriptor` 传递。仍有方法接收路径，见 [安全](cross-cutting/security.md)
 - Handler 模式隔离各领域，互不影响
 
@@ -133,7 +151,7 @@ ProvidersImpl                    ← 实现 Providers 接口，服务入口
 
 | 模块 | 职责 |
 |------|------|
-| [`api`](../modules/api/INDEX.md) | 契约，以及 `IServiceClient` 绑定客户端 |
-| [`provider`](../modules/provider/INDEX.md) | 双 Root 服务实现 |
+| [`api`](../modules/api/INDEX.md) | 契约，以及待迁出的 `IServiceClient` 绑定客户端 |
+| [`provider`](../modules/provider/INDEX.md) | 双 Root 服务实现，以及 app 进程里的客户端与压缩器 |
 | [`hiddenapi`](../modules/hiddenapi/INDEX.md) | 隐藏 API 访问 |
 | [`systemapi`](../modules/systemapi/INDEX.md) | 系统类桩（SSAID SettingsState 等） |

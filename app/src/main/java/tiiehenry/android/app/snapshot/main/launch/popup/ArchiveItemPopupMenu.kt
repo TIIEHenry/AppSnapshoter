@@ -14,9 +14,7 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.recyclerview.widget.LinearLayoutManager
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.main.launch.app.AppConfigFragment
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
@@ -238,9 +236,7 @@ class ArchiveItemPopupMenu(
         archiveAdapter.submitList(ArchiveManager.getSortedArchives(item))
         coroutineScope.launch {
             ArchiveManager.reloadArchives(item, true)
-            withContext(Dispatchers.Main) {
-                archiveAdapter.submitList(ArchiveManager.getSortedArchives(item))
-            }
+            archiveAdapter.submitList(ArchiveManager.getSortedArchives(item))
         }
         return archiveAdapter
     }

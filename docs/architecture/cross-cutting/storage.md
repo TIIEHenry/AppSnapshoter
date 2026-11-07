@@ -2,30 +2,39 @@
 title: "存储策略"
 type: architecture
 status: active
-updated: 2026-08-21
-summary: "MMKV 配置存储、快照文件布局、group.json 格式和 Syncthing 同步设计"
+updated: 2026-11-07
+summary: "快照与配置文件布局、group.json 格式、MMKV 本机状态和 Syncthing 同步设计"
 ---
 
 # 存储策略
 
+配置分两类：可同步的配置是快照目录里的 JSON 文件，本机状态放 MMKV。
+
 ## 文件布局
 
 ```
-/storage/emulated/0/Android/snapshot/
-├── group1/                          # 分组存档目录（rootPath 可自定义）
-│   ├── com.example.app/
-│   │   ├── 2026-01-01_120000.tar.zst
-│   │   ├── 2026-01-01_120000.meta  # 存档元数据（JSON）
-│   │   └── 2026-01-15_090000.tar.zst
-│   ├── com.other.app/
-│   │   └── ...
-│   └── group.json                   # 分组配置文件
-├── group2/
-│   └── ...
-└── .nomedia                         # 防止图库扫描快照目录
+/storage/emulated/0/Android/snapshot/          # 快照根（全局根）
+├── app_configs/
+│   └── {packageName@userId}/                  # 应用配置：items.json、excludes.json、action.json、extra.json
+├── group1/                                    # 分组目录（rootPath 可自定义）
+│   ├── group.json                             # 分组配置
+│   ├── items.json                             # 分组快照项（ShotConfig）
+│   ├── excludes.json                          # 分组排除（ExcludeConfig）
+│   ├── action.json                            # 快照后动作（ActionConfig）
+│   ├── .nomedia
+│   ├── com.example.app.png                    # 应用图标
+│   └── com.example.app/                       # 包目录
+│       ├── 20260101_120000_000/               # 一次快照
+│       │   ├── meta-info.json                 # 清单
+│       │   ├── permissions.json
+│       │   └── {压缩项}.json + {压缩项}.tar.zst
+│       ├── apks/{versionCode}/{stem}.json + 压缩包   # 同包快照共用的 APK
+│       └── .snapshot-{uuid}.pending/          # 制作中的快照，提交时改名
+└── group2/
+    └── ...
 ```
 
-每个分组的 `rootPath` 可在分组设置中自定义（通过 SAF 路径选择器）。
+每个分组的 `rootPath` 可在分组设置中自定义（通过 SAF 路径选择器），存在该分组的 MMKV 里。共享 APK 的命名、回收规则和多设备升级要求见 [快照系统](../../systems/snapshot/INDEX.md)。
 
 ### 分组集
 
@@ -42,13 +51,14 @@ summary: "MMKV 配置存储、快照文件布局、group.json 格式和 Syncthin
 
 ### .nomedia
 
-- 分组全量加载应用时，由 `SnapGroup.ensureNoMedia` 在该分组目录创建 `.nomedia`
+- 分组全量加载应用时，由 `SnapGroup.ensureNoMedia` 在该分组目录创建 `.nomedia`；代码里没有别的地方创建它
 - 告知 MediaScanner 跳过此目录，防止快照文件出现在图库中
 
 ### 存档文件命名
 
 - 一次快照是包目录下名为 `yyyyMMdd_HHmmss_SSS` 的子目录
-- 目录里有 `meta-info.json`，以及按压缩项命名的 `.tar.zst`
+- 目录里有 `meta-info.json`、`permissions.json`，以及按压缩项命名的描述文件（`.json`）和压缩包（`.tar.zst`）；APK 项的压缩包放在包目录的 `apks/` 下共用
+- 制作中的快照先写在 `.snapshot-{uuid}.pending/`，清单先写成 `meta-info.pending.json`，提交时改名
 
 ## group.json 格式
 
@@ -67,14 +77,28 @@ summary: "MMKV 配置存储、快照文件布局、group.json 格式和 Syncthin
   1. `group.json` 中的 `name`
   2. 分组目录的 basename
   3. 分组 `id`（目录名）
-- `apps` 列表存储分组内的应用（包名 + 用户 ID）
+
+## 分组与应用配置文件
+
+| 配置 | 位置 | 内容 |
+|------|------|------|
+| `ShotConfig` | 分组目录 `items.json`；应用 `app_configs/{packageName@userId}/items.json` | 快照启用状态、包含项（DATA/OBB/MEDIA/APK） |
+| `ExcludeConfig` | `excludes.json`，位置同上 | 按压缩类型的排除模式列表 |
+| `ActionConfig` | `action.json`，位置同上 | 快照后动作 |
+| `ExtraItemsConfig` | 只在应用配置目录，`extra.json` | 额外压缩目录列表 |
+
+`GroupConfig` 按分组的 `rootPath` 读写前三份文件；`AppConfigManager` 只做内存缓存，应用配置写在快照根下 `app_configs/`。文件名常量在 `ConfigFiles.java`。这些文件在共享存储上，随 Syncthing 同步，也可能被其他应用改写，读取时按不可信输入处理（见 [安全策略](security.md)）。
 
 ## MMKV 存储
 
-### 存储位置
+MMKV 只存本机状态，位于 `{filesDir}/mmkv/`（应用私有目录），不同步。共有四类实例：
 
-- 默认实例：`{filesDir}/mmkv/`（应用私有目录）
-- 分组实例：`{filesDir}/mmkv/{groupId}/`（每分组独立目录）
+| 实例 id | 使用方 | 键 |
+|---|---|---|
+| 默认实例 | `GlobalConfig`、`AppSuspendTracker` | 见下表；另有 `pending_unsuspend_packages`（恢复时挂起、尚待解除的应用） |
+| `group:{groupId}` | `GroupConfig` | `rootPath` |
+| `groupset:{setId}` | `GroupSetConfig` | `rootPath`、`isCollapsed`、`accentColor` |
+| `external_instance_access` | `ExternalAccessStore` | `state`：对外服务开关、同意名单、MCP 令牌哈希等（JSON 字符串，见 [固定实例](../../systems/snapshot/INSTANCE.md)） |
 
 ### 默认实例（GlobalConfig）
 
@@ -82,28 +106,13 @@ summary: "MMKV 配置存储、快照文件布局、group.json 格式和 Syncthin
 |---|------|------|
 | `groups` / `groups_order` | `List<String>` | 本机全部 SnapGroup ID **登记表**（顺序无 UI 语义） |
 | `archive_roots` | `String`（`s:{setId}` / `g:{groupId}` 逗号串） | 存档 Tab 顶层块顺序；本机集登记 == 其中的 `s:` |
-| `timelinePreset` | `String` | 时间线筛选预设：`today`/`yesterday`/`7d`/`30d`/`custom` |
-| `timelineCustomStart` | `Long` | 自定义起始时间戳（毫秒） |
-| `timelineCustomEnd` | `Long` | 自定义结束时间戳（毫秒） |
+| `timeline_preset` | `String` | 时间线筛选预设：`today`/`yesterday`/`7d`/`30d`/`custom` |
+| `timeline_custom_start` | `Long` | 自定义起始时间戳（毫秒） |
+| `timeline_custom_end` | `Long` | 自定义结束时间戳（毫秒） |
 
 `archive_roots` **仅键不存在**时由 `groups` 迁成全 `g:`；已写出的空串不得再 flatten。
 
 **文件**：`app/.../config/GlobalConfig.kt`
-
-### 分组实例（GroupConfig）
-
-每个分组独立 MMKV 实例，存储分组内应用的配置（快照选项、排除规则等）。
-
-### 应用配置（AppConfig）
-
-`AppConfigManager` 只做内存缓存。应用配置写在快照根下 `app_configs/{packageName@userId}/` 的 JSON。分组 MMKV 的 id 是 `group:{groupId}`，不存这些内容。
-
-| 子配置 | 内容 |
-|--------|------|
-| `ShotConfig` | 快照启用状态、包含项（DATA/OBB/MEDIA/APK） |
-| `ExcludeConfig` | 按压缩类型的排除模式列表 |
-| `ActionConfig` | 快照后动作 |
-| `ExtraItemsConfig` | 额外压缩目录列表 |
 
 ## MMKV 特性与限制
 
@@ -131,14 +140,15 @@ summary: "MMKV 配置存储、快照文件布局、group.json 格式和 Syncthin
 
 | 内容 | 路径 | 可同步 |
 |------|------|--------|
-| 快照文件 | `{rootPath}/{pkg}/*.tar.zst` | 是 |
-| 分组配置 | `{rootPath}/group.json` | 是 |
+| 快照 | `{rootPath}/{pkg}/{yyyyMMdd_HHmmss_SSS}/` 与 `{rootPath}/{pkg}/apks/` | 是 |
+| 分组配置 | `{rootPath}/group.json`、`items.json`、`excludes.json`、`action.json` | 是 |
 | 分组集配置 | `{setPath}/groupset.json` | 是 |
+| 应用配置 | `{快照根}/app_configs/` | 是 |
 | MMKV 数据 | `{filesDir}/mmkv/` | **否**（应用私有目录） |
 
 ### 同步注意事项
 
-- MMKV 数据不在同步范围内，新设备首次需重建本机登记（添加一次分组集即可发现子分组，见 [分组集](../../systems/snapshot/GROUP_SET.md)）
-- 分组创建后，后续配置变更通过 `group.json` 同步
+- MMKV 数据不在同步范围内，新设备首次需重建本机登记（添加一次分组集即可发现子分组，见 [分组集](../../systems/snapshot/GROUP_SET.md)）；分组和分组集的自定义 `rootPath`、分组集折叠状态和对外服务同意名单也要在新设备重新设置
+- 分组创建后，后续配置变更通过分组目录里的 JSON 文件同步
 - 快照文件直接同步，另一台设备可直接恢复
 - 详见 [Syncthing 同步指南](../../guides/getting-started/syncthing.md)

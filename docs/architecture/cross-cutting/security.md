@@ -2,8 +2,8 @@
 title: "安全策略"
 type: architecture
 status: active
-updated: 2026-06-17
-summary: "Root 权限管理、IPC 安全、数据安全和威胁模型"
+updated: 2026-11-07
+summary: "Root 通道与权限管理、IPC 安全、对外控制面、数据安全和威胁模型"
 ---
 
 # 安全策略
@@ -12,17 +12,17 @@ summary: "Root 权限管理、IPC 安全、数据安全和威胁模型"
 
 | 威胁 | 风险等级 | 缓解措施 |
 |------|---------|----------|
-| Root 权限滥用 | 高 | AIDL 只暴露已声明的方法。`callTarCli` 仍会把参数交给内嵌 GNU tar，`-I` 和 `--to-command` 可以执行外部程序 |
+| Root 权限滥用 | 高 | AIDL 只暴露已声明的方法，Root 进程内的系统命令一律是显式 argv，不经 `sh`。例外是 `callTarCli`：调用方给的 argv 原样交给内嵌 GNU tar，没有白名单，`-I` / `--use-compress-program` 和 `--to-command` 可以执行外部程序。白名单是 [架构加固第二期](../../../dev/plans/2026-11-arch-hardening.md) 第 3 批的任务 |
 | IPC 数据泄露 | 中 | Root 服务运行在独立进程，`ParcelFileDescriptor` 传递文件数据 |
 | 快照文件被篡改 | 低 | 存储在外部存储，设备 Root 后文件系统本身已不安全 |
 | 中途 Root 权限被撤销 | 中 | 服务连接断开，操作中止，下次使用需重新授权 |
-| 恶意应用伪造请求 | 低 | AIDL 接口无暴露的 ContentProvider 或 Broadcast |
+| 恶意应用伪造请求 | 中 | 两个 Root 服务的 binder 只交给本应用。但本应用导出 `InstanceControlService`、`InstanceProvider`，并在本机回环上开 MCP 端口，门禁是 app 进程里的运行时同意，见 [对外控制面](#对外控制面) |
 
 ## Root 权限管理
 
 ### 授权流程
 
-1. `SnapshotApp.onCreate()` 检查 `Shell.getShell().isRoot`
+1. `SnapshotApp.onCreate()` 先调用 `AppShell.initMainShell`，把 libsu 默认 shell 设成 `su` 加 `FLAG_MOUNT_MASTER`，初始化时 `nsenter --mount=/proc/1/ns/mnt sh` 进入全局挂载命名空间；随后创建 `ProvidersImpl`，再检查 `Shell.getShell().isRoot`
 2. 首次启动通过 libsu 请求 Root 权限
 3. 拒绝后所有 Root 功能不可用，UI 提示用户授权
 4. 支持 Magisk、KernelSU、APatch 三种 Root 方案
@@ -39,10 +39,10 @@ summary: "Root 权限管理、IPC 安全、数据安全和威胁模型"
 
 ### Shell 生命周期
 
-- libsu 管理 Root Shell 连接，`RootService.bind()`/`unbind()` 控制生命周期
-- Shell 超时由 libsu 内部管理
-- `ProcessManager` 中的 shell 命令有显式超时：`forceStopPackage` 30s、`clearAppData` 60s
-- Root 服务崩溃后不会主动重连：仓库里没有 `addConnectionObserver` 调用，`IServiceClient.onBinderDied` 没有消费者。下一次调用经 `FileSystemProviderImpl.awaitRootService` 懒绑定，正在运行的任务按异常失败，已显示的列表不会自动刷新。客户端 `runBlocking` 抛出的异常由 `safeCall` 捕获
+- app 进程里有一条常驻的 libsu 主 shell（`AppShell.initMainShell` 配置，超时 30 秒）。界面代码只用它判断 `isRoot`；libsu 也经它启动两个 Root 服务进程。业务 Root 操作不走这条 shell，只经 `Providers` 进入两个 Root 服务
+- `RootService.bind()`/`unbind()` 控制两个 Root 服务的生命周期
+- Root 进程内的命令经 `RootCommand` 带超时运行：`forceStopPackage`、`suspendPackage` 30 秒，`clearAppData` 60 秒，安装 1800 秒，见 [Root 服务架构](../root-service.md)。压缩侧 `callTarCli` 启动的 tar 没有超时，见 [压缩管线](../compression-pipeline.md)
+- Root 服务死亡后的绑定与重绑以 [Root 服务架构 · 连接生命周期](../root-service.md#连接生命周期) 为准：只有经 `IFileSystem` 的调用会触发重绑
 
 ### 中途撤销 Root
 
@@ -60,9 +60,10 @@ App 进程 (UID: app)          Root 进程 (UID: root)
 ProvidersImpl ←── AIDL ──→ SnapshotRootService.Impl
 ```
 
-- Root 服务运行在独立 root 进程，UI 层不直接接触 Root 操作
+- 两个 Root 服务运行在独立 root 进程。界面代码的 Root 操作只经 `Providers` 进入它们；恢复后的属主与 SELinux 还原也是 `IFileSystem` 方法，在 Root 进程执行。app 进程另有 libsu 主 shell，只用于 root 检测和启动 Root 服务（见上文「Shell 生命周期」）
+- 这条边界目前没有机械检查：`app` 依赖 `provider`，`provider` 的内部类型对 `app` 可见。`internal` 化与 `BoundaryImportTest` 是加固第二期第 4 批的任务
 - Root 进程崩溃不影响 UI 进程
-- AIDL 只暴露已声明的方法。`callTarCli` 把参数交给 `libtar-cli.so`；内嵌 GNU tar 的 `-I` / `--use-compress-program` 和 `--to-command` 会执行外部程序
+- AIDL 只暴露已声明的方法。`callTarCli` 把参数原样交给 `libtar-cli.so`；内嵌 GNU tar 的 `-I` / `--use-compress-program` 和 `--to-command` 会执行外部程序
 
 ### ParcelFileDescriptor 安全
 
@@ -72,7 +73,30 @@ ProvidersImpl ←── AIDL ──→ SnapshotRootService.Impl
 
 ### Handler 领域隔离
 
-Root 服务内 4 个 Handler 各自封装一个领域。应用管理会通过 `NativeFileSystem.calculateTreeSize` 统计目录大小。文件系统 Handler 不改权限。SSAID Handler 使用自己的 HandlerThread。
+Root 服务内 4 个 Handler 各自封装一个领域。应用管理会通过 `NativeFileSystem.calculateTreeSize` 统计目录大小。文件系统 Handler 不碰运行时权限和 AppOps，但负责恢复后的属主与 SELinux 上下文还原。SSAID Handler 使用自己的 HandlerThread。
+
+## 对外控制面
+
+除了自己的界面，本应用还有三个可被其他进程调用的入口。它们最终都驱动 `InstanceStore` 做备份、恢复和删除，也就是经 Root 服务改动其他应用的数据。门禁和协议以 [固定实例](../../systems/snapshot/INSTANCE.md) 为准，这里只列安全评估要知道的部分。
+
+| 入口 | 暴露方式 |
+|---|---|
+| `InstanceControlService` | 导出的 Service，要求 `CONTROL_INSTANCES` |
+| `InstanceProvider` | 导出的只读 Provider，要求 `CONTROL_INSTANCES` |
+| `McpInstanceServer` | 只绑定 `127.0.0.1` 的 MCP JSON-RPC 端口，本机任何进程都能连接 |
+
+`CONTROL_INSTANCES` 的 `protectionLevel` 是 `normal`，任何应用声明即可获得，只证明调用方声明过它，不是门禁。真正的门禁在 app 进程运行时：
+
+1. 对外服务总开关，默认关闭；关闭时三个入口一律拒绝。
+2. 调用方按包名加签名证书 SHA-256 记录，必须在本应用内被用户同意。
+3. `switchInstance` 不直接覆盖数据，先弹本应用的确认页，用户点确认后才恢复。
+4. MCP 另有子开关（默认关闭）和访问令牌，本地只存令牌的 SHA-256。
+
+残余风险：
+
+- 门禁全在 app 进程，背后的 Root 服务原语（任意路径读写、`callTarCli` 任意 argv）不设限。收窄见 [r02-3](../../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md) 与加固第二期第 3 批。
+- 已同意的调用方可以不经确认页更新或删除任何未绑定的实例，包括用户在应用内自建的。是否也要确认属于产品取舍，尚未决定，见 [r06-2](../../../dev/reviews/2026-11-06-architecture/r06-docs-drift.md)。
+- 合并后的 Manifest 没有 `android.permission.INTERNET`。按 Android 的网络权限模型，MCP 的 `ServerSocket` 很可能无法监听，尚未在真机确认。补权限或在补之前隐藏 MCP 开关留待后续。
 
 ## 数据安全
 
@@ -80,13 +104,13 @@ Root 服务内 4 个 Handler 各自封装一个领域。应用管理会通过 `N
 
 - 快照文件存储在 `/storage/emulated/0/Android/snapshot/`
 - **不加密存储** — 设备 Root 后加密无实际意义，且影响 Syncthing 同步
-- `.nomedia` 文件防止图库扫描快照目录
+- 每个分组目录里的 `.nomedia` 文件防止图库扫描快照目录
 
 ### 配置存储
 
-- MMKV 配置存储在应用私有目录 (`{filesDir}/mmkv/`)
-- 其他应用无法访问（标准 Android 沙箱）
-- Root 进程通过 AIDL 读取配置，不直接访问 MMKV 文件
+- MMKV 只存本机状态，位于应用私有目录 (`{filesDir}/mmkv/`)，其他应用无法访问（标准 Android 沙箱）
+- 分组的快照项、排除和动作配置，以及应用配置，是快照目录里的 JSON 文件，和快照一样在共享存储上，任何有存储权限的应用都能改。清单见 [存储策略](storage.md)
+- Root 进程不读配置。app 读出配置后，把路径和参数作为调用参数交给 Root 服务
 
 ### 应用签名
 

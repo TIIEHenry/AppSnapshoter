@@ -2,8 +2,8 @@
 title: "app 模块"
 type: module
 status: active
-updated: 2026-10-30
-summary: "UI 层 — 87 个 Kotlin 文件，24 个包，含 Activities、Fragments、ViewModels、配置管理；中性灰分组卡片主界面壳层；中英双语 i18n"
+updated: 2026-11-07
+summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；中性灰分组卡片主界面壳层；中英双语 i18n"
 ---
 
 # app 模块
@@ -14,7 +14,7 @@ summary: "UI 层 — 87 个 Kotlin 文件，24 个包，含 Activities、Fragmen
 
 ## 概述
 
-主应用模块，包含全部 UI 逻辑、ViewModel、配置管理和业务编排。87 个 Kotlin 文件，24 个包。
+主应用模块，包含全部 UI 逻辑、ViewModel、配置管理和业务编排，以及对外控制面（`external/`，依赖 `instance-sdk`）。文件数不在这里手写。
 
 ## 包结构与关键类
 
@@ -167,8 +167,6 @@ Insets 与主界面一致：`toolbar_header` 顶栏避让状态栏，`settings_r
 
 | 指标 | 数量 |
 |------|------|
-| Kotlin 文件 | 87 |
-| 包 | 24 |
 | Activity | 2（MainActivity、SettingsActivity） |
 | Fragment | 8+ |
 | BottomSheetDialogFragment | 10 |

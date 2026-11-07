@@ -70,6 +70,9 @@ class SnapshotRootService : RootService() {
 
         override fun getInstalledAppStorages(): List<AppStorage> = appManager.getInstalledAppStorages()
 
+        override fun getInstalledPackageNames(flags: Int, userId: Int): List<String> =
+            appManager.getInstalledPackageNames(flags, userId)
+
         override fun getUsers(): List<UserInfo> = appManager.getUsers()
 
         override fun getPackageSourceDir(packageName: String, userId: Int): List<String> =

@@ -2,7 +2,7 @@
 title: "压缩系统"
 type: system
 status: active
-updated: 2026-10-25
+updated: 2026-11-07
 summary: "TAR+ZSTD 压缩管线，双线程并行流拷贝，三阶段协程管线"
 ---
 
@@ -17,7 +17,8 @@ summary: "TAR+ZSTD 压缩管线，双线程并行流拷贝，三阶段协程管�
 | 阶段 | 模块 | 实现类 | 技术 |
 |------|------|--------|------|
 | 文件遍历 | io-nativefs | `NativeFileSystem` | FTS + stat (C++) |
-| TAR 打包 | io-tar | `TarJNI` → exec `libtar-cli.so` | fork() + dup2() + execve |
+| TAR 打包 | provider | Root 进程 `FileSystemHandler.callTarCli` → `ProcessBuilder` 启动 `libtar-cli.so` | 标准流重定向到 FIFO；无父进程死亡信号、无超时 |
+| TAR 解包 | io-tar | `TarJNI` → exec `libtar-cli.so` | fork() + dup2() + execve，`PR_SET_PDEATHSIG` |
 | ZSTD 压缩 | io-zstd | `ZstdOutputStream` | zstd-jni (C) |
 | 流式传输 | provider | `FlowableStreamParallelCopier`、`ReliablePipeTransfer` | 压缩用 FIFO；恢复用匿名管道 |
 | 管线编排 | provider | `FileCompressor` → `ZstdCompressor` | 协程三阶段 |
@@ -47,7 +48,7 @@ summary: "TAR+ZSTD 压缩管线，双线程并行流拷贝，三阶段协程管�
 
 | 模块 | 说明 |
 |------|------|
-| [`io-tar`](../../modules/io-tar/INDEX.md) | 内嵌 GNU tar，fork 进程隔离 |
+| [`io-tar`](../../modules/io-tar/INDEX.md) | 内嵌 GNU tar；解压经 `TarJNI` fork，压缩侧由 `provider` 的 `ProcessBuilder` 启动同一个可执行文件 |
 | [`io-zstd`](../../modules/io-zstd/INDEX.md) | 内嵌 zstd-jni，流式 API |
 | [`io-nativefs`](../../modules/io-nativefs/INDEX.md) | FTS 遍历、stat 查询 |
 | [`provider`](../../modules/provider/INDEX.md) | 管线编排、压缩器实现 |

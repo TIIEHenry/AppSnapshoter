@@ -88,7 +88,7 @@ sequenceDiagram
 同一包的各次快照共用 `{packageDir}/apks/{versionCode}/{stem}` 下的 APK（描述文件 `{stem}.json` 加压缩包），命名与判断集中在 `SharedApks.kt`（AS-02）：
 - 新快照的 `stem` 是 `{size}-{摘要}`，摘要由已安装 base 与各 split 的 md5 按顺序合成，写进清单的 `apkDigest`。版本号和大小相同但摘要不同的 APK 各存一份。
 - 没有 `apkDigest` 的旧清单恢复时只找 `{size}`。新代码不复用、不覆盖这个名字。摘要算不出时，勾了 APK 的快照失败；不勾 APK 的快照清单不写 `apkDigest`，退回引用 `{size}`。
-- 删除存档后，回收前重新列出包目录并读取全部清单（含 pending）；任一清单缺失、读不到或解析失败都保留 APK。`IFileSystem.listDir` 列目录失败时返回空表，所以列表里没有 `apks` 就按失败处理，刚列出的条目读成不存在也算读不到。没有 `apkDigest` 的清单在回收时同时算作引用同版本的 `{size}` 和所有 `{size}-*`。清空全部存档时 `apks/` 最后删，且只在其他目录全部删除成功、重新列出的包目录仍含 `apks` 并只剩保留项时才删。
+- 删除存档后，回收前重新列出包目录并读取全部清单（含 pending）；任一清单缺失、读不到或解析失败都保留 APK。包目录用 `IFileSystem.listDirOrNull` 列出，返回 null（列目录失败）时保留；刚列出的条目读成不存在也算读不到。没有 `apkDigest` 的清单在回收时同时算作引用同版本的 `{size}` 和所有 `{size}-*`。清空全部存档时 `apks/` 最后删，且只在其他目录全部删除成功、重新列出的包目录仍含 `apks` 并只剩保留项时才删。
 
 **多设备共享目录要一起升级**：共享目录（如 Syncthing）的所有设备要同时升级到带 `apkDigest` 的版本。旧版本锁定或改名新快照时会整份重写 `meta-info.json`，抹掉 `apkDigest`、`ssaidState`、`permissionsState`；旧版本恢复新快照时只认 `{size}`，可能预检失败或装上内容不同的 APK。升级后、第一次勾 APK 的快照之前，仅数据快照找不到 `{size}-{摘要}`，应用卸载后不能独立重装（见 [r10-2、r10-4](../../../dev/reviews/2026-11-06-architecture/r10-fix-archive.md)）。
 

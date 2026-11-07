@@ -6,10 +6,14 @@ import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPermission
 import tiiehenry.android.app.snapshot.config.CompressItems
+import tiiehenry.android.app.snapshot.group.ArchivedApp
 import java.nio.file.Paths
 
 internal class ArchiveValidationException(val invalidPath: String, cause: Throwable? = null) :
     Exception(invalidPath, cause)
+
+internal class ArchivePackageMismatchException(val foundPackage: String, val directoryPackage: String) :
+    Exception("package $foundPackage does not match archive directory $directoryPackage")
 
 /** Restore proceeds, but the user is told what was not restored. */
 internal enum class RestoreWarning {
@@ -33,6 +37,20 @@ internal data class PreparedRestore(
 
 /** Checks the original manifest before any application or destination is modified. */
 internal object RestorePreflight {
+    /**
+     * The restore target and the uid that owns restored files must both be the package named by
+     * [packageDir]; neither the manifest nor the in-memory [targetPackage] may redirect them.
+     */
+    fun requirePackageMatchesDir(metaInfo: MetaInfo, targetPackage: String, packageDir: String) {
+        val directoryPackage = ArchivedApp.packageNameOfDir(packageDir)
+        val foundPackage = when {
+            !ArchivedApp.manifestMatchesPackageDir(metaInfo, packageDir) -> metaInfo.packageInfo?.packageName
+            targetPackage != directoryPackage -> targetPackage
+            else -> return
+        }
+        throw ArchivePackageMismatchException(foundPackage.orEmpty(), directoryPackage)
+    }
+
     /**
      * @param checkPermissions the caller will restore permissions and SSAID. A manifest that
      *   records [MetaInfoHelper.SIDE_STATE_SAVED] then requires a readable permissions.json.

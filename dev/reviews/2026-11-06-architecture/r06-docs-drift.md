@@ -28,6 +28,22 @@
 - 在 `docs/current-sources.md` 加一行「Root 通道与安全不变量」，现行列指向 `security.md`，注明 `DESIGN.md` 只写原则、不作为现状依据。
 - 加固计划「文档更新」一节对应三行改为「先按现状改，Phase C 交付时再改成白名单与机械检查」，避免文档继续等代码。
 
+**待用户确认**（agent:docs-fixer，2026-11-07）：`DESIGN.md` 在 `remind.ask_user` 里，未改。建议把「### 2. Root 操作安全隔离」整段（原文第 15-21 行）改为：
+
+```markdown
+### 2. Root 操作安全隔离
+
+Root 权限是双刃剑。设计目标：
+- 界面代码不直接执行 Root 命令，只经 `Providers` 进入 Root 服务
+- Root 服务只暴露预定义方法，不提供任意命令执行
+- 双 Root 服务分离：主服务（业务逻辑）和文件 I/O 服务（libsu-nio）
+- Handler 模式隔离各领域（应用管理、权限、SSAID、文件系统）
+
+这些是目标，不是对现状的陈述。现状，包括 app 进程的 libsu 主 shell、`callTarCli` 尚无 argv 白名单、模块边界尚无机械检查和对外控制面，见 [安全策略](docs/architecture/cross-cutting/security.md)。
+```
+
+**落地**（agent:docs-fixer，2026-11-07）：提交 `29424ad` 落地 r01-1 后 `SELinuxShell` 已删除，`DataRestorer` 改用 `IFileSystem.chownRecursive` / `getFileSecurityContext` / `setFileSecurityContext`，所以方案里「`DataRestorer` 经 `SELinuxShell` 是待收口的已知例外」不再成立，文档按今天的代码写。`docs/architecture/cross-cutting/security.md`：授权流程补上 `AppShell.initMainShell`；「Shell 生命周期」写明 app 进程的 libsu 主 shell 只用于 root 检测和启动 Root 服务，命令超时按 `RootCommand` 现值列出；「进程隔离」改为界面的 Root 操作只经 `Providers`、属主与 SELinux 还原在 Root 进程，并注明这条边界尚无机械检查（第二期第 4 批）；威胁表「Root 权限滥用」写明 `callTarCli` 没有 argv 白名单（第二期第 3 批）。`AGENTS.md`：启动顺序补 `AppShell.initMainShell`，说明 `isRoot` 用的就是它设置的 shell、两步不能拆开；补一句主 shell 不执行业务命令，并链接 `security.md`。`docs/architecture/root-service.md` 的启动时序图和步骤同步。`docs/current-sources.md` 加「安全不变量与对外控制面」一行，注明 `DESIGN.md` 的原则不作现状依据。未做：`DESIGN.md` 第 18-19 行（待用户确认，见上）；2026-08 加固计划「文档更新」表不再改，该计划已由 [架构加固第二期](../../plans/2026-11-arch-hardening.md) 接替。
+
 ## r06-2 安全威胁模型和架构总览都没有对外控制面，威胁表仍写「无暴露的 ContentProvider」
 
 状态：成立。
@@ -54,6 +70,8 @@
 - 代码：给 `app` 补 `android.permission.INTERNET` 并在真机上确认 MCP 能监听；补上之前在设置页隐藏 MCP 开关，并在 `INSTANCE.md` 写清现状。
 - 代码：外部调用方对未绑定实例的 update / delete 是否也要走确认页，属于产品取舍，建议另起需求条目决定；root 侧原语收窄随 r02-3 处置。
 
+**落地**（agent:docs-fixer，2026-11-07）：`docs/architecture/cross-cutting/security.md` 威胁表「恶意应用伪造请求」评级改为「中」，指向新增的「对外控制面」小节。该小节列出三个入口（`InstanceControlService`、`InstanceProvider`、只绑 `127.0.0.1` 的 `McpInstanceServer`）、normal 级 `CONTROL_INSTANCES` 只证明声明过、四道运行时门禁（总开关、按包名加证书摘要的应用内同意、`switchInstance` 确认页、MCP 子开关与令牌哈希），以及三条残余风险（门禁在 app 进程而背后 root 原语不设限、已同意调用方可不经确认更新或删除未绑定实例、合并后的 Manifest 没有 `INTERNET`），门禁细节链接 `INSTANCE.md`，原语收窄链接 r02-3。`docs/architecture/overview.md` 依赖图加 `instance-sdk`，统计改为 9 个模块；`AGENTS.md` 依赖清单补 `app → instance-sdk`；`docs/modules/app/INDEX.md` 概述提到 `external/`。`docs/wiki.json` 新增 `external-surface` 提醒：代码 `app/src/main/AndroidManifest.xml`、`app/src/main/java/*/external/*`、`instance-sdk/src/main/*`，文档 `security.md`。未做（留待后续）：补 `android.permission.INTERNET` 并真机确认 MCP 能监听、补之前隐藏 MCP 开关，已登记为第二期第 3 批的一项；外部 update / delete 是否走确认页仍是未决的产品取舍，只在 `security.md` 残余风险里写明。
+
 ## r06-3 压缩侧 tar 已改由 Root 进程的 `ProcessBuilder` 启动，文档仍写 `TarJNI` fork 并有父进程死亡信号
 
 状态：收窄。
@@ -78,6 +96,8 @@
 - `compression-pipeline.md`「三阶段管线」第 32 行改为「`rootService.callTarCli` → Root 进程 `ProcessBuilder` 启动 `libtar-cli.so`」；「核心组件 / TAR 打包」改成两条启动路径的对照（压缩：`ProcessBuilder`，无父进程死亡信号、无超时；解压：`TarJNI` fork 加 `PR_SET_PDEATHSIG`），链接 r03-5。
 - `docs/systems/compression/INDEX.md:20,50` 同步；`io-tar/README.md` 与 `docs/modules/io-tar/INDEX.md` 各补一句「压缩侧不经 `TarJNI`，见压缩管线」。
 - `docs/wiki.json` 的 `native` 提醒把 `provider` 里的 `TarCliLaunch.kt` 与 `FileSystemHandler.kt` 纳入代码；或把 `provider` 提醒的 `docs/architecture/*` 换成按主题列出的具体文件，避免改到任一篇架构文档就算已更新。
+
+**落地**（agent:docs-fixer，2026-11-07）：`compression-pipeline.md`「三阶段管线」那一行在本轮之前已改为 `callTarCli` 加 `ProcessBuilder`，未再动。「核心组件 / TAR 打包」改成「tar 进程的两条启动路径」对照表：压缩经 `FileSystemHandler.callTarCli` 的 `ProcessBuilder`，没有父进程死亡信号和超时，取消靠关掉 FIFO 读端让 tar 写失败；解压经 `TarJNI` fork、`dup2`、`execve` 并设 `PR_SET_PDEATHSIG`；写明改压缩侧要改 `FileSystemHandler.callTarCli` 与 `TarCliLaunch.kt`，链接 r03-5。`docs/systems/compression/INDEX.md` 的技术方案表拆成「TAR 打包」「TAR 解包」两行，涉及模块表的 `io-tar` 一行同步。`io-tar/README.md` 与 `docs/modules/io-tar/INDEX.md` 各补一句压缩侧不经 `TarJNI`。`overview.md` 的按进程分层图也标出两条启动路径。`docs/wiki.json`：两种做法都用了，但没有把 `FileSystemHandler.kt` 并进 `native`（那组文档含 `io-zstd`、`io-nativefs` 的页，改任一篇就算已更新），而是新增 `tar-launch` 提醒，代码 `TarCliLaunch.kt`、`TarFifoTransfer.kt`、`handler/FileSystemHandler.kt`、`io-tar/src/main/*`，文档 `compression-pipeline.md` 与 `docs/systems/compression/INDEX.md`；`provider` 提醒的 `docs/architecture/*` 换成 `overview.md`、`root-service.md`、`compression-pipeline.md` 三篇。
 
 ## r06-4 多篇文档仍把压缩器画在 Root 进程，并把 `IFileCompressor` 当成跨进程异步接口
 
@@ -105,6 +125,18 @@
 - `provider/README.md` 开头写明模块同时承载 app 进程客户端（`ProvidersImpl`、`FileSystemImpl`、`FileCompressor`）和 Root 进程服务，`docs/modules/provider/INDEX.md:17` 同步。
 - `DESIGN.md:45` 需用户确认后再改；若决定长期保留进程内压缩，补一条决策记录说明为什么仍沿用 AIDL 类型。
 
+**待用户确认**（agent:docs-fixer，2026-11-07）：`DESIGN.md` 未改。建议把「### 混合 AIDL/纯接口」两条（原文第 43-46 行）改为下面三条；若用户决定长期保留进程内压缩，另补一条决策记录说明为什么仍沿用 AIDL 类型（`docs/decisions/*` 同样需要用户确认）：
+
+```markdown
+### 混合 AIDL/纯接口
+
+- 需要进入 Root 进程的调用走 AIDL（`ISnapShotRootService`）和 libsu-nio 的 `FileSystemManager`
+- 应用列表、文件系统等用纯 Java 接口，进程内执行，实现再经上面两个 binder 进入 Root 进程
+- 压缩器接口（`IFileCompressor`、`ICompressCallback`、`ITaskHandler`）定义成 AIDL 类型，但压缩器在 app 进程构造、直接调用，`start()` 同步阻塞；现状见 [Root 服务架构](docs/architecture/root-service.md)
+```
+
+**落地**（agent:docs-fixer，2026-11-07）：`docs/architecture/overview.md`「分层架构」按进程重画，`FileSystemImpl`、`FileCompressor` 和各压缩器在 App 进程，Root 进程只有两个服务和四个 Handler；同时纠正 `ISnapShotRootService` 原来画在 `:api` 契约层的错误（它在 `provider/src/main/aidl`）。`docs/architecture/root-service.md`：概述补 `provider` 的两种角色；「接口设计」拆成「AIDL 接口（跨进程）」只剩 `ISnapShotRootService`，以及「AIDL 类型、进程内调用」三个接口，写明 `start()` 同步阻塞、回调不在 Binder 线程，链接 r03-3；「混合设计决策」表改为「混合设计的现状」一段，引用 2026-08 计划的非目标。`provider/README.md` 开头和 `docs/modules/provider/INDEX.md` 概述写明两种角色，各包标出所在进程，依赖图补上 `FileCompressor`。`AGENTS.md` 的 `IFileCompressor` 那句改为「AIDL 类型，但在 app 进程直接调用、`start()` 同步阻塞」。`api/README.md`、`docs/modules/api/INDEX.md`（`IFileCompressor` 行、混合设计表、概述）和 `docs/glossary.md` 的 AIDL 条目同步。未做：`DESIGN.md` 第 43-46 行（待用户确认，见上）。
+
 ## r06-5 存储策略页内部互相矛盾，且与设计原则「MMKV 是唯一配置持久化」都不符合现状
 
 状态：成立。
@@ -131,6 +163,16 @@
 - `DESIGN.md:25` 需用户确认后改为「MMKV 存本机状态，可同步的配置用 JSON 文件」，这是对原则的修订，应补一条决策记录。
 - `docs/wiki.json` 的 `app` 提醒加入 `docs/architecture/cross-cutting/storage.md`；`docs/current-sources.md` 加「存储布局」一行，现行列指向 `storage.md`。
 
+**待用户确认**（agent:docs-fixer，2026-11-07）：`DESIGN.md` 未改。建议把「### 3. 配置简单，存储透明」第一条（原文第 25 行「MMKV 作为唯一配置持久化（快、简单、可靠）」）改为：
+
+```markdown
+- MMKV 只存本机状态（快、简单、可靠）；需要随快照同步的配置（分组的快照项、排除、动作，以及应用配置）用快照目录里的 JSON 文件，布局见 [存储策略](docs/architecture/cross-cutting/storage.md)
+```
+
+这是对原则的修订，按 `AGENTS.md` 要补一条决策记录（`docs/decisions/*`，同样需要用户确认）。
+
+**落地**（agent:docs-fixer，2026-11-07）：`docs/architecture/cross-cutting/storage.md` 重写「文件布局」树：快照根下的 `app_configs/{packageName@userId}/`，分组目录里的 `group.json`、`items.json`、`excludes.json`、`action.json`、`.nomedia` 和应用图标，包目录下的 `yyyyMMdd_HHmmss_SSS/`（`meta-info.json`、`permissions.json`、各项 `.json` 与 `.tar.zst`）、`apks/` 和 `.snapshot-{uuid}.pending/`。删掉「`apps` 列表存储分组内的应用」和「分组 MMKV 存快照选项、排除规则」两段旧结论；新增「分组与应用配置文件」表；「MMKV 存储」改为四类实例表（默认、`group:`、`groupset:`、`external_instance_access`）及各自的键，`GlobalConfig` 键名按代码改为 `timeline_preset` 等下划线形式；同步表补上分组 JSON 与 `app_configs/`。`overview.md`「配置持久化」和 `security.md`「配置存储」同步，写明 Root 进程不读配置。`docs/current-sources.md` 加「存储布局与配置持久化」一行。`docs/wiki.json`：没有按方案把 `storage.md` 加进 `app` 提醒，因为那组文档已含 `docs/systems/*` 等宽模式，加进去也是改任一篇就算已更新；改为新增 `storage` 提醒，代码 `app/src/main/java/*/config/*`、`ExternalAccessStore.kt`、`AppSuspendTracker.kt`，文档 `storage.md`。未做：`DESIGN.md` 第 25 行及其决策记录（待用户确认，见上）。
+
 ## r06-6 Root 服务断开后的行为只有一篇未提交文档在讲，且漏了包管理路径不会重绑
 
 状态：成立。
@@ -156,6 +198,8 @@
 - 未提交的 `security.md:45` 改动由其作者决定去留；若被丢弃，已提交版本的「libsu 自动重连」同样是错的，仍要按上一条改。
 - `docs/wiki.json` 让 `FileSystemProviderImpl.kt`、`AppManagerImpl.kt` 的改动明确指向 `root-service.md`，不再由 `docs/architecture/*` 任一篇满足；`docs/current-sources.md` 加「Root 连接与重连」一行。
 
+**落地**（agent:docs-fixer，2026-11-07）：`docs/architecture/root-service.md` 新增「连接生命周期」一节，开头声明是唯一归属。表里列出两个服务各自的绑定入口、死亡后的处理和重绑触发点（主服务在下一次经 `Providers.fileSystem` 或 `FileSystemImpl` 特权方法时由 `awaitRootService` 重新 `fetchRemote`；文件服务在下一次 `awaitManager` 时重新 `onInstall`，都最多等 10 秒），并写明经 `IAppManager` 的调用不触发重绑、会一直失败到下一次文件系统调用，`addConnectionObserver` 没有调用方，在主线程等待重连会抛出，链接 r02-5。`security.md` 原来那句收成一句加链接。`docs/modules/provider/INDEX.md` 的 `AppManagerImpl` 行注明不触发重绑。`docs/current-sources.md` 加「进程拓扑、Root 通道、Root 连接与重连」一行。`docs/wiki.json` 新增 `root-connection` 提醒，代码 `FileSystemProviderImpl.kt`、`AppManagerImpl.kt`、`ProvidersImpl.kt`、`SnapShotRootServiceClient.java`、`IServiceClient.java`，文档只有 `root-service.md`。本节按 2026-11-07 的代码写；r02-5 改动 `AppManagerImpl` 的重绑时要同改这一节，新提醒会在提交时提示。
+
 ## r06-7 架构主题在权威表里没有行，`api` 是否允许实现、总览统计数等结论各篇不一
 
 状态：成立。
@@ -180,3 +224,5 @@
 - 在 `docs/current-sources.md` 加四行：进程拓扑与 Root 通道指向 `root-service.md`，安全不变量与对外控制面指向 `security.md`，存储布局指向 `storage.md`，压缩管线指向 `compression-pipeline.md`；`DESIGN.md`、`AGENTS.md`、`overview.md` 在这些主题上只链接，不复述结论。
 - 删掉 `overview.md`「统计」和依赖图里的手写文件数，或改由脚本生成；`docs/modules/provider/INDEX.md:6,17` 同步。
 - `api` 是否允许 `IServiceClient` 这类实现随 r01-3 的处置决定：要么迁出并保持 `AGENTS.md:20`，要么改 `AGENTS.md:20` 并补决策记录；在此之前 `api/README.md` 写明它是待迁出的例外。
+
+**落地**（agent:docs-fixer，2026-11-07）：`docs/current-sources.md` 加四行：进程拓扑、Root 通道、Root 连接与重连指向 `root-service.md`；安全不变量与对外控制面指向 `security.md`；存储布局与配置持久化指向 `storage.md`；压缩管线与 tar 启动方式指向 `compression-pipeline.md`。`overview.md` 开头加一段，说明这些主题以哪篇为准、本页只做概览。手写计数：`overview.md` 删掉依赖图和分层图里的文件数，统计表删掉源文件、Kotlin、AIDL、BottomSheet 计数，Gradle 模块改为 9；`root-service.md` 概述和接口表、`docs/modules/provider/INDEX.md`、`docs/glossary.md` 删掉「30+ 方法」与文件数；`docs/modules/app/INDEX.md` 删掉 87 个 Kotlin 文件和 24 个包；`docs/modules/api/INDEX.md` 删掉文件数，并去掉「必须保持纯净」与 `IServiceClient` 绑定实现并存的矛盾。`api` 规则：r01-3 尚未处置，按方案在 `AGENTS.md`、`api/README.md`、`docs/modules/api/INDEX.md`、`root-service.md` 写明 `IServiceClient` 是待迁到 `provider` 的例外，不要照它再加实现。未做：计数改由脚本生成（本次只删除）。

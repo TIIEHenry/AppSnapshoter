@@ -37,16 +37,19 @@ class TimelineBatchOperator(
         var skippedLocked: Int = 0
     )
 
+    /** [onStarted] 只在取得全局批处理锁后调用；被拒时用户的多选保持不变。 */
     fun batchRestore(
         entries: List<TimelineEntry>,
         groups: List<SnapGroup>,
         timeRange: TimeRange,
-        strategy: RestoreStrategy
+        strategy: RestoreStrategy,
+        onStarted: () -> Unit = {},
     ) {
         if (!snapshotViewModel.tryBeginBatchOperation()) {
             Toast.makeText(context, snapshotViewModel.batchBusyMessageRes(), Toast.LENGTH_SHORT).show()
             return
         }
+        onStarted()
         val loadingDialog = GroupItemsProgressDialog(context)
         loadingDialog.setTotalProgress(entries.size)
         val result = BatchResult()
@@ -59,14 +62,7 @@ class TimelineBatchOperator(
             loadingDialog.setFinishButtonAsForceCancel { isForceCancelled.set(true) }
             loadingDialog.setLabel(context.getString(R.string.timeline_batch_cancelled))
         }
-        loadingDialog.setOnFailListener {
-            if (result.failed.isNotEmpty()) showErroredAppsDialog(result.failed)
-            else Toast.makeText(context, R.string.timeline_batch_no_errors, Toast.LENGTH_SHORT).show()
-        }
-        loadingDialog.setOnSuccessListener {
-            if (result.succeeded.isNotEmpty()) showSuccessAppsDialog(result.succeeded)
-            else Toast.makeText(context, R.string.timeline_batch_no_success, Toast.LENGTH_SHORT).show()
-        }
+        bindResultListeners(loadingDialog, result)
 
         launchGlobalBatch(
             coroutineScope,
@@ -116,7 +112,7 @@ class TimelineBatchOperator(
         entries: List<TimelineEntry>,
         groups: List<SnapGroup>,
         timeRange: TimeRange,
-        onConfirmed: () -> Unit = {}
+        onStarted: () -> Unit = {}
     ) {
         var totalArchives = 0
         var lockedCount = 0
@@ -142,18 +138,21 @@ class TimelineBatchOperator(
             .setTitle(R.string.timeline_delete)
             .setMessage(message)
             .setPositiveButton(R.string.timeline_delete) { _, _ ->
-                onConfirmed()
-                executeBatchDelete(deletePlan)
+                executeBatchDelete(deletePlan, onStarted)
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
-    private fun executeBatchDelete(deletePlan: List<Triple<TimelineEntry, ArchivedApp, List<ArchiveItem>>>) {
+    private fun executeBatchDelete(
+        deletePlan: List<Triple<TimelineEntry, ArchivedApp, List<ArchiveItem>>>,
+        onStarted: () -> Unit,
+    ) {
         if (!snapshotViewModel.tryBeginBatchOperation()) {
             Toast.makeText(context, snapshotViewModel.batchBusyMessageRes(), Toast.LENGTH_SHORT).show()
             return
         }
+        onStarted()
         val loadingDialog = GroupItemsProgressDialog(context)
         loadingDialog.setTotalProgress(deletePlan.size)
         val result = BatchResult()
@@ -166,6 +165,7 @@ class TimelineBatchOperator(
             loadingDialog.setFinishButtonAsForceCancel { isForceCancelled.set(true) }
             loadingDialog.setLabel(context.getString(R.string.timeline_batch_cancelled))
         }
+        bindResultListeners(loadingDialog, result)
 
         launchGlobalBatch(
             coroutineScope,
@@ -196,30 +196,19 @@ class TimelineBatchOperator(
                     loadingDialog.setPackageName(entry.key.packageName)
                 }
 
-                var deletedAny = false
-                var hasError = false
-                for (archive in archives) {
-                    if (isCancelled.get()) break
-                    if (archive.metaInfo.isLocked) {
-                        result.skippedLocked++
-                        continue
-                    }
-                    try {
-                        // Batch delete already holds the global package op.
-                        if (ArchiveManager.deleteArchive(archivedApp, archive, packageOpHeld = true).succeeded) {
-                            deletedAny = true
-                        } else {
-                            hasError = true
-                            result.failed.add(
-                                entry.key to IllegalStateException(context.getString(R.string.group_delete_failed)),
-                            )
-                        }
-                    } catch (e: Exception) {
-                        result.failed.add(entry.key to e)
-                        hasError = true
-                    }
-                }
-                if (!hasError && deletedAny) {
+                val outcome = deleteEntryArchives(
+                    archives,
+                    isCancelled = { isCancelled.get() },
+                    isLocked = { it.metaInfo.isLocked },
+                    // Batch delete already holds the global package op.
+                    delete = { ArchiveManager.deleteArchive(archivedApp, it, packageOpHeld = true).succeeded },
+                    deleteFailed = { IllegalStateException(context.getString(R.string.group_delete_failed)) },
+                )
+                result.skippedLocked += outcome.skippedLocked
+                val failure = outcome.failure
+                if (failure != null) {
+                    result.failed.add(entry.key to failure)
+                } else if (outcome.deletedAny) {
                     result.succeeded.add(entry.key to archivedApp)
                 }
 
@@ -280,12 +269,14 @@ class TimelineBatchOperator(
         entries: List<TimelineEntry>,
         groups: List<SnapGroup>,
         timeRange: TimeRange,
-        destinationPath: String
+        destinationPath: String,
+        onStarted: () -> Unit = {},
     ) {
         if (!snapshotViewModel.tryBeginBatchOperation()) {
             Toast.makeText(context, snapshotViewModel.batchBusyMessageRes(), Toast.LENGTH_SHORT).show()
             return
         }
+        onStarted()
         val loadingDialog = GroupItemsProgressDialog(context)
         loadingDialog.setTotalProgress(entries.size)
         val result = BatchResult()
@@ -298,8 +289,7 @@ class TimelineBatchOperator(
             loadingDialog.setFinishButtonAsForceCancel { isForceCancelled.set(true) }
             loadingDialog.setLabel(context.getString(R.string.timeline_batch_cancelled))
         }
-
-        val fs = SnapshotApp.getInstance().fileSystem
+        bindResultListeners(loadingDialog, result)
 
         launchGlobalBatch(
             coroutineScope,
@@ -319,7 +309,12 @@ class TimelineBatchOperator(
                 )
             },
         ) {
-            fs.mkdirs(destinationPath)
+            val fs = try {
+                SnapshotApp.getInstance().fileSystem.also { it.mkdirs(destinationPath) }
+            } catch (e: Exception) {
+                entries.forEach { result.failed.add(it.key to e) }
+                return@launchGlobalBatch
+            }
             var currentIndex = 0
             while (currentIndex < entries.size && !isCancelled.get()) {
                 val entry = entries[currentIndex]
@@ -370,9 +365,20 @@ class TimelineBatchOperator(
         val message = if (cancelled) {
             context.getString(R.string.timeline_batch_cancelled)
         } else {
-            context.getString(R.string.timeline_batch_no_success)
+            context.getString(R.string.timeline_export_copy_failed)
         }
         return IllegalStateException(message)
+    }
+
+    private fun bindResultListeners(loadingDialog: GroupItemsProgressDialog, result: BatchResult) {
+        loadingDialog.setOnFailListener {
+            if (result.failed.isNotEmpty()) showErroredAppsDialog(result.failed)
+            else Toast.makeText(context, R.string.timeline_batch_no_errors, Toast.LENGTH_SHORT).show()
+        }
+        loadingDialog.setOnSuccessListener {
+            if (result.succeeded.isNotEmpty()) showSuccessAppsDialog(result.succeeded)
+            else Toast.makeText(context, R.string.timeline_batch_no_success, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun showSuccessAppsDialog(successedList: List<Pair<TimelineEntryKey, ArchivedApp>>) {
@@ -406,6 +412,7 @@ internal fun timelineExportTargetPath(
     return "$destinationPath/${key.groupId}/${key.userId}/${key.packageName}/$archiveName"
 }
 
+/** 覆盖已有目标：同一目录再次导出，或重试上次中途失败、留下半成品的快照，都必须能成功。 */
 internal fun copyExportArchives(
     copies: List<Pair<String, String>>,
     isCancelled: () -> Boolean,
@@ -413,9 +420,42 @@ internal fun copyExportArchives(
 ): Boolean {
     for ((source, target) in copies) {
         if (isCancelled()) return false
-        if (!copyRecursively(source, target, false)) return false
+        if (!copyRecursively(source, target, true)) return false
     }
     return true
+}
+
+internal class EntryDeleteOutcome(
+    val deletedAny: Boolean,
+    val skippedLocked: Int,
+    /** 该条目第一次删除失败的原因；一个应用无论几份存档删不掉，都只记一条失败。 */
+    val failure: Exception?,
+)
+
+internal suspend fun <A> deleteEntryArchives(
+    archives: List<A>,
+    isCancelled: () -> Boolean,
+    isLocked: (A) -> Boolean,
+    delete: suspend (A) -> Boolean,
+    deleteFailed: () -> Exception,
+): EntryDeleteOutcome {
+    var deletedAny = false
+    var skippedLocked = 0
+    var failure: Exception? = null
+    for (archive in archives) {
+        if (isCancelled()) break
+        if (isLocked(archive)) {
+            skippedLocked++
+            continue
+        }
+        try {
+            if (delete(archive)) deletedAny = true
+            else if (failure == null) failure = deleteFailed()
+        } catch (e: Exception) {
+            if (failure == null) failure = e
+        }
+    }
+    return EntryDeleteOutcome(deletedAny, skippedLocked, failure)
 }
 
 internal fun <S, F> recordExportEntry(

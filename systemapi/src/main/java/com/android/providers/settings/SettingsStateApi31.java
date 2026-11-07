@@ -339,6 +339,14 @@ public class SettingsStateApi31 implements SettingsState {
         return true;
     }
 
+    // The settings provider must hold its lock when calling here.
+    @GuardedBy("mLock")
+    @Override
+    public boolean persistSyncLocked() {
+        mHandler.removeMessages(MyHandler.MSG_PERSIST_SETTINGS);
+        return doWriteState(false);
+    }
+
     @GuardedBy("mLock")
     private void addHistoricalOperationLocked(String type, Setting setting) {
         if (mHistoricalOperations == null) {
@@ -439,7 +447,7 @@ public class SettingsStateApi31 implements SettingsState {
         }
     }
 
-    private void doWriteState() {
+    private boolean doWriteState(boolean rescheduleOnFailure) {
         boolean wroteState = false;
         final int version;
         final ArrayMap<String, Setting> settings;
@@ -546,12 +554,16 @@ public class SettingsStateApi31 implements SettingsState {
                 if (wroteState && writeGeneration == mWriteGeneration) {
                     mDirty = false;
                     mWriteScheduled = false;
-                } else {
+                } else if (rescheduleOnFailure) {
                     mDirty = true;
                     writeStateAsyncLocked();
+                } else {
+                    mDirty = true;
+                    mWriteScheduled = false;
                 }
             }
         }
+        return wroteState;
     }
 
     private static void logSettingsDirectoryInformation(File settingsFile) {
@@ -868,7 +880,7 @@ public class SettingsStateApi31 implements SettingsState {
             switch (message.what) {
                 case MSG_PERSIST_SETTINGS: {
                     Runnable callback = (Runnable) message.obj;
-                    doWriteState();
+                    doWriteState(true);
                     if (callback != null) {
                         callback.run();
                     }

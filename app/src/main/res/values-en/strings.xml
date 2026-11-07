@@ -98,6 +98,7 @@
     <string name="timeline_export_confirm">Export snapshots for %d apps?</string>
     <string name="timeline_export_select_dir">Select export directory</string>
     <string name="timeline_export_done">Export complete: %1$d succeeded, %2$d failed</string>
+    <string name="timeline_export_copy_failed">Failed to copy the snapshot to the export folder</string>
     <string name="timeline_no_selection">Select apps to operate on first</string>
     <string name="timeline_restore_confirm">Restore snapshots for %d apps?</string>
     <string name="timeline_delete_confirm">Delete %2$d snapshots in the time range for %1$d apps (%3$d locked will be skipped). Continue?</string>
@@ -187,6 +188,7 @@
 
     <!-- Archive restore -->
     <string name="archive_user_mismatch">Archive user (%1$d) does not match the group user (%2$d). Restore blocked to prevent writing to the wrong directory.</string>
+    <string name="archive_package_mismatch">The package recorded in the archive (%1$s) does not match the archive folder (%2$s). Restore blocked to prevent writing into another app.</string>
     <string name="archive_preparing_restore">Preparing to restore archive</string>
     <string name="archive_preparing_advanced_restore">Preparing advanced restore</string>
     <string name="archive_restore_failed">Restore failed: %s</string>
