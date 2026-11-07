@@ -5,6 +5,7 @@ import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.config.GlobalConfig
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.snapshot.fs.IFileType
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 应用标签帮助类
@@ -12,8 +13,8 @@ import tiiehenry.android.snapshot.fs.IFileType
  */
 object AppTagHelper {
 
-    // 缓存：应用包名到标签列表的映射
-    private val appTagsCache = mutableMapOf<String, List<AppTag>>()
+    // 预加载在后台线程写、筛选在主线程读
+    private val appTagsCache = ConcurrentHashMap<String, List<AppTag>>()
 
     internal var groupListProvider: () -> List<SnapGroup>? = {
         SnapshotApp.getViewModel().groupList.value
@@ -40,11 +41,14 @@ object AppTagHelper {
      * 包括：system/user/xposed + 所属分组的名称
      */
     fun getAppTags(appInfo: AppInfo): List<AppTag> {
-        val cacheKey = appInfo.packageName
-        return appTagsCache.getOrPut(cacheKey) {
+        return appTagsCache.getOrPut(cacheKey(appInfo)) {
             computeAppTags(appInfo)
         }
     }
+
+    /** 多用户同名包、升级后的同一包要分开算，否则一直沿用第一次看到的 Xposed 判定。 */
+    internal fun cacheKey(appInfo: AppInfo): String =
+        "${appInfo.packageName}:${appInfo.userId}:${appInfo.versionCode}"
 
     /**
      * 计算应用的所有标签（无缓存）

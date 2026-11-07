@@ -141,7 +141,12 @@ bool resolveTarCli(std::string &tarCli) {
 
 // Exclusive temp in the same directory as finalPath. O_EXCL plus a pid and a
 // monotonic suffix avoids clobbering an existing file. The final path is not opened.
+// An empty path or one ending in '/' names no file and would only fail at rename.
 int createExclusiveTemp(const std::string &finalPath, std::string &tempPath) {
+    if (finalPath.empty() || finalPath.back() == '/') {
+        errno = EINVAL;
+        return -1;
+    }
     const std::string::size_type slash = finalPath.rfind('/');
     std::string dir;
     if (slash == std::string::npos) {
@@ -348,10 +353,13 @@ int runTar(JNIEnv *env, jstring inputPath, int inputFd, jstring outputPath,
     const char *tarCliPath = tarCli.c_str();
     char **childArgv = argv.data();
     char **envp = environ;
+    // A child subreaper (Magisk / KernelSU daemons) adopts orphans, so a parent that
+    // died before PR_SET_PDEATHSIG leaves getppid() != 1; compare against our pid.
+    const pid_t parentPid = getpid();
     const pid_t pid = fork();
     if (pid == 0) {
         prctl(PR_SET_PDEATHSIG, SIGTERM);
-        if (getppid() == 1) _exit(127);
+        if (getppid() != parentPid) _exit(127);
         if (hasInput && dup2(raisedIn, STDIN_FILENO) == -1) _exit(127);
         if (dup2(raisedOut, STDOUT_FILENO) == -1) _exit(127);
         if (dup2(raisedErr, STDERR_FILENO) == -1) _exit(127);

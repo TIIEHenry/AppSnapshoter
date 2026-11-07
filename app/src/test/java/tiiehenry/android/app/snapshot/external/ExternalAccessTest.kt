@@ -1,12 +1,17 @@
 package tiiehenry.android.app.snapshot.external
 
 import org.junit.Assert.assertEquals
+import org.json.JSONObject
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tiiehenry.android.app.snapshot.group.ArchivedApp
+import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.instance.AppInstance
 
+/** 验收：AS-11.1、AS-11.2（`bind_requires_external_id_and_ownership`、`unbind_only_clears_own_binding`）。 */
 class ExternalAccessTest {
     private val caller = CallerId("com.harnessmanager.android", "abc")
 
@@ -233,6 +238,102 @@ class ExternalAccessTest {
             InstanceProtocol.visibleInstances(instances, "").map { it.id },
         )
     }
+
+    @Test
+    fun stale_confirmation_is_cancelled_on_poll() {
+        val id = "op-stale"
+        val t0 = System.currentTimeMillis()
+        InstanceGateway.putOperation(id, caller, confirmOperation(id))
+        assertTrue(InstanceConfirmations.putAt(id, pending(t0), t0) {})
+
+        val waiting = JSONObject(InstanceGateway.poll(id, caller, t0 + InstanceConfirmations.PENDING_TTL_MS))
+        assertEquals(ExternalAccess.CONFIRM_REQUIRED, waiting.getString("code"))
+
+        val late = JSONObject(InstanceGateway.poll(id, caller, t0 + InstanceConfirmations.PENDING_TTL_MS + 1))
+        assertEquals("error", late.getString("state"))
+        assertEquals(ExternalAccess.CANCELLED, late.getString("code"))
+        assertNull(InstanceConfirmations.take(id))
+    }
+
+    @Test
+    fun poll_does_not_expire_another_callers_confirmation() {
+        val id = "op-foreign"
+        val t0 = System.currentTimeMillis()
+        InstanceGateway.putOperation(id, caller, confirmOperation(id))
+        InstanceConfirmations.putAt(id, pending(t0), t0) {}
+        val other = CallerId("com.other", "def")
+
+        val probe = JSONObject(InstanceGateway.poll(id, other, t0 + InstanceConfirmations.PENDING_TTL_MS + 1))
+        assertEquals(ExternalAccess.FAILED, probe.getString("code"))
+        assertNotNull(InstanceConfirmations.take(id))
+    }
+
+    @Test
+    fun confirmed_switch_reports_running_until_result() {
+        val id = "op-confirmed"
+        val t0 = System.currentTimeMillis()
+        InstanceGateway.putOperation(id, caller, confirmOperation(id))
+        InstanceConfirmations.putAt(id, pending(t0), t0) {}
+
+        assertNotNull(InstanceConfirmations.take(id))
+        InstanceConfirmations.beginRestore(id, "restoring")
+        assertNotNull(InstanceConfirmations.restoring(id))
+        // A long restore outlasts the confirmation window; it must stay running.
+        val running = JSONObject(InstanceGateway.poll(id, caller, t0 + InstanceConfirmations.PENDING_TTL_MS + 1))
+        assertEquals("running", running.getString("state"))
+        assertEquals(ExternalAccess.RUNNING, running.getString("code"))
+        assertFalse(running.getBoolean("ok"))
+
+        InstanceGateway.complete(id, "done", "ok")
+        val done = JSONObject(InstanceGateway.poll(id, caller))
+        assertEquals("done", done.getString("state"))
+        assertTrue(done.getBoolean("ok"))
+    }
+
+    @Test
+    fun background_activity_start_is_not_a_reachable_prompt() {
+        assertTrue(InstanceConfirmations.promptReachable(notified = true, started = false, appVisible = false))
+        assertTrue(InstanceConfirmations.promptReachable(notified = false, started = true, appVisible = true))
+        assertFalse(InstanceConfirmations.promptReachable(notified = false, started = true, appVisible = false))
+        assertFalse(InstanceConfirmations.promptReachable(notified = false, started = false, appVisible = true))
+    }
+
+    @Test
+    fun mcp_status_reports_listen_failure() {
+        val on = ExternalAccessState(
+            enabled = true,
+            approved = setOf(ExternalAccess.mcpCaller),
+            mcpEnabled = true,
+            mcpTokenHash = "hash",
+        )
+        assertEquals(McpStatus.Listening, ExternalRuntime.mcpStatus(on, listening = true, error = null))
+        assertEquals(
+            McpStatus.Failed("Permission denied"),
+            ExternalRuntime.mcpStatus(on, listening = false, error = "Permission denied"),
+        )
+        assertEquals(McpStatus.Failed(""), ExternalRuntime.mcpStatus(on, listening = false, error = null))
+        assertEquals(
+            McpStatus.ServiceDisabled,
+            ExternalRuntime.mcpStatus(on.copy(enabled = false), listening = false, error = null),
+        )
+        assertEquals(McpStatus.Off, ExternalRuntime.mcpStatus(on.copy(mcpEnabled = false), listening = false, error = null))
+    }
+
+    private fun confirmOperation(id: String) =
+        InstanceProtocol.operation(id, "confirm", "工作", ExternalAccess.CONFIRM_REQUIRED)
+
+    private fun pending(createdAt: Long) = InstanceConfirmations.Pending(
+        caller = caller,
+        packageName = "com.target",
+        userId = 0,
+        groupId = "g",
+        instanceId = "work",
+        instanceName = "工作",
+        account = "",
+        externalId = "",
+        card = ArchivedApp(SnapGroup("g"), "/data/com.target", ""),
+        createdAt = createdAt,
+    )
 
     private fun instance(id: String, externalId: String) = AppInstance(
         id = id,

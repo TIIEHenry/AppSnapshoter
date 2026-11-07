@@ -41,6 +41,7 @@ class GroupSettingFragment : BottomSheetDialogFragment() {
     private var groupName: String = ""
     private lateinit var userIdSpinner: Spinner
     private val userInfoList = mutableListOf<UserInfoHide>()
+    private lateinit var userSelection: PendingUserSelection
     private var onConfigSavedListener: (() -> Unit)? = null
 
     private val pathPickerHelper = GroupPathPickerHelper(this) { absolutePath, uri ->
@@ -50,8 +51,7 @@ class GroupSettingFragment : BottomSheetDialogFragment() {
         // 尝试从 group.json 自动解析 userId 并选中对应项
         val configData = GroupPathPickerHelper.readGroupConfigData(this, uri)
         if (configData != null) {
-            val idx = userInfoList.indexOfFirst { it.id == configData.userId }
-            if (idx >= 0) userIdSpinner.setSelection(idx)
+            userSelection.onImported(configData.userId)?.let { userIdSpinner.setSelection(it) }
         }
     }
 
@@ -87,6 +87,7 @@ class GroupSettingFragment : BottomSheetDialogFragment() {
         if (!this::groupConfig.isInitialized) {
             groupConfig = GroupConfig(groupId)
         }
+        userSelection = PendingUserSelection(groupConfig.groupConfigData.userId)
     }
 
     override fun onCreateView(
@@ -151,10 +152,7 @@ class GroupSettingFragment : BottomSheetDialogFragment() {
                 ArrayAdapter(requireContext(), AndroidR.layout.simple_spinner_item, userLabels)
             userAdapter.setDropDownViewResource(AndroidR.layout.simple_spinner_dropdown_item)
             userIdSpinner.adapter = userAdapter
-            // 填充完成后再同步选中项
-            val savedUserId = groupConfig.groupConfigData.userId
-            val userIndex = userInfoList.indexOfFirst { it.id == savedUserId }
-            if (userIndex >= 0) userIdSpinner.setSelection(userIndex)
+            userSelection.onUsersLoaded(userInfoList.map { it.id })?.let { userIdSpinner.setSelection(it) }
         }
 
         // 设置路径选择器点击监听
@@ -173,24 +171,12 @@ class GroupSettingFragment : BottomSheetDialogFragment() {
         binding.etGroupName.setText(groupName)
         binding.etRootPath.setText(groupConfig.rootPath)
         binding.switchAllowShared.isChecked = !groupConfig.isExclusive
-
-        // 设置 userIdSpinner 的选中项
-        val savedUserId = groupConfig.groupConfigData.userId
-        val userIndex = userInfoList.indexOfFirst { it.id == savedUserId }
-        if (userIndex >= 0) {
-            userIdSpinner.setSelection(userIndex)
-        }
     }
 
     private fun saveConfig() {
         val name = binding.etGroupName.text.toString().trim()
         val path = binding.etRootPath.text.toString().trim()
-        val selectedUserIndex = userIdSpinner.selectedItemPosition
-        val userId = if (selectedUserIndex >= 0 && selectedUserIndex < userInfoList.size) {
-            userInfoList[selectedUserIndex].id
-        } else {
-            null
-        }
+        val userId = userSelection.resolve(userIdSpinner.selectedItemPosition)
         groupName = name
         val desiredMode =
             if (binding.switchAllowShared.isChecked) GroupMembershipMode.SHARED

@@ -9,12 +9,15 @@ import tiiehenry.android.app.snapshot.utils.JsonUtils
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
 import java.io.File
-import java.io.FileReader
 import java.io.IOException
+import java.nio.file.Paths
 
 /**
  * MetaInfo 操作辅助类
  * 提供读取和写入 meta-info.json 文件的便捷方法
+ *
+ * 描述文件和载荷一样经 [IFileSystem] 读写：分组目录可能只有 Root 服务可读写，
+ * 应用进程自己的 POSIX 权限不能作为前提。
  */
 object MetaInfoHelper {
 
@@ -30,169 +33,87 @@ object MetaInfoHelper {
     /** Reading failed during backup, so the snapshot holds nothing for this state. */
     const val SIDE_STATE_READ_FAILED = "read_failed"
 
+    internal var readText: (IFileSystem, String) -> String = ::readTextThroughFs
+    internal var writeText: (IFileSystem, String, String) -> Unit = ::writeTextThroughFs
+
+    internal fun resetTextIo() {
+        readText = ::readTextThroughFs
+        writeText = ::writeTextThroughFs
+    }
+
     /** Resolve the shared APK this manifest identifies; see [SharedApks]. */
-    fun readSharedApkDataItem(metaInfo: MetaInfo, packageDir: String): MetaDataItem? = try {
+    fun readSharedApkDataItem(fs: IFileSystem, metaInfo: MetaInfo, packageDir: String): MetaDataItem? = try {
         readDataItemSafe(
+            fs,
             SharedApks.descriptorName(metaInfo.packageInfo),
-            File(SharedApks.dir(packageDir, metaInfo.packageInfo.versionCode))
+            SharedApks.dir(packageDir, metaInfo.packageInfo.versionCode)
         )?.also { it.name = "apk" }
     } catch (_: Exception) {
         null
     }
 
-    fun writePendingMetaInfo(metaInfo: MetaInfo, archiveDir: File) {
-        val file = File(archiveDir, PENDING_META_INFO_FILE_NAME)
-        if (!JsonUtils.writeToFile(metaInfo, file, true)) throw IOException(file.absolutePath)
+    fun writePendingMetaInfo(fs: IFileSystem, metaInfo: MetaInfo, archiveDir: String) {
+        writeJson(fs, metaInfo, child(archiveDir, PENDING_META_INFO_FILE_NAME), true)
     }
 
     /**
      * 保存单个 MetaDataItem 到指定目录
-     * @param dataItem MetaDataItem 对象
-     * @param archiveDir 存档目录
-     * @param prettyFormat 是否格式化输出
      * @return 生成的文件名
      */
     fun saveDataItem(
+        fs: IFileSystem,
         dataItem: MetaDataItem,
-        archiveDir: File,
+        archiveDir: String,
         prettyFormat: Boolean = true
     ): String {
         // 使用 name 字段作为文件名，确保唯一性
         val fileName = "${dataItem.name}${DATA_ITEM_FILE_EXTENSION}"
-        if (!archiveChildStaysInside(archiveDir.path, dataItem.name, DATA_ITEM_FILE_EXTENSION)) {
-            throw IOException(File(archiveDir, fileName).absolutePath)
+        val path = child(archiveDir, fileName)
+        if (!archiveChildStaysInside(archiveDir, dataItem.name, DATA_ITEM_FILE_EXTENSION)) {
+            throw IOException(path)
         }
-        val dataItemFile = File(archiveDir, fileName)
-
-        if (!JsonUtils.writeToFile(dataItem, dataItemFile, prettyFormat)) {
-            throw IOException(dataItemFile.absolutePath)
+        val parent = Paths.get(path).parent?.toString()
+        if (parent != null && fs.fileType(parent) == IFileType.TYPE_NONE && !fs.mkdirs(parent)) {
+            throw IOException(parent)
         }
+        writeJson(fs, dataItem, path, prettyFormat)
         return fileName
     }
 
-    /**
-     * 保存单个 MetaDataItem 到指定目录
-     * @param dataItem MetaDataItem 对象
-     * @param archivePath 存档目录路径
-     * @param prettyFormat 是否格式化输出
-     * @return 生成的文件名
-     */
-    fun saveDataItem(
-        dataItem: MetaDataItem,
-        archivePath: String,
-        prettyFormat: Boolean = true
-    ): String {
-        return saveDataItem(dataItem, File(archivePath), prettyFormat)
+    /** @return null when the descriptor does not exist */
+    fun readDataItemSafe(fs: IFileSystem, fileName: String, archiveDir: String): MetaDataItem? {
+        val path = child(archiveDir, fileName)
+        if (fs.fileType(path) == IFileType.TYPE_NONE) return null
+        return JSON.parseObject(readText(fs, path), MetaDataItem::class.java)
     }
 
-    /**
-     * 批量保存 MetaDataItem 列表并返回文件名列表
-     * @param dataItems MetaDataItem 列表
-     * @param archiveDir 存档目录
-     * @param prettyFormat 是否格式化输出
-     * @return 文件名列表
-     */
-    fun saveDataItems(
-        dataItems: List<MetaDataItem>,
-        archiveDir: File,
-        prettyFormat: Boolean = true
-    ): List<String> {
-        return dataItems.map { saveDataItem(it, archiveDir, prettyFormat) }
+    fun readDataItem(fs: IFileSystem, fileName: String, archiveDir: String): MetaDataItem {
+        val path = child(archiveDir, fileName)
+        return JSON.parseObject(readText(fs, path), MetaDataItem::class.java)
+            ?: throw IOException(path)
     }
 
-    /**
-     * 批量保存 MetaDataItem 列表并返回文件名列表
-     * @param dataItems MetaDataItem 列表
-     * @param archivePath 存档目录路径
-     * @param prettyFormat 是否格式化输出
-     * @return 文件名列表
-     */
-    fun saveDataItems(
-        dataItems: List<MetaDataItem>,
-        archivePath: String,
-        prettyFormat: Boolean = true
-    ): List<String> {
-        return saveDataItems(dataItems, File(archivePath), prettyFormat)
-    }
+    fun readDataItems(fs: IFileSystem, fileNames: List<String>, archiveDir: String): List<MetaDataItem> =
+        fileNames.mapNotNull { readDataItemSafe(fs, it, archiveDir) }
 
     /**
-     * 读取单个 MetaDataItem
-     * @param fileName 数据项文件名
-     * @param archiveDir 存档目录
-     * @return MetaDataItem 对象
+     * Reads through the app process's own file permissions. Only for callers that cannot
+     * pass an [IFileSystem] yet; a group directory the app process cannot read yields
+     * no items here.
      */
-    fun readDataItemSafe(
-        fileName: String,
-        archiveDir: File
-    ): MetaDataItem? {
-        val dataItemFile = File(archiveDir, fileName)
-        if (!dataItemFile.exists()) {
-            return null
+    fun readDataItems(fileNames: List<String>, archivePath: String): List<MetaDataItem> =
+        fileNames.mapNotNull { name ->
+            val file = File(archivePath, name)
+            if (!file.exists()) null else JSON.parseObject(file.readText(), MetaDataItem::class.java)
         }
-        val json = dataItemFile.readText()
-        return JSON.parseObject(json, MetaDataItem::class.java)
-    }
 
-    /**
-     * 读取单个 MetaDataItem
-     * @param fileName 数据项文件名
-     * @param archiveDir 存档目录
-     * @return MetaDataItem 对象
-     */
-    fun readDataItem(
-        fileName: String,
-        archiveDir: File
-    ): MetaDataItem {
-        val dataItemFile = File(archiveDir, fileName)
-        val json = dataItemFile.readText()
-        return JSON.parseObject(json, MetaDataItem::class.java)
-    }
-
-    /**
-     * 读取单个 MetaDataItem
-     * @param fileName 数据项文件名
-     * @param archivePath 存档目录路径
-     * @return MetaDataItem 对象
-     */
-    fun readDataItem(
-        fileName: String,
-        archivePath: String
-    ): MetaDataItem {
-        return readDataItem(fileName, File(archivePath))
-    }
-
-    /**
-     * 根据文件名列表读取多个 MetaDataItem
-     * @param fileNames 数据项文件名列表
-     * @param archiveDir 存档目录
-     * @return MetaDataItem 列表
-     */
-    fun readDataItems(
-        fileNames: List<String>,
-        archiveDir: File
-    ): List<MetaDataItem> {
-        return fileNames.mapNotNull { readDataItemSafe(it, archiveDir) }
-    }
-
-    /**
-     * 根据文件名列表读取多个 MetaDataItem
-     * @param fileNames 数据项文件名列表
-     * @param archivePath 存档目录路径
-     * @return MetaDataItem 列表
-     */
-    fun readDataItems(
-        fileNames: List<String>,
-        archivePath: String
-    ): List<MetaDataItem> {
-        return readDataItems(fileNames, File(archivePath))
-    }
+    /** Like the [readDataItems] overload without a file system: app-process permissions only. */
+    fun readDataItem(fileName: String, archivePath: String): MetaDataItem =
+        JSON.parseObject(File(archivePath, fileName).readText(), MetaDataItem::class.java)
 
     fun read(fs: IFileSystem, jsonFile: String): MetaInfo? {
         return try {
-            fs.openFile(jsonFile, ParcelFileDescriptor.MODE_READ_ONLY).use {
-                val jsonStr = FileReader(it.fileDescriptor).readText()
-                JSON.parseObject(jsonStr, MetaInfo::class.java)
-            }
+            JSON.parseObject(readText(fs, jsonFile), MetaInfo::class.java)
         } catch (e: Exception) {
             android.util.Log.e("MetaInfoHelper", "Failed to parse meta info: $jsonFile", e)
             null
@@ -205,149 +126,67 @@ object MetaInfoHelper {
      */
     fun readPermissions(fs: IFileSystem, permissionsFile: String): List<MetaPermission>? {
         if (fs.fileType(permissionsFile) == IFileType.TYPE_NONE) return null
-        val pfd = fs.openFile(permissionsFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        return JSON.parseArray(readText(fs, permissionsFile), MetaPermission::class.java)
             ?: throw IOException(permissionsFile)
-        return pfd.use {
-            val jsonStr = FileReader(it.fileDescriptor).readText()
-            JSON.parseArray(jsonStr, MetaPermission::class.java) ?: throw IOException(permissionsFile)
-        }
     }
 
-    /**
-     * 写入 permissions.json 文件
-     * @param permissions 权限列表
-     * @param archiveDir 存档目录
-     * @param prettyFormat 是否格式化输出
-     * @return 是否写入成功
-     */
+    /** 写入 permissions.json 文件，失败时抛出 */
     fun writePermissions(
+        fs: IFileSystem,
         permissions: List<MetaPermission>,
-        archiveDir: File,
+        archiveDir: String,
         prettyFormat: Boolean = true
-    ): Boolean {
-        val permissionsFile = File(archiveDir, PERMISSIONS_FILE_NAME)
-        return JsonUtils.writeToFile(permissions, permissionsFile, prettyFormat)
-    }
-
-
-    /**
-     * 将 MetaInfo 写入存档目录
-     * 注意：permissions 字段不会被序列化到 meta-info.json 中，需要单独调用 writePermissions 方法保存
-     * @param metaInfo MetaInfo 对象
-     * @param archiveDir 存档目录
-     * @param prettyFormat 是否格式化输出
-     * @return 是否写入成功
-     */
-    fun writeToArchive(
-        metaInfo: MetaInfo,
-        archiveDir: File,
-        prettyFormat: Boolean = true
-    ): Boolean {
-        val metaFile = File(archiveDir, META_INFO_FILE_NAME)
-        return JsonUtils.writeToFile(metaInfo, metaFile, prettyFormat)
+    ) {
+        writeJson(fs, permissions, child(archiveDir, PERMISSIONS_FILE_NAME), prettyFormat)
     }
 
     /**
      * 将 MetaInfo 写入存档目录
      * 注意：permissions 字段不会被序列化到 meta-info.json 中，需要单独调用 writePermissions 方法保存
-     * @param metaInfo MetaInfo 对象
-     * @param archivePath 存档目录路径
-     * @param prettyFormat 是否格式化输出
      * @return 是否写入成功
      */
     fun writeToArchive(
+        fs: IFileSystem,
         metaInfo: MetaInfo,
-        archivePath: String,
+        archiveDir: String,
         prettyFormat: Boolean = true
-    ): Boolean {
-        return writeToArchive(metaInfo, File(archivePath), prettyFormat)
+    ): Boolean = try {
+        writeJson(fs, metaInfo, child(archiveDir, META_INFO_FILE_NAME), prettyFormat)
+        true
+    } catch (e: Exception) {
+        e.printStackTrace()
+        false
     }
 
     /**
-     * 获取存档的总大小（所有数据项的大小之和）
-     * @param metaInfo MetaInfo 对象
-     * @param archiveDir 存档目录
-     * @return 总大小（字节）
+     * Stored bytes of [archives]: their data items, extra items and shared APKs. Snapshots
+     * of one version share an APK payload, so each `{versionCode}/{stem}` counts once.
      */
-    fun getTotalSize(metaInfo: MetaInfo, archiveDir: File): Long {
-        val dataItems = readDataItems(metaInfo.dataItems, archiveDir)
-        return dataItems.sumOf { it.targetSize }
+    fun storedSize(archives: Collection<ArchiveItem>, sharedApkOf: (ArchiveItem) -> MetaDataItem?): Long {
+        val apks = HashMap<String, Long>()
+        var total = 0L
+        for (archive in archives) {
+            total += archive.dataItems.sumOf { it.targetSize } + archive.extraItems.keys.sumOf { it.targetSize }
+            val pkg = archive.metaInfo.packageInfo ?: continue
+            val key = "${pkg.packageName}/${pkg.versionCode}/${SharedApks.stem(pkg)}"
+            if (key !in apks) sharedApkOf(archive)?.let { apks[key] = it.targetSize }
+        }
+        return total + apks.values.sum()
     }
 
-    /**
-     * 获取存档的总大小（所有数据项的大小之和）
-     * @param metaInfo MetaInfo 对象
-     * @param archivePath 存档目录路径
-     * @return 总大小（字节）
-     */
-    fun getTotalSize(metaInfo: MetaInfo, archivePath: String): Long {
-        return getTotalSize(metaInfo, File(archivePath))
-    }
+    private fun child(dir: String, name: String): String = Paths.get(dir, name).toString()
 
-    /**
-     * 获取解压后存档的总大小（预估）
-     * @param metaInfo MetaInfo 对象
-     * @param archiveDir 存档目录
-     * @return 总大小（字节）
-     */
-    fun getPredictTotalSize(metaInfo: MetaInfo, archiveDir: File): Long {
-        val dataItems = readDataItems(metaInfo.dataItems, archiveDir)
-        return dataItems.sumOf { it.originSize }
+    private fun writeJson(fs: IFileSystem, obj: Any, path: String, prettyFormat: Boolean) {
+        writeText(fs, path, JsonUtils.toJsonString(obj, prettyFormat))
     }
+}
 
-    /**
-     * 获取解压后存档的总大小（预估）
-     * @param metaInfo MetaInfo 对象
-     * @param archivePath 存档目录路径
-     * @return 总大小（字节）
-     */
-    fun getPredictTotalSize(metaInfo: MetaInfo, archivePath: String): Long {
-        return getPredictTotalSize(metaInfo, File(archivePath))
-    }
+private fun readTextThroughFs(fs: IFileSystem, path: String): String {
+    val pfd = fs.openInputStream(path) ?: throw IOException(path)
+    return ParcelFileDescriptor.AutoCloseInputStream(pfd).bufferedReader().use { it.readText() }
+}
 
-    /**
-     * 检查存档是否包含特定的数据项
-     * @param metaInfo MetaInfo 对象
-     * @param itemName 数据项名称
-     * @param archiveDir 存档目录
-     * @return 是否包含
-     */
-    fun hasDataItem(metaInfo: MetaInfo, itemName: String, archiveDir: File): Boolean {
-        val dataItems = readDataItems(metaInfo.dataItems, archiveDir)
-        return dataItems.any { it.name == itemName }
-    }
-
-    /**
-     * 检查存档是否包含特定的数据项
-     * @param metaInfo MetaInfo 对象
-     * @param itemName 数据项名称
-     * @param archivePath 存档目录路径
-     * @return 是否包含
-     */
-    fun hasDataItem(metaInfo: MetaInfo, itemName: String, archivePath: String): Boolean {
-        return hasDataItem(metaInfo, itemName, File(archivePath))
-    }
-
-    /**
-     * 获取特定名称的数据项
-     * @param metaInfo MetaInfo 对象
-     * @param itemName 数据项名称
-     * @param archiveDir 存档目录
-     * @return DataItem 对象，未找到返回 null
-     */
-    fun getDataItem(metaInfo: MetaInfo, itemName: String, archiveDir: File): MetaDataItem? {
-        val dataItems = readDataItems(metaInfo.dataItems, archiveDir)
-        return dataItems.find { it.name == itemName }
-    }
-
-    /**
-     * 获取特定名称的数据项
-     * @param metaInfo MetaInfo 对象
-     * @param itemName 数据项名称
-     * @param archivePath 存档目录路径
-     * @return DataItem 对象，未找到返回 null
-     */
-    fun getDataItem(metaInfo: MetaInfo, itemName: String, archivePath: String): MetaDataItem? {
-        return getDataItem(metaInfo, itemName, File(archivePath))
-    }
+private fun writeTextThroughFs(fs: IFileSystem, path: String, text: String) {
+    val pfd = fs.openOutputStream(path) ?: throw IOException(path)
+    ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { it.write(text.toByteArray()) }
 }

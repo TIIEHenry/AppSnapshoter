@@ -10,7 +10,9 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.isActive
 import tiiehenry.android.app.snapshot.R
+import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
+import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.config.AppConfigManager
 import tiiehenry.android.app.snapshot.main.launch.exception.ArchiveFailedException
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
@@ -307,9 +309,11 @@ class GroupBatchArchiver(
         val installedApps = group.apps.count { AppStatusHelper.isAppInstalled(it) }
         val archivedApps = group.apps.count { it.archives.isNotEmpty() }
         val totalArchives = group.apps.sumOf { it.archives.size }
-        val totalSize = group.apps.flatMap { it.archives.values }.sumOf { archive ->
-            try { tiiehenry.android.app.snapshot.archive.MetaInfoHelper.getTotalSize(archive.metaInfo, archive.path) }
-            catch (e: Exception) { 0L }
+        val fs = SnapshotApp.getInstance().fileSystem
+        val totalSize = group.apps.sumOf { app ->
+            MetaInfoHelper.storedSize(app.archives.values.toList()) {
+                MetaInfoHelper.readSharedApkDataItem(fs, it.metaInfo, app.packageDir)
+            }
         }
         val avgArchives = if (archivedApps > 0) totalArchives.toDouble() / archivedApps else 0.0
         val message = buildString {

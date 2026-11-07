@@ -7,10 +7,14 @@ import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.config.ShotConfig
 import tiiehenry.android.app.snapshot.databinding.IncludeShotOptionsBinding
 
+/**
+ * [shotConfig] 是调用方的活引用（分组配置或 [tiiehenry.android.app.snapshot.config.AppConfigManager] 缓存），
+ * 只在 [loadConfig] 读取；控件改动留在界面上，由调用方保存时经 [getCompressItems] 等写回。
+ */
 class ShotOptionsManager(
     private val binding: IncludeShotOptionsBinding,
     private val context: Context,
-    private var shotConfig: ShotConfig,
+    private val shotConfig: ShotConfig,
     private val showEnabledSwitch: Boolean = true
 ) {
     private var algorithmChips = mutableMapOf<String, Chip>()
@@ -37,40 +41,6 @@ class ShotOptionsManager(
         binding.switchEnabled.setOnCheckedChangeListener { _, isChecked ->
             updateViewsEnabled(isChecked)
         }
-
-        // 为压缩项目 ChipGroup 设置监听器
-        setupCompressItemListeners()
-    }
-
-    private fun setupCompressItemListeners() {
-        binding.chipApk.setOnCheckedChangeListener { _, isChecked ->
-            updateCompressItems("apk", isChecked)
-        }
-        binding.chipData.setOnCheckedChangeListener { _, isChecked ->
-            updateCompressItems("data", isChecked)
-        }
-        binding.chipUser.setOnCheckedChangeListener { _, isChecked ->
-            updateCompressItems("user", isChecked)
-        }
-        binding.chipUserDe.setOnCheckedChangeListener { _, isChecked ->
-            updateCompressItems("user_de", isChecked)
-        }
-        binding.chipObb.setOnCheckedChangeListener { _, isChecked ->
-            updateCompressItems("obb", isChecked)
-        }
-        binding.chipMedia.setOnCheckedChangeListener { _, isChecked ->
-            updateCompressItems("media", isChecked)
-        }
-    }
-
-    private fun updateCompressItems(item: String, isSelected: Boolean) {
-        val items = shotConfig.items.toMutableSet()
-        if (isSelected) {
-            items.add(item)
-        } else {
-            items.remove(item)
-        }
-        shotConfig.items = items
     }
 
     fun setEnabled(enabled: Boolean) {

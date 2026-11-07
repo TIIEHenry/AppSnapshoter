@@ -9,6 +9,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.appcompat.content.res.AppCompatResources
 import tiiehenry.android.app.snapshot.SnapshotApp
+import tiiehenry.android.app.snapshot.utils.ApksUtil
 import tiiehenry.android.app.snapshot.utils.drawableToBitmap
 import tiiehenry.android.snapshot.app.AppPermission
 import tiiehenry.android.snapshot.app.IAppManager
@@ -45,18 +46,7 @@ data class AppInfo(
 
     var archiveIconFile: String? = null
     val icon: Bitmap by lazy {
-        Log.d(
-            "AppInfo",
-            "Loading icon for $packageName, archiveIconFile: $archiveIconFile"
-        )
-        loadIcon(appManager)?.also {
-            Log.d("AppInfo", "Loaded system icon for $packageName")
-        } ?: archiveIconFile?.let {
-            Log.d("AppInfo", "Trying to load archive icon from: $it")
-            loadArchiveIcon(fs, it)
-        }?.also {
-            Log.d("AppInfo", "Loaded archive icon for $packageName from: $it")
-        } ?: drawableToBitmap(
+        loadIconOrNull() ?: drawableToBitmap(
             AppCompatResources.getDrawable(
                 SnapshotApp.getContext(),
                 android.R.drawable.sym_def_app_icon
@@ -66,6 +56,18 @@ data class AppInfo(
         }
     }
 
+
+    /** 系统图标，取不到再用分组目录里的图标；都没有时返回 null，不回退默认图标。 */
+    fun loadIconOrNull(): Bitmap? {
+        Log.d("AppInfo", "Loading icon for $packageName, archiveIconFile: $archiveIconFile")
+        loadIcon(appManager)?.let {
+            Log.d("AppInfo", "Loaded system icon for $packageName")
+            return it
+        }
+        return archiveIconFile?.let { loadArchiveIcon(fs, it) }?.also {
+            Log.d("AppInfo", "Loaded archive icon for $packageName")
+        }
+    }
 
     val label: String by lazy {
         loadLabel(appManager) ?: archiveLabel ?: packageName
@@ -140,10 +142,7 @@ data class AppInfo(
     }
 
     private fun isModernModules(info: ApplicationInfo): Boolean {
-        val apks = mutableListOf<String>()
-        apks.add(info.sourceDir)
-        apks.addAll(info.splitSourceDirs?.toMutableList() ?: emptyList())
-        for (apk in apks) {
+        for (apk in ApksUtil.installedApkPaths(info)) {
             try {
                 ZipFile(apk).use { zip ->
                     if (zip.getEntry("META-INF/xposed/java_init.list") != null) {

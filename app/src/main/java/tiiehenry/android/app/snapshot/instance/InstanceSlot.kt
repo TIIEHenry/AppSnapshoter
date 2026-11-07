@@ -32,10 +32,10 @@ object InstanceSlot {
         )
         appInfo.archiveLabel = live.archiveLabel
         appInfo.archiveIconFile = live.archiveIconFile
-        val dataItems = MetaInfoHelper.readDataItems(meta.dataItems.orEmpty(), slotDir)
+        val dataItems = MetaInfoHelper.readDataItems(fs, meta.dataItems.orEmpty(), slotDir)
         val extraItems = try {
             meta.extraItems.orEmpty().mapKeys { (fileName, _) ->
-                MetaInfoHelper.readDataItem(fileName, slotDir)
+                MetaInfoHelper.readDataItem(fs, fileName, slotDir)
             }
         } catch (e: Exception) {
             emptyMap()

@@ -29,6 +29,8 @@
 - 守住不变量：存档目录与 `apks/` 下所有清单、权限文件和数据项描述文件的读写均经同一 `IFileSystem` 完成，不依赖应用进程自身的 POSIX 目录权限。
 - 验证：在 `app/src/test/java/tiiehenry/android/app/snapshot/archive/` 下用假 `IFileSystem`（模拟本地 `java.io.File` 不可读但 `IFileSystem` 可读写）验证 `MetaInfoHelper` 的写入与 `RestorePreflight.prepare` 预检读取均通过。
 
+**落地**（agent:archive-fixer，2026-11-07）：`MetaInfoHelper` 的读写方法（`read`、`readPermissions`、`writePermissions`、`writePendingMetaInfo`、`saveDataItem`、`readDataItemSafe`、`readDataItem`、`readDataItems`、`readSharedApkDataItem`、`writeToArchive`）都改为传入 `fs: IFileSystem`，经 `openInputStream` / `openOutputStream` 读写；文本读写放在内部可替换的 `readText` / `writeText` 里，JVM 单测换成内存实现。`writePermissions` 改为失败时抛异常；`saveDataItem` 遇到嵌套名时经 `fs.mkdirs` 建父目录。调用方 `ArchiveMaker`、`SnapshotCreator`、`ArchiveRestorer.prepareRestore`、`InstanceStore`（预检那一行）、`InstanceSlot`、`ArchiveItemAdapter`（锁定时写清单、高级恢复对话框读共享 APK，后者本来就在 IO 线程）都已切换。删去没有调用方的 `createPermissionTask`、`getPredictTotalSize`、`hasDataItem`、`getDataItem`。未做：`ArchivedApp` 的 `dataItemsReader` / `extraItemReader` 在 `group/**`，本轮不归我改，仍调保留下来的无 `fs` 重载 `readDataItems(names, path)` / `readDataItem(name, path)`。这两个重载仍走 `java.io.File`：应用进程读不到分组目录时，存档列表里数据项描述为空、额外项目被跳过；制作快照和恢复预检不受影响。需要 `group` 的负责人把这两个 reader 换成带 `fs` 的版本，再删掉这两个重载。测试：`MetadataWriteTest` 改用 `MemoryArchiveFs`，路径只存在于假文件系统里，`java.io.File` 访问不到；原 6 条的语义保留，新增 `metadata written and validated only through the file system`（写入描述、权限和待提交清单后，经 `RestorePreflight.prepare` 预检通过）和共享 APK 描述的读取。待真机：把分组路径设到 `/data/local/tmp/...`，制作并恢复一次。
+
 ## r03-2 应用在非主用户（如系统分身 `userId = 999`）安装且包含 split APK 时，备份打包的每个 `.apk` 在恢复时均被当作独立应用安装而失败
 
 状态：收窄。
@@ -56,6 +58,8 @@
 - 在 `app/src/main/java/tiiehenry/android/app/snapshot/archive/restore/ApkInstaller.kt:44-46, 112-124` 中，将 `listApkFiles` 改为使用 `IFileType.TYPE_DIR` 常量，收集后按 `base.apk` 优先、其余按文件名升序稳定排序。
 - 守住不变量：已安装 APK 的大小计算、内容摘要计算与打包列表始终基于同一组路径序列。
 - 验证：在 `app/src/test/java/tiiehenry/android/app/snapshot/utils/` 新增单测，覆盖仅设置 `sourceDir`/`splitSourceDirs` 或仅设置 `publicSourceDir`/`splitPublicSourceDirs` 时 `ApksUtil.installedApkPaths` 与大小计算结果一致，并验证 `listApkFiles` 排序结果。
+
+**落地**（agent:archive-fixer，2026-11-07）：新增 `ApksUtil.installedApkPaths`，主包取 `publicSourceDir ?: sourceDir`，split 取 `splitPublicSourceDirs ?: splitSourceDirs`。`calculateInstalledApkSize`、`ArchiveMaker`（摘要、打包列表、取扩展名用第一项）和 `AppInfo.isModernModules` 都改用它。`ApkInstaller` 的临时目录改为 `cacheDir/apk-<uuid>`，并检查 `mkdirs` 的返回值，不再先建临时文件再删掉改成目录；`listApkFiles` 改用 `IFileType.TYPE_DIR`；安装前按 `installOrder` 排序（`base.apk` 在前，其余按文件名）。冗余的 `ArchivedApks.java` 删除，APK 目录统一由 `SharedApks.dir` 用 `DIR_NAME` 拼出，得到的字符串与原来相同（`{packageDir}/apks/{versionCode}`）。测试：新增 `InstalledApkPathsTest` 4 条，覆盖两组字段、两组字段各缺一种时结果一致，以及安装顺序。
 
 ## r03-3 `DataRestorer.restoreData` 在新安装或重装应用后数据目录尚未创建时，`fs.getGid(targetDir)` 返回 `-1` 导致外部数据、OBB 与媒体目录每次恢复必败
 
@@ -87,6 +91,8 @@
 - 守住不变量：`publishExtractedDirectory` 替换 `targetDir` 之前必须捕获目标设备上的有效 `gid` 与 SELinux 上下文；当 `targetDir` 尚未创建时，从已存在的父目录继承属组与上下文，不读取解压后由归档带入的 `gid` 且不跳过 `setFileSecurityContext`。
 - 验证：在 `app/src/test/java/tiiehenry/android/app/snapshot/archive/restore/` 下新增单测，覆盖「`targetDir` 已存在时取 `targetDir` 的 `gid` 与上下文」与「`targetDir` 不存在时回退取 `parentDir` 的 `gid` 与上下文」两种情形。
 
+**落地**（agent:archive-fixer，2026-11-07）：只改 app 侧，未动 `IFileSystem` 和 provider。`DataRestorer.restoreData` 在 `mkdirs(parentDir)` 之后、解压之前，经纯函数 `resolveRestoreOwnership` 取属组和 SELinux 标签：外部 `data`/`obb`/`media` 的目标已存在时取目标自己的，不存在时取父目录 `/data/media/{u}/Android/{data,obb,media}` 的；内部 `user`/`user_de` 属组仍用应用 uid，目标不存在时不重标。父目录 `/data/user/{u}` 是系统标签，不能拿来回退，这一点与方案的写法不同。另外，读不到属组（`gid < 0`）时改为在解压前报失败，不再先覆盖数据再报错。测试：新增 `RestoreOwnershipTest` 3 条（外部目标已存在、外部目标缺失回退父目录、内部目标不读父目录）。待真机：应用安装后从未启动、外部目录还不存在时恢复含 `data`/`obb`/`media` 的快照，用 `ls -lZd` 确认包目录的属组和标签与系统新建的一致（尤其 Android 11 以后标签是否带应用的 MLS 类别）；若不一致，要改成在 provider 侧调用 `restorecon` 或让系统先建目录。
+
 ## r03-4 高级恢复未勾选 `apk` 但应用版本不同时，`restorePermissions` 写入了最新快照恢复记录，导致尚未恢复的数据项被「自上次恢复以来」批量恢复永久跳过
 
 状态：成立。
@@ -111,6 +117,8 @@
 - 将 `ArchiveRestorer.restoreArchiveWithSelectedTypes`（`:409-412`）传给 `completeRestore` 的 `recordRestore = true` 改为 `recordRestore = coversAllSnapshotItems(archiveItem.metaInfo, selectedTypes, needInstallApk)`。
 - 守住不变量：`RestoreRecordStore` 中的恢复记录只代表整份快照的数据项与额外项已全部应用到设备，局部提取不会把快照标记为已完整恢复。
 - 验证：在 `app/src/test/java/tiiehenry/android/app/snapshot/archive/restore/RestoreCompletionOrderTest.kt` 新增单测，验证高级恢复仅选子集时 `coversAllSnapshotItems` 为 `false`、`completeRestore` 不写恢复记录，`GroupBatchRestorePlanner.needsRestoreSinceLast` 仍返回 `true`；全选时返回 `true` 并写入记录。
+
+**落地**（agent:archive-fixer，2026-11-07）：按方案新增 `coversAllSnapshotItems(metaInfo, selectedTypes, apkRequired)`，`restoreArchiveWithSelectedTypes` 传给 `completeRestore` 的 `recordRestore` 改用它。第三个参数没有用方案里的 `needInstallApk`：标题场景是「未勾 APK、已安装版本不同」，此时 `needInstallApk` 为假，会漏判。改为不论是否勾选 APK，都先算出已安装 APK 是否与快照一致（`installedApkMatches`），`needInstallApk = needRestoreApk && !installedApkMatches`，`apkRequired = !installedApkMatches`。其余恢复流程没有动。测试：`RestoreCompletionOrderTest` 新增 `advanced restore of a subset does not write the record`、`advanced restore of every item writes the record`（含 APK 需要与不需要两种情况）。
 
 ## r03-5 保留策略开启「最大保留版本数」与「同版本最低保留数」时，阶段一直接按总快照数截断，无视同版本最低保留数与额外保留规则
 
@@ -141,6 +149,8 @@
 - 守住不变量：「最大保留版本数 `M`」限制的是不同 `versionCode` 的版本组数，「同版本最低保留 `K` + 额外保留 `E`」限制的是每个保留版本组内的未锁定快照数，已锁定快照始终不删且不占未锁定配额。
 - 验证：在 `app/src/test/java/tiiehenry/android/app/snapshot/archive/manage/` 新增 `RetentionPolicyExecutorTest`，覆盖「多版本 `v2` 有 `M` 份时 `v1` 仍保留并受 `K` 约束」「单版本 `K + E > M` 时保留 `K + E` 份」与「额外保留过期删除但不低于 `K`」三类场景。
 
+**落地**（agent:archive-fixer，2026-11-07）：`analyzeArchivesToDelete` 改为调用纯函数 `selectArchivesToDelete(sortedArchives, config, now)`。先滤掉已锁定和 `packageInfo == null` 的快照，再按 `versionCode` 分组，组的先后按各组最新快照时间；条件 A 保留前 `maxVersionCount` 个版本组，其余组的快照全部删除；条件 B、C 只在保留下来的版本组里执行（截断到 K + E，超出 K 的部分过期即删）。旧实现里没有用到的 `formatDays` 和过期检查里的 `extraCount` 随之删除。行为变化：「最大保留版本数」从「最多保留 M 份未锁定快照」改为「最多保留 M 个版本」，单版本多份快照不再被它截断。测试：新增 `RetentionPolicyExecutorTest` 6 条，覆盖方案的三类场景，以及「最大版本数整组删除」「锁定快照不占版本数」「无包信息的快照不动」。
+
 ## r03-6 勾选 APK 的快照直接向正式 `apks/{versionCode}/` 写入载荷与描述文件，中途失败或取消时不清理且 `MetaInfoHelper` 大小统计漏算共享 APK 与额外项
 
 状态：成立。
@@ -169,3 +179,5 @@
 - 修改 `MetaInfoHelper.getTotalSize`（`MetaInfoHelper.kt:272-285`）与 `GroupBatchArchiver.showGroupStatistics`（`GroupBatchArchiver.kt:310-313`）：直接汇总已加载的 `archive.dataItems`、`archive.extraItems.keys` 以及（若 `metaInfo.dataItems` 含 `apk.json`）`readSharedApkDataItem(archive.metaInfo, app.packageDir)` 的 `targetSize`（同一分组内相同 `versionCode` + `stem` 的共享 APK 按包去重计入一次），并删除 `MetaInfoHelper` 中已无调用方的 `getPredictTotalSize`、`hasDataItem`、`getDataItem`。
 - 守住不变量：未成功发布的快照不在 `apks/{versionCode}/` 留下无引用的孤立载荷，存档大小统计覆盖普通数据项、额外项与共享 APK。
 - 验证：在 `app/src/test/java/tiiehenry/android/app/snapshot/archive/` 下新增单测，验证包含 `apk.json` 与 `extraItems` 时总大小计算结果正确，且快照在第二个任务失败中止后不残留无引用的共享 APK 文件。
+
+**落地**（agent:archive-fixer，2026-11-07）：方案的两种做法都用上了。第一，暂存：需要新打包的 APK 压缩到 pending 目录下的 `.apk-staging/`，描述文件也写在那里；`SnapshotTasks` 带上 `stagedApk`。元数据任务在写待提交清单之前调用 `publishStagedSharedApk`：先移载荷、后移描述文件，替换同 stem 的旧文件，再删掉暂存目录。因此载荷任务失败或取消时，APK 随 pending 目录一起删除。原来在压缩前删除同名旧载荷的那一步移到了这里，制作失败时不会先删掉一份可能还在同步中的载荷。第二，回收：APK 已移进 `apks/` 之后、发布之前失败（预检失败、写清单失败、在预检或发布前取消），`SnapshotCreator` 的 `finally` 先删 pending 目录，再调用 `ArchiveManager.discardUnpublishedSharedApk`。它和删除存档共用 `deleteSharedApkIfUnreferenced`，磁盘上的快照或实例仍引用时保留。大小统计：新增 `MetaInfoHelper.storedSize(archives, sharedApkOf)`，按已加载的数据项、额外项目，加上每个 `{包}/{versionCode}/{stem}` 只算一次的共享 APK；`GroupBatchArchiver.showGroupStatistics` 改用它；`getTotalSize` 等四个旧方法删除。未做：`InstanceStore.backup` 的 `finally` 没接 `discardUnpublishedSharedApk`（本轮只能改它的释放顺序）。实例备份在载荷阶段失败时已由暂存兜住，只剩「APK 已移入、实例预检或发布失败」这一小段窗口会留下无引用 APK，等下次删除同版本快照时回收。测试：新增 `SharedApkStagingTest` 5 条（后续任务失败时 `apks/` 不留东西、发布替换旧描述并删暂存目录、发布后失败且无引用时回收、有已发布快照引用时保留、无新 APK 时不动）和 `StoredSizeTest` 2 条。

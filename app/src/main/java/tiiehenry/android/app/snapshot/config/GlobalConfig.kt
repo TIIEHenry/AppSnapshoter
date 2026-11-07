@@ -29,6 +29,7 @@ object GlobalConfig {
             }
         }
         set(value) {
+            value.forEach { require(ArchiveRoot.isValidId(it)) { "invalid group id: '$it'" } }
             mmkv.encode(KEY_GROUPS_ORDER, value.joinToString(","))
             mmkv.encode(KEY_GROUPS, value.toSet())
         }

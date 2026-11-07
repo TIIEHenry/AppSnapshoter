@@ -72,6 +72,7 @@ object AppFilterHelper {
     fun setupFilterIconToggles(
         systemButton: ImageButton,
         userButton: ImageButton,
+        initial: Set<AppFilterType> = setOf(AppFilterType.SYSTEM, AppFilterType.USER),
         onFilterTypeSelected: (Set<AppFilterType>) -> Unit
     ) {
         val buttons = listOf(
@@ -79,8 +80,9 @@ object AppFilterHelper {
             userButton to AppFilterType.USER
         )
 
-        buttons.forEach { (button, _) ->
-            button.isSelected = true
+        val selectedAtStart = initial.ifEmpty { setOf(AppFilterType.SYSTEM, AppFilterType.USER) }
+        buttons.forEach { (button, type) ->
+            button.isSelected = type in selectedAtStart
         }
 
         buttons.forEach { (button, _) ->

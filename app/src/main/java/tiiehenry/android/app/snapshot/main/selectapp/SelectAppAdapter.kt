@@ -37,6 +37,14 @@ class SelectAppAdapter(
         onMultiSelectedAppsChanged(getSelectedApps())
     }
 
+    /** 长按：未在多选时进入多选并勾选该项；已在多选时不做任何事。 */
+    fun enterMultiSelectWith(appInfo: AppInfo) {
+        if (!selection.enterMultiSelectWith(appInfo)) return
+        notifyDataSetChanged()
+        onMultiSelectModeChanged(true)
+        onMultiSelectedAppsChanged(getSelectedApps())
+    }
+
     fun getSelectedApps(): List<AppInfo> = selection.getSelectedApps()
 
     fun selectAll() {
@@ -65,7 +73,7 @@ class SelectAppAdapter(
             binding,
             onItemClick,
             ::toggleAppSelection,
-            ::toggleMultiSelectMode
+            ::enterMultiSelectWith
         )
     }
 
@@ -83,7 +91,7 @@ class SelectAppAdapter(
         private val binding: ItemAppListBinding,
         private val onItemClick: (AppInfo) -> Unit,
         private val onAppToggle: (AppInfo, Int, Boolean) -> Unit,
-        private val onLongPressEnterMultiSelectMode: () -> Unit
+        private val onLongPressEnterMultiSelectMode: (AppInfo) -> Unit
     ) : RecyclerView.ViewHolder(binding.root) {
 
         @SuppressLint("SetTextI18n")
@@ -132,7 +140,7 @@ class SelectAppAdapter(
                 }
             }
             binding.root.setOnLongClickListener {
-                onLongPressEnterMultiSelectMode()
+                onLongPressEnterMultiSelectMode(appInfo)
                 true
             }
         }
@@ -165,6 +173,14 @@ internal class SelectAppSelection {
         if (!isMultiSelectMode) {
             selectedApps.clear()
         }
+    }
+
+    /** @return false 表示已在多选模式，已选项保持不变。 */
+    fun enterMultiSelectWith(appInfo: AppInfo): Boolean {
+        if (isMultiSelectMode) return false
+        isMultiSelectMode = true
+        selectedApps[selectionKey(appInfo)] = appInfo
+        return true
     }
 
     fun selectAll(visible: List<AppInfo>) {

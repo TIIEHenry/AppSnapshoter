@@ -26,6 +26,11 @@ android {
             "-Xlint:deprecation"
         ))
     }
+
+    testOptions {
+        // SettingsState classes create ArrayMap/ArraySet in static and field initializers.
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 kotlin {
@@ -36,4 +41,5 @@ kotlin {
 
 dependencies {
     implementation(libs.androidx.appcompat)
+    testImplementation(libs.junit)
 }

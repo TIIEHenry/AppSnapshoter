@@ -65,7 +65,9 @@ SnapshotRootService.Impl
 
 四个 Handler 都在 Root 进程里创建。应用管理和权限 Handler 使用上面列出的隐藏 API。SSAID Handler 读写 `settings_ssaid.xml`：每次调用在同一把进程锁内重新读文件，写入后经 `persistSyncLocked()` 同步落盘，落盘成功才返回 `true`；整个进程只有一个 `ssaid_handler` 线程。文件系统 Handler 不调用这四个 Hidden 类。
 
-Handler 需要执行 `pm`、`am`、`appops`、`chcon`、`chown` 等命令时，经 `provider/.../root/RootArgv` 构造显式 argv，再由 `RootCommand` 用 `ProcessBuilder` 在 Root 进程内启动，不经 `sh`，也不需要 `su`。`pm`、`am`、`appops` 在 Android 9 起是末行 `cmd <服务> "$@"` 且不 `exec` 的 sh 包装脚本，超时只能杀掉 sh，干活的 `cmd` 会留成孤儿，所以 argv 直接以 `/system/bin/cmd package|activity|appops` 开头。`RootCommand` 超时后强杀进程、再等它退出最多 2 秒，返回 `code = -1` 和含 “may still be running” 的说明：`cmd` 已交给 system_server 的工作（例如安装提交）不会因此撤销。安装类命令的超时是 1800 秒。`Impl` 在会进入命令的入口（`uninstallApk`、`forceStopPackage`、`clearAppData`、`suspendPackage`、`unsuspendPackage`、`launchApp`、`resetAppOps`）按 Android 包名规则校验 `packageName`，不合规抛 `IllegalArgumentException`。
+Handler 需要执行 `pm`、`am`、`appops`、`chcon`、`chown` 等命令时，经 `provider/.../root/RootArgv` 构造显式 argv，再由 `RootCommand` 用 `ProcessBuilder` 在 Root 进程内启动，不经 `sh`，也不需要 `su`。`pm`、`am`、`appops` 在 Android 9 起是末行 `cmd <服务> "$@"` 且不 `exec` 的 sh 包装脚本，超时只能杀掉 sh，干活的 `cmd` 会留成孤儿，所以 argv 直接以 `/system/bin/cmd package|activity|appops` 开头。`RootCommand` 超时后强杀进程、再等它退出最多 2 秒，返回 `code = -1` 和含 “may still be running” 的说明：`cmd` 已交给 system_server 的工作（例如安装提交）不会因此撤销。安装类命令的超时是 1800 秒。`Impl` 在会进入命令的入口（`uninstallApk`、`forceStopPackage`、`clearAppData`、`suspendPackage`、`unsuspendPackage`、`launchApp`、`resetAppOps`）按 Android 包名规则校验 `packageName`，不合规抛 `IllegalArgumentException`。`launchApp` 只执行 `cmd activity start` 加启动器 Intent：`am` 没有 `moveTaskToFront` 子命令（API 36 上 `Unknown command`、退出 255）。
+
+Root 侧 Handler 报错只抛 Binder 能编组的异常（`IllegalStateException`、`IllegalArgumentException`、`SecurityException` 等），不抛 `RemoteException`：后者在服务端抛出时不会传给调用方，调用方只读到空回复，看到的是 0、false、null 或空列表。`RootServiceExceptionsTest` 扫描 `service/`、`root/`、`filesystem/root/` 的源码守住这条。
 
 恢复后的属主与 SELinux 还原也在 Root 进程完成：`chownRecursive` 执行 argv 形式的 `chown -hR uid:gid path`（toybox 按原始字节遍历，非 UTF-8 文件名也能处理），不进入符号链接；只有 `chown` 无法启动时才退回逐项 `Os.lchown`，这条兜底路径经 Java 字符串拼路径，非 UTF-8 文件名会被记成 missing；`getFileSecurityContext` 读路径本身的 `security.selinux`（符号链接用 `ls -Zd`）；`setFileSecurityContext` 执行 argv 形式的 `chcon -h[R]`。这三个方法返回空串表示成功，否则返回失败原因，`DataRestorer` 把原因带进 `RestoreFailedException`。
 
@@ -143,7 +145,9 @@ ProvidersImpl                    ← 实现 Providers 接口，服务入口
 ## 安全隔离
 
 - Root 进程崩溃不影响 UI 进程
-- AIDL 只暴露已声明的操作。`callTarCli` 把参数原样交给 `libtar-cli.so`，没有白名单
+- AIDL 只暴露已声明的操作。`Impl.onTransact` 对每个 AIDL 方法校验 `Binder.getCallingUid()` 等于本应用 uid（Root 进程上下文的 `applicationInfo.uid`），否则抛 `SecurityException`；libsu 自己不校验绑定方
+- `callTarCli` 先经 `TarArgvValidator` 校验 argv，只接受两种形状：打包 `tar -cpf - [-C <绝对路径>] [--exclude=<模式>] [-X <绝对路径>] [--add-file=<名字>] [-- <名字>...]`，解包 `tar -xpf - [-C <绝对路径>]`。归档只能是 `-`；模式簇只能由 `c`/`x`、`p`、`f` 组成且 `f` 在末尾；`--` 之前不收裸操作数；其余选项（含 `-I`、`--use-compress-program`、`--to-command`、`--checkpoint-action`、`-F`/`--info-script`、`--rsh-command`、`-T`）一律拒绝。`stdOut`、`stdErr` 必须是本应用缓存目录内的 FIFO 或尚不存在的路径，`pipeFile` 必须是缓存目录内的 FIFO 或普通文件；路径规范化后判断归属，路径本身是符号链接也拒绝（`TarIoPaths`）。被拒时返回 `FileSystemHandler.TAR_REJECTED`（-2），tar 无法启动返回 -1。校验与打开之间仍有竞态窗口，缓存目录归 app uid 所有
+- 恢复解包的 argv（`extractTarArgv`）同样经 `TarArgvValidator`
 - 压缩和解压的字节流用 `ParcelFileDescriptor` 传递。仍有方法接收路径，见 [安全](cross-cutting/security.md)
 - Handler 模式隔离各领域，互不影响
 

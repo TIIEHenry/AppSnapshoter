@@ -22,6 +22,7 @@ import tiiehenry.android.app.snapshot.app.AppFilterType
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.databinding.FragmentIgnoreAppsBinding
 import tiiehenry.android.app.snapshot.databinding.ItemIgnoreAppBinding
+import tiiehenry.android.app.snapshot.main.apps.AppsCatalogUi
 import tiiehenry.android.app.snapshot.main.selectapp.SelectAppFragment
 import tiiehenry.android.app.snapshot.ui.widget.CollapsibleSearchController
 
@@ -60,12 +61,24 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
         setupFilterChips()
         setupFab()
 
-        // 加载已安装应用列表
-        loadAllApps()
-
-        // 加载忽略的应用列表
-        loadIgnoredApps()
+        snapshotViewModel.appsList.observe(viewLifecycleOwner) { appsMap ->
+            allApps = appsMap.orEmpty().values.flatten()
+            loadIgnoredApps()
+        }
+        snapshotViewModel.isAppsLoading.observe(viewLifecycleOwner) { loadIgnoredApps() }
+        snapshotViewModel.isAppsCatalogLoaded.observe(viewLifecycleOwner) { loadIgnoredApps() }
+        if (snapshotViewModel.isAppsCatalogLoaded.value != true &&
+            snapshotViewModel.isAppsLoading.value != true
+        ) {
+            snapshotViewModel.loadApps()
+        }
     }
+
+    private fun isCatalogLoading(): Boolean = AppsCatalogUi.shouldShowLoading(
+        catalogLoaded = snapshotViewModel.isAppsCatalogLoaded.value == true,
+        isAppsLoading = snapshotViewModel.isAppsLoading.value == true,
+        isLocalProcessing = false,
+    )
 
     private fun setupRecyclerView() {
         binding.appsRecyclerView.layoutManager = LinearLayoutManager(requireContext())
@@ -104,20 +117,14 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
         }
     }
 
-    private fun loadAllApps() {
-        // 从全局 ViewModel 获取所有应用
-        val appsMap = snapshotViewModel.appsList.value
-        allApps = appsMap?.values?.flatten() ?: emptyList()
-    }
-
     private fun loadIgnoredApps() {
         val ignoredKeys = IgnoreAppsConfig.getIgnoredAppKeys()
 
         if (ignoredKeys.isEmpty()) {
+            binding.progressBar.visibility = View.GONE
             binding.tvEmpty.visibility = View.VISIBLE
             adapter.submitList(emptyList())
         } else {
-            binding.tvEmpty.visibility = View.GONE
             filterApps(searchController.currentQuery())
         }
     }
@@ -134,12 +141,10 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
         filteredApps = AppFilterHelper.filterApps(appsToShow, query, currentFilterType)
         adapter.submitList(filteredApps)
 
-        // 更新空视图
-        if (filteredApps.isEmpty()) {
-            binding.tvEmpty.visibility = View.VISIBLE
-        } else {
-            binding.tvEmpty.visibility = View.GONE
-        }
+        // 目录未加载完时没有可显示的已安装应用，不能当成「暂无忽略的应用」
+        val loading = isCatalogLoading() && filteredApps.isEmpty()
+        binding.progressBar.visibility = if (loading) View.VISIBLE else View.GONE
+        binding.tvEmpty.visibility = if (!loading && filteredApps.isEmpty()) View.VISIBLE else View.GONE
     }
 
     private fun showSelectAppDialog() {
@@ -147,8 +152,6 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
         val selectAppFragment = SelectAppFragment.newInstanceForIgnoreApps(
             groupId = "ignore_apps"
         ) { selectedApps ->
-            // 重新加载应用列表（确保获取最新数据）
-            loadAllApps()
             // 添加选中的应用到忽略列表
             for (app in selectedApps) {
                 IgnoreAppsConfig.addIgnoredApp(app)

@@ -59,6 +59,19 @@ class AppsListComponent<VB : ViewBinding>(
     private var bindGeneration = 0
     private var ensureJob: Job? = null
     private var ensureAttempts = 0
+    private var ignoredKeysBound = false
+    private var boundIgnoredKeys: Set<String>? = null
+    private var shownTagsKey: List<Pair<String, String>>? = null
+
+    enum class IgnoredAppsMode {
+        SHOW_ALL,
+
+        /** 忽略列表读不到时照常显示全部应用。 */
+        HIDE_IGNORED,
+
+        /** 挑选要忽略的应用。忽略列表读不到时不给候选：此时写入会被 [IgnoreAppsConfig] 丢弃。 */
+        PICK_FOR_IGNORE,
+    }
 
     interface Callbacks<VB : ViewBinding> {
         fun getRecyclerView(binding: VB): RecyclerView
@@ -74,7 +87,7 @@ class AppsListComponent<VB : ViewBinding>(
         fun setupRecyclerViewAdapter(binding: VB)
         fun onAppsLoadingStateChanged(isLoading: Boolean)
         fun onFilteredAppsChanged(apps: List<AppInfo>)
-        val filterIgnoredApps: Boolean
+        val ignoredAppsMode: IgnoredAppsMode
     }
 
     fun onViewCreated(viewLifecycleOwner: LifecycleOwner) {
@@ -82,6 +95,7 @@ class AppsListComponent<VB : ViewBinding>(
 
         snapshotViewModel.groupList.observe(viewLifecycleOwner) {
             viewModel.refreshMembershipFilter()
+            refreshTagsKeepingSelection()
         }
 
         // 设置 RecyclerView
@@ -131,12 +145,21 @@ class AppsListComponent<VB : ViewBinding>(
             searchField = callbacks.getSearchFieldBinding(binding),
             transitionHost = callbacks.getSearchTransitionHost(binding),
             onQueryChanged = { query -> viewModel.filterApps(query) },
-            hint = fragment.getString(R.string.search_apps_hint)
+            hint = fragment.getString(R.string.search_apps_hint),
+            initialQuery = viewModel.getCurrentQuery()
         )
     }
 
     fun onResume() {
         startCatalogEnsureLoop(resetAttempts = true)
+        rebindIfIgnoredAppsChanged()
+    }
+
+    /** 忽略列表在设置页改动后，`appsList` 不会重新发射。 */
+    private fun rebindIfIgnoredAppsChanged() {
+        if (callbacks.ignoredAppsMode == IgnoredAppsMode.SHOW_ALL || !ignoredKeysBound) return
+        if (IgnoreAppsConfig.ignoredKeySetOrNull() == boundIgnoredKeys) return
+        bindCatalog(snapshotViewModel.appsList.value.orEmpty())
     }
 
     private fun resolveRuntimeDeps(viewLifecycleOwner: LifecycleOwner) {
@@ -186,19 +209,26 @@ class AppsListComponent<VB : ViewBinding>(
         val generation = ++bindGeneration
         isLocalProcessing = true
         updateLoadingUi()
+        val mode = callbacks.ignoredAppsMode
         bindJob = fragment.viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Default) {
             try {
-                val filteredAppsMap = apps.mapValues {
-                    if (callbacks.filterIgnoredApps) {
-                        IgnoreAppsConfig.filterIgnoredApps(it.value)
-                    } else {
-                        it.value
+                val ignoredKeys = if (mode == IgnoredAppsMode.SHOW_ALL) {
+                    null
+                } else {
+                    IgnoreAppsConfig.ignoredKeySetOrNull()
+                }
+                val filteredAppsMap = apps.mapValues { (_, list) ->
+                    visibleAfterIgnore(list, ignoredKeys, mode) { app ->
+                        IgnoreAppsConfig.appKey(app.packageName, app.userId)
                     }.sortedBy { app -> app.label.lowercase() }
                 }
-                viewModel.clearTagFilter()
-                viewModel.setAppsMap(filteredAppsMap)
+                AppsViewModel.preloadAppTags(filteredAppsMap)
                 withContext(Dispatchers.Main) {
                     if (generation != bindGeneration) return@withContext
+                    boundIgnoredKeys = ignoredKeys
+                    ignoredKeysBound = true
+                    viewModel.clearTagFilter()
+                    viewModel.setAppsMap(filteredAppsMap)
                     applyUserTabs(apps.keys.toList())
                     updateTagsFilter()
                     isLocalProcessing = false
@@ -290,7 +320,8 @@ class AppsListComponent<VB : ViewBinding>(
     private fun setupFilterIconToggles() {
         AppFilterHelper.setupFilterIconToggles(
             callbacks.getFilterSystemButton(binding),
-            callbacks.getFilterUserButton(binding)
+            callbacks.getFilterUserButton(binding),
+            initial = viewModel.getFilterType()
         ) { filterType ->
             viewModel.setFilterType(filterType)
         }
@@ -353,7 +384,41 @@ class AppsListComponent<VB : ViewBinding>(
         val allTags = AppTagHelper.getAllAvailableTags()
         // setTags默认会清除选中状态
         callbacks.getTagsFilterLayout(binding).setTags(allTags)
+        shownTagsKey = allTags.map { it.id to it.name }
     }
+
+    /** 分组增删改名后重建标签 Chip，保留仍存在的选中标签。 */
+    private fun refreshTagsKeepingSelection() {
+        val allTags = AppTagHelper.getAllAvailableTags()
+        val tagsKey = allTags.map { it.id to it.name }
+        // setTags 会收起已展开的标签行，标签没变就不重建
+        if (tagsKey == shownTagsKey) return
+        shownTagsKey = tagsKey
+        val selected = viewModel.getSelectedTags()
+        val kept = keptTagSelection(selected, allTags.map { it.id })
+        val layout = callbacks.getTagsFilterLayout(binding)
+        layout.setSelectedTagIds(kept)
+        layout.setTags(allTags, clearSelection = false)
+        if (kept != selected) {
+            viewModel.setSelectedTags(kept)
+        }
+    }
+}
+
+internal fun keptTagSelection(selected: Set<String>, availableTagIds: List<String>): Set<String> =
+    selected.intersect(availableTagIds.toSet())
+
+internal fun <T> visibleAfterIgnore(
+    apps: List<T>,
+    ignoredKeys: Set<String>?,
+    mode: AppsListComponent.IgnoredAppsMode,
+    keyOf: (T) -> String,
+): List<T> = when (mode) {
+    AppsListComponent.IgnoredAppsMode.SHOW_ALL -> apps
+    AppsListComponent.IgnoredAppsMode.HIDE_IGNORED ->
+        if (ignoredKeys == null) apps else apps.filter { keyOf(it) !in ignoredKeys }
+    AppsListComponent.IgnoredAppsMode.PICK_FOR_IGNORE ->
+        if (ignoredKeys == null) emptyList() else apps.filter { keyOf(it) !in ignoredKeys }
 }
 
 internal fun sameUserIdSequence(currentIds: List<Int>, nextIds: List<Int>): Boolean {

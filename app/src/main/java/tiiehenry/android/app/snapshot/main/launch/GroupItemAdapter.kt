@@ -127,6 +127,7 @@ class GroupItemAdapter(
         private fun loadAppIcon(appInfo: tiiehenry.android.app.snapshot.app.AppInfo) {
             Glide.with(binding.root.context)
                 .load(appInfo)
+                .error(android.R.drawable.sym_def_app_icon)
                 .into(binding.appIcon)
         }
 

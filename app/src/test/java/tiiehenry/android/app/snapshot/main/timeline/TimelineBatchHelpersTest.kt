@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
+/** 验收：AS-12.1。 */
 class TimelineBatchHelpersTest {
 
     @get:Rule val tmp = TemporaryFolder()

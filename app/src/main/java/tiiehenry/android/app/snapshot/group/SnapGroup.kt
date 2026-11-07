@@ -129,7 +129,6 @@ data class SnapGroup(
                     if (!iconExists) {
                         try {
                             AppIconUtils.loadAndSaveAppIcon(
-                                context,
                                 fs,
                                 appManager,
                                 pkgName,

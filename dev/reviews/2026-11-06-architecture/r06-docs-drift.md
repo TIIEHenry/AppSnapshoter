@@ -42,6 +42,8 @@ Root 权限是双刃剑。设计目标：
 这些是目标，不是对现状的陈述。现状，包括 app 进程的 libsu 主 shell、`callTarCli` 尚无 argv 白名单、模块边界尚无机械检查和对外控制面，见 [安全策略](docs/architecture/cross-cutting/security.md)。
 ```
 
+用户 2026-11-07 在对话中同意，agent:spec-writer 已落地：`DESIGN.md`「Root 操作安全隔离」按上文改写；`docs/current-sources.md`「安全不变量与对外控制面」一行的说明同步改为「写的是设计目标，不是现状依据」。
+
 **落地**（agent:docs-fixer，2026-11-07）：提交 `29424ad` 落地 r01-1 后 `SELinuxShell` 已删除，`DataRestorer` 改用 `IFileSystem.chownRecursive` / `getFileSecurityContext` / `setFileSecurityContext`，所以方案里「`DataRestorer` 经 `SELinuxShell` 是待收口的已知例外」不再成立，文档按今天的代码写。`docs/architecture/cross-cutting/security.md`：授权流程补上 `AppShell.initMainShell`；「Shell 生命周期」写明 app 进程的 libsu 主 shell 只用于 root 检测和启动 Root 服务，命令超时按 `RootCommand` 现值列出；「进程隔离」改为界面的 Root 操作只经 `Providers`、属主与 SELinux 还原在 Root 进程，并注明这条边界尚无机械检查（第二期第 4 批）；威胁表「Root 权限滥用」写明 `callTarCli` 没有 argv 白名单（第二期第 3 批）。`AGENTS.md`：启动顺序补 `AppShell.initMainShell`，说明 `isRoot` 用的就是它设置的 shell、两步不能拆开；补一句主 shell 不执行业务命令，并链接 `security.md`。`docs/architecture/root-service.md` 的启动时序图和步骤同步。`docs/current-sources.md` 加「安全不变量与对外控制面」一行，注明 `DESIGN.md` 的原则不作现状依据。未做：`DESIGN.md` 第 18-19 行（待用户确认，见上）；2026-08 加固计划「文档更新」表不再改，该计划已由 [架构加固第二期](../../plans/2026-11-arch-hardening.md) 接替。
 
 ## r06-2 安全威胁模型和架构总览都没有对外控制面，威胁表仍写「无暴露的 ContentProvider」
@@ -71,6 +73,8 @@ Root 权限是双刃剑。设计目标：
 - 代码：外部调用方对未绑定实例的 update / delete 是否也要走确认页，属于产品取舍，建议另起需求条目决定；root 侧原语收窄随 r02-3 处置。
 
 **落地**（agent:docs-fixer，2026-11-07）：`docs/architecture/cross-cutting/security.md` 威胁表「恶意应用伪造请求」评级改为「中」，指向新增的「对外控制面」小节。该小节列出三个入口（`InstanceControlService`、`InstanceProvider`、只绑 `127.0.0.1` 的 `McpInstanceServer`）、normal 级 `CONTROL_INSTANCES` 只证明声明过、四道运行时门禁（总开关、按包名加证书摘要的应用内同意、`switchInstance` 确认页、MCP 子开关与令牌哈希），以及三条残余风险（门禁在 app 进程而背后 root 原语不设限、已同意调用方可不经确认更新或删除未绑定实例、合并后的 Manifest 没有 `INTERNET`），门禁细节链接 `INSTANCE.md`，原语收窄链接 r02-3。`docs/architecture/overview.md` 依赖图加 `instance-sdk`，统计改为 9 个模块；`AGENTS.md` 依赖清单补 `app → instance-sdk`；`docs/modules/app/INDEX.md` 概述提到 `external/`。`docs/wiki.json` 新增 `external-surface` 提醒：代码 `app/src/main/AndroidManifest.xml`、`app/src/main/java/*/external/*`、`instance-sdk/src/main/*`，文档 `security.md`。未做（留待后续）：补 `android.permission.INTERNET` 并真机确认 MCP 能监听、补之前隐藏 MCP 开关，已登记为第二期第 3 批的一项；外部 update / delete 是否走确认页仍是未决的产品取舍，只在 `security.md` 残余风险里写明。
+
+**落地**（agent:external-fixer，2026-11-07）：代码部分。`app/src/main/AndroidManifest.xml` 声明 `android.permission.INTERNET`，合并后的 Manifest 已含该权限；`McpInstanceServer.start` 仍是 `ServerSocket(port, 8, InetAddress.getByName("127.0.0.1"))`，只绑回环。没有按原方案在补权限前隐藏 MCP 开关，改为如实显示：`ExternalRuntime` 记下 `server.start()` 的异常文本，新增 `McpStatus`（关、总开关关闭、正在监听、失败及原因）；`ExternalAccessFragment` 在 MCP 开关下方显示状态，失败用错误色；打开该页时先 `refresh` 一次（受原有 30 秒退避限制），开关关再开立即重试。顺带修了 r04 总述里的两条低风险项：`ExternalRuntime.refresh` 只持有 `applicationContext`，不再在单例 MCP 闭包里抓住 `SettingsActivity`；`onViewCreated` 不再重复注册开关监听，MCP 关闭分支清空令牌文本。`INSTANCE.md` 的 MCP 小节写了 `INTERNET` 的原因、此前不监听且不提示的现状和状态显示；`security.md` 残余风险改为「已声明 `INTERNET`，它也允许对外联网，应用除 MCP 外没有网络代码」。测试（`ExternalAccessTest`）：`mcp_status_reports_listen_failure`。未做：真机打开总开关与 MCP，确认状态为「正在监听 127.0.0.1:47331」，并用带令牌的 `curl -X POST http://127.0.0.1:47331 -H 'Authorization: Bearer <令牌>' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` 拿到工具列表。需求条目建议（编号由 agent:spec-writer 续排）：「本机 MCP 的开关状态反映实际监听」。.1 `app` 声明 `INTERNET`，MCP 只绑 `127.0.0.1`；.2 MCP 应监听却没在监听时，设置页显示「无法监听」及原因，不显示为已开启（`ExternalAccessTest` 覆盖状态判定，界面人工验证）。
 
 ## r06-3 压缩侧 tar 已改由 Root 进程的 `ProcessBuilder` 启动，文档仍写 `TarJNI` fork 并有父进程死亡信号
 
@@ -135,6 +139,8 @@ Root 权限是双刃剑。设计目标：
 - 压缩器接口（`IFileCompressor`、`ICompressCallback`、`ITaskHandler`）定义成 AIDL 类型，但压缩器在 app 进程构造、直接调用，`start()` 同步阻塞；现状见 [Root 服务架构](docs/architecture/root-service.md)
 ```
 
+用户 2026-11-07 在对话中同意，agent:spec-writer 已落地：`DESIGN.md`「混合 AIDL/纯接口」按上文三条改写，第三条末尾链接决策记录 [进程内压缩沿用 AIDL 类型](../../../docs/decisions/in-process-compressor-aidl-types.md)（压缩器长期留在 app 进程，三个接口仍用 AIDL 定义但不表示跨进程或异步）；`docs/current-sources.md`「压缩管线与 tar 启动方式」一行补了这篇决策。
+
 **落地**（agent:docs-fixer，2026-11-07）：`docs/architecture/overview.md`「分层架构」按进程重画，`FileSystemImpl`、`FileCompressor` 和各压缩器在 App 进程，Root 进程只有两个服务和四个 Handler；同时纠正 `ISnapShotRootService` 原来画在 `:api` 契约层的错误（它在 `provider/src/main/aidl`）。`docs/architecture/root-service.md`：概述补 `provider` 的两种角色；「接口设计」拆成「AIDL 接口（跨进程）」只剩 `ISnapShotRootService`，以及「AIDL 类型、进程内调用」三个接口，写明 `start()` 同步阻塞、回调不在 Binder 线程，链接 r03-3；「混合设计决策」表改为「混合设计的现状」一段，引用 2026-08 计划的非目标。`provider/README.md` 开头和 `docs/modules/provider/INDEX.md` 概述写明两种角色，各包标出所在进程，依赖图补上 `FileCompressor`。`AGENTS.md` 的 `IFileCompressor` 那句改为「AIDL 类型，但在 app 进程直接调用、`start()` 同步阻塞」。`api/README.md`、`docs/modules/api/INDEX.md`（`IFileCompressor` 行、混合设计表、概述）和 `docs/glossary.md` 的 AIDL 条目同步。未做：`DESIGN.md` 第 43-46 行（待用户确认，见上）。
 
 ## r06-5 存储策略页内部互相矛盾，且与设计原则「MMKV 是唯一配置持久化」都不符合现状
@@ -170,6 +176,8 @@ Root 权限是双刃剑。设计目标：
 ```
 
 这是对原则的修订，按 `AGENTS.md` 要补一条决策记录（`docs/decisions/*`，同样需要用户确认）。
+
+用户 2026-11-07 在对话中同意，agent:spec-writer 已落地：`DESIGN.md`「配置简单，存储透明」第一条按上文改写，并链接新建的决策记录 [配置持久化分工](../../../docs/decisions/config-persistence-split.md)（可同步配置用 JSON、本机状态用 MMKV 的判断标准，以及推翻「MMKV 是唯一配置持久化」）；`docs/current-sources.md`「存储布局与配置持久化」一行改为同时指向这篇决策。
 
 **落地**（agent:docs-fixer，2026-11-07）：`docs/architecture/cross-cutting/storage.md` 重写「文件布局」树：快照根下的 `app_configs/{packageName@userId}/`，分组目录里的 `group.json`、`items.json`、`excludes.json`、`action.json`、`.nomedia` 和应用图标，包目录下的 `yyyyMMdd_HHmmss_SSS/`（`meta-info.json`、`permissions.json`、各项 `.json` 与 `.tar.zst`）、`apks/` 和 `.snapshot-{uuid}.pending/`。删掉「`apps` 列表存储分组内的应用」和「分组 MMKV 存快照选项、排除规则」两段旧结论；新增「分组与应用配置文件」表；「MMKV 存储」改为四类实例表（默认、`group:`、`groupset:`、`external_instance_access`）及各自的键，`GlobalConfig` 键名按代码改为 `timeline_preset` 等下划线形式；同步表补上分组 JSON 与 `app_configs/`。`overview.md`「配置持久化」和 `security.md`「配置存储」同步，写明 Root 进程不读配置。`docs/current-sources.md` 加「存储布局与配置持久化」一行。`docs/wiki.json`：没有按方案把 `storage.md` 加进 `app` 提醒，因为那组文档已含 `docs/systems/*` 等宽模式，加进去也是改任一篇就算已更新；改为新增 `storage` 提醒，代码 `app/src/main/java/*/config/*`、`ExternalAccessStore.kt`、`AppSuspendTracker.kt`，文档 `storage.md`。未做：`DESIGN.md` 第 25 行及其决策记录（待用户确认，见上）。
 

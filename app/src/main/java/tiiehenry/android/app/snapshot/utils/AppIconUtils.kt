@@ -1,10 +1,8 @@
 package tiiehenry.android.app.snapshot.utils
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import android.util.Log
-import com.bumptech.glide.Glide
 import tiiehenry.android.snapshot.app.AppPermission
 import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.IFileSystem
@@ -16,8 +14,7 @@ import java.io.ByteArrayOutputStream
 object AppIconUtils {
 
     /**
-     * 加载并保存应用图标
-     * @param context Context
+     * 加载并保存应用图标。只写文件，不清 Glide 缓存：存档网格的缓存键已含用户、版本和图标路径。
      * @param fs 文件系统
      * @param appManager 应用管理器
      * @param packageName 包名
@@ -26,7 +23,6 @@ object AppIconUtils {
      * @return 是否成功加载并保存图标
      */
     fun loadAndSaveAppIcon(
-        context: Context,
         fs: IFileSystem,
         appManager: IAppManager,
         packageName: String,
@@ -39,9 +35,6 @@ object AppIconUtils {
                 val success = saveIconToFile(fs, icon, iconFile)
                 if (success) {
                     Log.d("AppIconUtils", "Saved icon to: $iconFile")
-                    // 立即清除 Glide 缓存，确保下次加载时使用新图标
-                    Glide.get(context).clearDiskCache()
-                    Glide.get(context).clearMemory()
                 } else {
                     Log.w("AppIconUtils", "Failed to save icon for $packageName")
                 }

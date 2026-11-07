@@ -8,6 +8,8 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import java.util.concurrent.ConcurrentHashMap
@@ -27,27 +29,31 @@ object InstanceConfirmations {
     )
 
     private val pending = ConcurrentHashMap<String, Pending>()
+    private val restoring = ConcurrentHashMap<String, RestoreProgress>()
     private val lock = Any()
 
     /** Keep confirmation prompts bounded so an external caller cannot exhaust memory. */
     private const val MAX_PENDING = 16
-    private const val PENDING_TTL_MS = 10 * 60 * 1000L
+    internal const val PENDING_TTL_MS = 10 * 60 * 1000L
 
     /** @return false when the bounded prompt queue is full. */
-    fun put(context: Context, id: String, item: Pending): Boolean {
+    fun put(context: Context, id: String, item: Pending): Boolean =
+        putAt(id, item, System.currentTimeMillis()) { expired -> runCatching { dismiss(context, expired) } }
+
+    internal fun putAt(id: String, item: Pending, now: Long, onExpired: (String) -> Unit): Boolean {
         // Size check and insertion must be atomic; two callers can otherwise
         // both observe a free slot and exceed the bound.
         synchronized(lock) {
-            prune(context)
+            prune(now, onExpired)
             if (pending.size >= MAX_PENDING) return false
             pending[id] = item
             return true
         }
     }
 
-    fun peek(id: String): Pending? {
+    fun peek(id: String, now: Long = System.currentTimeMillis()): Pending? {
         val item = pending[id] ?: return null
-        if (System.currentTimeMillis() - item.createdAt > PENDING_TTL_MS) {
+        if (expired(item, now)) {
             if (pending.remove(id, item)) {
                 // Do not leave the caller polling a prompt that can no longer be confirmed.
                 InstanceGateway.complete(id, "error", "", ExternalAccess.CANCELLED)
@@ -64,14 +70,34 @@ object InstanceConfirmations {
         InstanceGateway.complete(id, state, message, code)
     }
 
-    private fun prune(context: Context) {
-        val now = System.currentTimeMillis()
+    private fun expired(item: Pending, now: Long): Boolean = now - item.createdAt > PENDING_TTL_MS
+
+    private fun prune(now: Long, onExpired: (String) -> Unit) {
         pending.entries.removeIf { (id, item) ->
-            if (now - item.createdAt <= PENDING_TTL_MS) return@removeIf false
-            runCatching { dismiss(context, id) }
+            if (!expired(item, now)) return@removeIf false
+            onExpired(id)
             InstanceGateway.complete(id, "error", "", ExternalAccess.CANCELLED)
             true
         }
+    }
+
+    /**
+     * Marks a confirmed switch as running and keeps its progress reachable by id,
+     * so a confirm page recreated mid-restore can show it again.
+     */
+    fun beginRestore(id: String, message: String): RestoreProgress {
+        val progress = RestoreProgress(message)
+        restoring[id] = progress
+        InstanceGateway.complete(id, "running", "", ExternalAccess.RUNNING)
+        return progress
+    }
+
+    fun restoring(id: String): RestoreProgress? = restoring[id]
+
+    /** Call after the operation result is recorded; any attached page closes on the main thread. */
+    fun endRestore(id: String) {
+        val progress = restoring[id] ?: return
+        progress.finish { restoring.remove(id, progress) }
     }
 
     /** @return true when at least one prompt (notification or activity) was shown. */
@@ -93,26 +119,50 @@ object InstanceConfirmations {
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        var shown = false
-        if (open != null) {
+        // notify() and a blocked background startActivity() both return normally,
+        // so neither call's success says the user can actually see a prompt.
+        var notified = false
+        if (open != null && canNotify(appContext)) {
             try {
                 NotificationManagerCompat.from(appContext).notify(id.hashCode(), notification)
-                shown = true
+                notified = true
             } catch (e: SecurityException) {
-                // 没有通知权限时仍尝试直接打开确认页
+                // 通知权限在检查后被收回
             }
         }
-        try {
-            appContext.startActivity(intent)
-            shown = true
-        } catch (e: Exception) {
-            // Android 10 之后后台启动可能被拒绝，用户点通知进入确认页
+        val visible = appVisible()
+        var started = false
+        if (notified || visible) {
+            try {
+                appContext.startActivity(intent)
+                started = true
+            } catch (e: Exception) {
+                // 用户仍可点通知进入确认页
+            }
         }
+        val shown = promptReachable(notified, started, visible)
         if (!shown) {
             cancel(id, "error", "", ExternalAccess.FAILED)
         }
         return shown
     }
+
+    /** A background activity start may be dropped without an error; only a visible app's start counts. */
+    internal fun promptReachable(notified: Boolean, started: Boolean, appVisible: Boolean): Boolean =
+        notified || (started && appVisible)
+
+    /** Whether the confirm notification would reach the user: app notifications and its channel are on. */
+    fun canNotify(context: Context): Boolean {
+        val appContext = context.applicationContext
+        if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) return false
+        val channel = appContext.getSystemService(NotificationManager::class.java)
+            ?.getNotificationChannel(CHANNEL)
+            ?: return true
+        return channel.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    private fun appVisible(): Boolean =
+        ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
     fun dismiss(context: Context, id: String) {
         NotificationManagerCompat.from(context.applicationContext).cancel(id.hashCode())

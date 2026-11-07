@@ -111,15 +111,42 @@ class GroupConfig internal constructor(
      * 保存配置到文件。路径与上次加载不一致时，先装入目标目录，不用旧内存覆盖它。
      */
     fun save() {
+        ensureWritable()
+        writeShotOptions()
+        writeGroupData()
+    }
+
+    /**
+     * 只写快照项、排除规则和动作三份文件。配置弹窗只改这三份，
+     * 不能用它手里的旧 [groupConfigData] 回退分组设置刚写的 group.json。
+     */
+    fun saveShotOptions() {
+        ensureWritable()
+        writeShotOptions()
+    }
+
+    /** 只写 group.json（名称、用户、成员模式、排序、锁定列表）。 */
+    fun saveGroupData() {
+        ensureWritable()
+        writeGroupData()
+    }
+
+    private fun ensureWritable() {
         if (rootPath != loadedPath) {
             load()
         }
         if (readFailed) {
             throw IllegalStateException("Refusing to save group $groupId after a read failure")
         }
+    }
+
+    private fun writeShotOptions() {
         ConfigFileStore.write(shotConfigFile, shotConfig.toJson())
         ConfigFileStore.write(excludeConfigFile, excludeConfig.toJson())
         ConfigFileStore.write(actionConfigFile, actionConfig.toJson())
+    }
+
+    private fun writeGroupData() {
         ConfigFileStore.write(groupConfigFile, groupConfigData.toJson())
     }
 
@@ -143,15 +170,10 @@ class GroupConfig internal constructor(
      * 添加应用到锁定列表
      */
     fun addToLockedList(packageName: String) {
-        if (rootPath != loadedPath) {
-            load()
-        }
-        if (readFailed) {
-            throw IllegalStateException("Refusing to save group $groupId after a read failure")
-        }
+        ensureWritable()
         if (!groupConfigData.lockedList.contains(packageName)) {
             groupConfigData.lockedList.add(packageName)
-            save()
+            writeGroupData()
         }
     }
 
@@ -159,15 +181,10 @@ class GroupConfig internal constructor(
      * 从锁定列表中移除应用
      */
     fun removeFromLockedList(packageName: String) {
-        if (rootPath != loadedPath) {
-            load()
-        }
-        if (readFailed) {
-            throw IllegalStateException("Refusing to save group $groupId after a read failure")
-        }
+        ensureWritable()
         if (groupConfigData.lockedList.contains(packageName)) {
             groupConfigData.lockedList.remove(packageName)
-            save()
+            writeGroupData()
         }
     }
 

@@ -44,7 +44,7 @@ object TarJNI {
 2. `fork()` 创建子进程
 3. 子进程通过 `dup2()` 重定向 STDIN/STDOUT/STDERR 到文件描述符
 4. STDIN 支持 FIFO（命名管道）或已打开的描述符
-5. `prctl(PR_SET_PDEATHSIG)` 设置父进程死亡信号
+5. `prctl(PR_SET_PDEATHSIG)` 设置父进程死亡信号，随后用 `getppid()` 与 `fork()` 前记下的父 pid 比较，不等就退出；有 child subreaper（Magisk / KernelSU）时孤儿不会被 init 收养，不能用 `getppid() == 1` 判断。输出和错误路径为空或以 `/` 结尾时，在创建临时文件这一步就失败，不启动 tar
 6. `execve("libtar-cli.so")`。`dladdr` 只在没有绑定路径时兜底，并且拒绝带 `!` 的 APK 内部路径
 7. 父进程通过 `waitpid()` 捕获退出状态
 

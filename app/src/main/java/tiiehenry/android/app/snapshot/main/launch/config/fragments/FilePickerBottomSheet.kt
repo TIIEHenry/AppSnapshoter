@@ -20,6 +20,7 @@ import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.databinding.BottomSheetFilePickerBinding
 import tiiehenry.android.app.snapshot.databinding.ItemFilePickerBinding
 import tiiehenry.android.snapshot.file.IFileSystem
+import java.nio.file.Paths
 
 /**
  * 文件选择器 BottomSheetDialogFragment
@@ -57,7 +58,7 @@ class FilePickerBottomSheet : BottomSheetDialogFragment() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         arguments?.let {
-            rootPath = it.getString(ARG_ROOT_PATH, "/data/data")
+            rootPath = filePickerNormalize(it.getString(ARG_ROOT_PATH, "/data/data"))
         }
         currentPath = rootPath
     }
@@ -174,41 +175,16 @@ class FilePickerBottomSheet : BottomSheetDialogFragment() {
         views.btnConfirm.isEnabled = selectedFiles.isNotEmpty()
     }
 
-    /**
-     * 获取相对路径
-     */
-    private fun getRelativePath(absolutePath: String): String {
-        return if (absolutePath.startsWith(rootPath)) {
-            absolutePath.removePrefix(rootPath).removePrefix("/")
-        } else {
-            absolutePath
-        }
-    }
+    private fun getRelativePath(absolutePath: String): String =
+        filePickerRelativePath(rootPath, absolutePath)
 
     /**
-     * 返回上级目录
+     * 返回上级目录，不越过根
      */
     private fun navigateUp() {
-        if (currentPath == rootPath) {
-            return
-        }
-        val parentPath = getParentPath(currentPath)
-        if (parentPath != null && parentPath.length >= rootPath.length) {
-            currentPath = parentPath
-            loadFiles()
-        }
-    }
-
-    /**
-     * 获取父目录路径
-     */
-    private fun getParentPath(path: String): String? {
-        return try {
-            SnapshotApp.getInstance().fileSystem.getParent(path)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        }
+        val parentPath = filePickerParentWithin(rootPath, currentPath) ?: return
+        currentPath = parentPath
+        loadFiles()
     }
 
     /**
@@ -219,9 +195,8 @@ class FilePickerBottomSheet : BottomSheetDialogFragment() {
         val generation = ++loadGeneration
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val fileSystem = SnapshotApp.getInstance().fileSystem
                 val files = withContext(Dispatchers.IO) {
-                    loadFilesInternal(fileSystem, requestedPath)
+                    loadFilesInternal(SnapshotApp.getInstance().fileSystem, requestedPath)
                 }
                 if (!filePickerResultAccepted(
                         generation,
@@ -260,7 +235,7 @@ class FilePickerBottomSheet : BottomSheetDialogFragment() {
         val fileItems = mutableListOf<FileItem>()
 
         for (fileName in fileNames) {
-            val filePath = "$path/$fileName"
+            val filePath = filePickerChild(path, fileName)
             try {
                 val fileType = fileSystem.fileType(filePath)
                 val isDirectory = fileType == 1
@@ -405,6 +380,40 @@ class FilePickerBottomSheet : BottomSheetDialogFragment() {
         }
     }
 }
+
+/** 去空白、尾斜杠和 `.`/`..`/`//`；根 `/` 保持不变。父子关系一律按路径分量判断。 */
+internal fun filePickerNormalize(path: String): String {
+    val trimmed = path.trim()
+    if (trimmed.isEmpty()) return trimmed
+    return Paths.get(trimmed).normalize().toString().ifEmpty { trimmed }
+}
+
+internal fun filePickerChild(dir: String, name: String): String =
+    Paths.get(dir, name).normalize().toString()
+
+/** 已在根上或上级越出根时返回 null。 */
+internal fun filePickerParentWithin(root: String, current: String): String? {
+    val rootPath = Paths.get(filePickerNormalize(root))
+    val currentPath = Paths.get(filePickerNormalize(current))
+    if (currentPath == rootPath) return null
+    val parent = currentPath.parent ?: return null
+    return if (parent.startsWith(rootPath)) parent.toString() else null
+}
+
+/** 根之下返回相对路径（根本身为空串）；根之外返回规范化后的绝对路径。 */
+internal fun filePickerRelativePath(root: String, path: String): String {
+    val rootPath = Paths.get(filePickerNormalize(root))
+    val target = Paths.get(filePickerNormalize(path))
+    return if (target.startsWith(rootPath)) {
+        rootPath.relativize(target).toString()
+    } else {
+        target.toString()
+    }
+}
+
+/** 把选择器返回的相对路径解析回绝对路径。 */
+internal fun filePickerResolve(root: String, relative: String): String =
+    Paths.get(filePickerNormalize(root)).resolve(relative).normalize().toString()
 
 internal fun filePickerResultAccepted(
     requestGeneration: Int,

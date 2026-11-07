@@ -194,6 +194,10 @@ class GroupsAdapter(
             binding.emptyLayout.setOnClickListener {
                 binding.btnAdd.performClick()
             }
+            // 排序模式下工具栏全部隐藏，这是唯一的退出入口；批量运行中也不禁用。
+            binding.btnConfirm.setOnClickListener {
+                exitSortModeIfActive()
+            }
         }
 
         fun bind(

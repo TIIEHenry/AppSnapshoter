@@ -25,8 +25,6 @@ import tiiehenry.android.app.snapshot.utils.GroupPathPickerHelper
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 class TimelineFragment : Fragment() {
 
@@ -51,7 +49,9 @@ class TimelineFragment : Fragment() {
     private var updatingTimeChip = false
     private var searchController: CollapsibleSearchController? = null
 
-    private val customChipFormatter = DateTimeFormatter.ofPattern("M/d", Locale.getDefault())
+    private val customChipFormatter by lazy {
+        TimelineDateFormats.formatter(requireContext(), TimelineDateFormats.SKELETON_MONTH_DAY)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -143,14 +143,13 @@ class TimelineFragment : Fragment() {
 
     private fun setupChips() {
         restorePersistedChip()
+        // 已选中的 Chip 再点不会触发选中变化，自定义区间只能靠点击重开选择器
+        binding.chipCustom.setOnClickListener { showCustomDateRangePicker() }
         binding.chipGroupTime.setOnCheckedStateChangeListener { _, checkedIds ->
             if (updatingTimeChip) return@setOnCheckedStateChangeListener
             if (checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
             val chipId = checkedIds.first()
-            if (chipId == R.id.chip_custom) {
-                showCustomDateRangePicker()
-                return@setOnCheckedStateChangeListener
-            }
+            if (chipId == R.id.chip_custom) return@setOnCheckedStateChangeListener
             previousChipId = chipId
             resetCustomChipLabel()
             val preset = when (chipId) {
@@ -165,18 +164,20 @@ class TimelineFragment : Fragment() {
         }
     }
 
+    /** 以 ViewModel 实际生效的区间为准：持久化的自定义区间无效时那里已回退为 7 天。 */
     private fun restorePersistedChip() {
-        val presetName = GlobalConfig.timelinePreset ?: return
-        val chipId = when (presetName) {
-            TimePreset.TODAY.name -> R.id.chip_today
-            TimePreset.YESTERDAY.name -> R.id.chip_yesterday
-            TimePreset.LAST_7_DAYS.name -> R.id.chip_7days
-            TimePreset.LAST_30_DAYS.name -> R.id.chip_30days
-            TimePreset.CUSTOM.name -> R.id.chip_custom
-            else -> return
-        }
-        previousChipId = if (chipId == R.id.chip_custom) R.id.chip_7days else chipId
+        val preset = timelineViewModel.timeRange.value?.preset ?: TimePreset.LAST_7_DAYS
+        val chipId = chipIdFor(preset)
+        previousChipId = chipId
         checkTimeChip(chipId)
+    }
+
+    private fun chipIdFor(preset: TimePreset): Int = when (preset) {
+        TimePreset.TODAY -> R.id.chip_today
+        TimePreset.YESTERDAY -> R.id.chip_yesterday
+        TimePreset.LAST_7_DAYS -> R.id.chip_7days
+        TimePreset.LAST_30_DAYS -> R.id.chip_30days
+        TimePreset.CUSTOM -> R.id.chip_custom
     }
 
     private fun checkTimeChip(chipId: Int) {
@@ -219,7 +220,8 @@ class TimelineFragment : Fragment() {
     }
 
     private fun revertToPreviousChip() {
-        binding.chipGroupTime.check(previousChipId)
+        if (_binding == null) return
+        checkTimeChip(previousChipId)
         if (previousChipId != R.id.chip_custom) {
             resetCustomChipLabel()
         }

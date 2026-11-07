@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.SharedApks
+import tiiehenry.android.app.snapshot.archive.make.StagedSharedApk
 import tiiehenry.android.app.snapshot.archive.readSnapshotManifest
 import tiiehenry.android.app.snapshot.archive.sharedApkReferencedOnDisk
 import tiiehenry.android.app.snapshot.group.SnapGroup
@@ -12,6 +13,7 @@ import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.instance.InstanceCatalog
 import tiiehenry.android.app.snapshot.instance.InstancePaths
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
+import tiiehenry.android.snapshot.file.IFileSystem
 import kotlin.io.path.absolutePathString
 import java.nio.file.Paths
 
@@ -46,14 +48,40 @@ object ArchiveManager {
      * @param archiveItem 存档项
      */
     private fun cleanupArchivedApks(item: ArchivedApp, archiveItem: ArchiveItem) {
-        val fs = SnapshotApp.getInstance().fileSystem
         val packageInfo = archiveItem.metaInfo.packageInfo ?: return
-        val versionCode = packageInfo.versionCode
-        val stem = SharedApks.stem(packageInfo)
+        deleteSharedApkIfUnreferenced(
+            SnapshotApp.getInstance().fileSystem,
+            item.packageDir,
+            packageInfo.versionCode,
+            SharedApks.stem(packageInfo),
+            packageInfo.size,
+        )
+    }
+
+    /**
+     * A snapshot that was not published may already have moved its new shared APK into
+     * `apks/`. Call after its pending directory is deleted, still holding the package op.
+     */
+    fun discardUnpublishedSharedApk(fs: IFileSystem, packageDir: String, staged: StagedSharedApk?) {
+        if (staged == null) return
+        try {
+            deleteSharedApkIfUnreferenced(fs, packageDir, staged.versionCode, staged.stem, staged.size)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    private fun deleteSharedApkIfUnreferenced(
+        fs: IFileSystem,
+        packageDir: String,
+        versionCode: Long,
+        stem: String,
+        size: Long,
+    ) {
         val referencedBySnapshot = sharedApkReferencedOnDisk(
-            entries = { fs.listDirOrNull(item.packageDir) },
+            entries = { fs.listDirOrNull(packageDir) },
             manifestOf = { name ->
-                readSnapshotManifest(fs, Paths.get(item.packageDir, name).absolutePathString())
+                readSnapshotManifest(fs, Paths.get(packageDir, name).absolutePathString())
             },
             versionCode = versionCode,
             stem = stem,
@@ -61,13 +89,13 @@ object ArchiveManager {
         // If the instance catalog cannot be read, keep the APK: deleting a
         // shared payload that an instance may still need is worse than leaking.
         val referencedByInstance = try {
-            InstanceCatalog(fs, item.packageDir).referencesApk(versionCode, packageInfo.size)
+            InstanceCatalog(fs, packageDir).referencesApk(versionCode, size)
         } catch (e: Exception) {
             true
         }
         if (referencedBySnapshot || referencedByInstance) return
 
-        val apkDir = SharedApks.dir(item.packageDir, versionCode)
+        val apkDir = SharedApks.dir(packageDir, versionCode)
         try {
             val names = fs.listDir(apkDir)
             val own = names.filter { SharedApks.belongsTo(it, stem) }

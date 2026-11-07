@@ -52,7 +52,7 @@ summary: "应用 Tab 长按复用存档 Item popup 壳：上排「加入」选�
 |--------|------|
 | 复用 `ArchiveItemPopupMenu` / `layout_popup_menu.xml` 整份 | 强绑 `ArchivedApp`、存档列表、快照/锁定/删存档；应用 Tab 没有所属组 |
 | 快照、锁定、删存档、恢复 | 需要组上下文与存档树，仍只在存档 Tab popup |
-| 加入分组集内的组 | 候选含独立组和集内组，顺序与 `archiveList` 的 `GroupCard` 一致；集内组显示为 `集名 / 组名` |
+| 加入分组集内的组 | 候选含独立组和集内组（含折叠集里的组），顺序与存档 Tab 全部展开时的 `GroupCard` 一致；集内组显示为 `集名 / 组名` |
 | 长按当场新建独立组 | 建组仍走存档 Tab `AddGroupBottomSheet` |
 | 复制存档到多组 | 与归属方案一致，不做 |
 | 应用 Tab 多选批量入组 / 卸载 | 仍单 Item |
@@ -176,7 +176,7 @@ flowchart TD
     K -->|Busy / Corrupt / Error| O[现有归属文案 Toast]
 ```
 
-**选组 Dialog**：`AlertDialog.setItems`，条目 = 候选组显示名（独立组为组名，集内组为 `集名 / 组名`），顺序与 `archiveList` 一致。候选定义见 [查询](#查询)。组很多时仍用 Dialog（与现冲突框一致）；搜索见 Phase 2。
+**选组 Dialog**：`AlertDialog.setItems`，条目 = 候选组显示名（独立组为组名，集内组为 `集名 / 组名`），顺序与存档 Tab 全部展开时一致。候选定义见 [查询](#查询)。组很多时仍用 Dialog（与现冲突框一致）；搜索见 Phase 2。
 
 **卸载确认**：标题用应用名；正文说明将卸载该用户下的应用，**不**删除任何分组里的存档目录。
 
@@ -221,19 +221,21 @@ rows = membership.exclusiveGroups.map { exclusive=true }
 **加入候选**（加入按钮；v1.1 起含集内组）：
 
 ```text
-targets = archiveList
-  .filterIsInstance<GroupCard>()
-  .map { JoinTargetCard(it.group, it.setId, it.group.userId) }
+order = joinCandidateOrder(archiveRoots, groupSetList 全部视为展开, groupList)
+        // ArchiveListProjector.deriveMembers + project，只取 GroupCard
+targets = order
+  .map { (groupId, setId) -> JoinTargetCard(groupsById[groupId], setId, group.userId) }
   .filter { it.userId == app.userId }
   .filter { !containsPackage(it.group, app.packageName) }
   .map { JoinTarget(it.group, it.setId, setId?.let(setNames[setId])) }
 ```
 
+- 不能直接取 `archiveList` 的 `GroupCard`：折叠的分组集在那里只有 `SetHeader`，集内组会从候选里消失。
 - 显示名：独立组 = 组名；集内组 = `集名 / 组名`（集名从 `SnapshotViewModel.groupSetList` 解析）。
-- `archiveList` 为空或尚未投影：候选为空，Toast「没有可加入的分组」。
+- 分组尚未加载：候选为空，Toast「没有可加入的分组」。
 - 已在该组（独占或共享）的组不进候选（避免 AlreadyHere 往返）。若该应用已在另一独占组，候选里的其它独占组仍列出；选中后 repository 返回 `Conflict`，再走移动。
 
-纯函数放 `GroupMembershipResolver.joinTargets(cards, pkg, userId, setNameOf)`，单测覆盖：userId、已是成员排除、集内组显示名前缀、archiveList 顺序。
+纯函数放 `GroupMembershipResolver.joinTargets(cards, pkg, userId, setNameOf)`，单测覆盖：userId、已是成员排除、集内组显示名前缀、archiveList 顺序。候选顺序 `joinCandidateOrder`（`AppsItemPopupMenu.kt`）由 `AppsListFilterTest` 覆盖折叠集。
 
 ### 加入
 

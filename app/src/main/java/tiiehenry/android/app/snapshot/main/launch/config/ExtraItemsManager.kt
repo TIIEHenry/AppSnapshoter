@@ -1,7 +1,6 @@
 package tiiehenry.android.app.snapshot.main.launch.config
 
 import android.content.Context
-import android.os.Environment
 import androidx.fragment.app.FragmentManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import tiiehenry.android.app.snapshot.config.AppConfig
@@ -77,14 +76,10 @@ class ExtraItemsManager(
      * 显示编辑 BottomSheet
      */
     private fun showEditBottomSheet(item: ExtraCompressItem?) {
-        // 获取应用数据目录作为根路径
-        val rootPath = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
-        
         val bottomSheet = ExtraItemEditBottomSheet.newInstance(
             item = item,
             packageName = packageName,
             userId = userId,
-            rootPath = rootPath
         )
         
         bottomSheet.setOnItemConfirmedListener { newItem ->

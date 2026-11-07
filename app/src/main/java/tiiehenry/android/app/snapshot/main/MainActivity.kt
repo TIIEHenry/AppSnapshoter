@@ -32,10 +32,10 @@ import androidx.navigation.fragment.NavHostFragment
 import androidx.navigation.navOptions
 import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.setupWithNavController
+import androidx.lifecycle.lifecycleScope
 import com.topjohnwu.superuser.Shell
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,7 +53,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var navController: NavController
-    private val scope = CoroutineScope(Dispatchers.Main + Job())
     private val providers = SnapshotApp.getInstance().getProviders()
 
     // 检查项的状态
@@ -112,11 +111,27 @@ class MainActivity : AppCompatActivity() {
         FloatingBottomNav.setup(this, binding.bottomNavigationContainer)
         applyToolbarStyle()
 
-        // 先检查权限，检查通过后再加载数据
-        if (savedInstanceState == null) {
-            showProviderCheckDialog()
-        } else {
+        // 先检查权限，检查通过后再加载数据。重建前没通过、或期间撤销了文件访问权限，都要重查
+        val passedBefore = savedInstanceState?.getBoolean(STATE_PROVIDER_CHECK_PASSED) == true
+        if (passedBefore && hasAllFilesAccess()) {
+            rootPermissionOk = true
+            allFilesAccessOk = true
             ensureAppsCatalogLoaded()
+        } else {
+            showProviderCheckDialog()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_PROVIDER_CHECK_PASSED, rootPermissionOk && allFilesAccessOk)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 从系统设置页授权后返回
+        if (filesAccessCheckState is CheckState.Failed && hasAllFilesAccess()) {
+            checkAllFilesAccess()
         }
     }
 
@@ -266,7 +281,7 @@ class MainActivity : AppCompatActivity() {
         val viewModel = SnapshotApp.getViewModel()
         if (viewModel.isAppsCatalogLoaded.value == true) return
         if (viewModel.isAppsLoading.value == true) return
-        scope.launch {
+        lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     providers.appManager
@@ -275,6 +290,8 @@ class MainActivity : AppCompatActivity() {
                 if (viewModel.isAppsCatalogLoaded.value != true) {
                     viewModel.loadData()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 providers.bindRootService()
             }
@@ -286,7 +303,7 @@ class MainActivity : AppCompatActivity() {
         checkAll()
 
         // 1秒后检查还没有成功才显示dialog
-        scope.launch {
+        lifecycleScope.launch {
             delay(1000)
             if (!rootPermissionOk || !allFilesAccessOk) {
                 // 还没完成，显示对话框
@@ -377,7 +394,7 @@ class MainActivity : AppCompatActivity() {
                 binding.progressRootPermission
             )
         }
-        scope.launch {
+        lifecycleScope.launch {
             try {
                 val isRoot = Shell.getShell().isRoot
                 if (isRoot) {
@@ -397,6 +414,8 @@ class MainActivity : AppCompatActivity() {
                                 binding.progressRootPermission
                             )
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         rootPermissionOk = false
                         val message = getString(R.string.provider_check_service_connect_failed, e.message)
@@ -424,6 +443,8 @@ class MainActivity : AppCompatActivity() {
                         )
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 rootPermissionOk = false
                 rootCheckState = CheckState.Failed(e.message)
@@ -449,14 +470,7 @@ class MainActivity : AppCompatActivity() {
                 binding.progressFileSystem
             )
         }
-        // API 30+ 才需要 MANAGE_EXTERNAL_STORAGE 权限
-        val hasAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            // API 30 以下默认已有存储权限
-            true
-        }
-        if (hasAccess) {
+        if (hasAllFilesAccess()) {
             allFilesAccessOk = true
             filesAccessCheckState = CheckState.Success
             dialogBinding?.let { binding ->
@@ -487,6 +501,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
         checkAllDone()
+    }
+
+    private fun hasAllFilesAccess(): Boolean {
+        // API 30+ 才需要 MANAGE_EXTERNAL_STORAGE 权限；以下默认已有存储权限
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
     }
 
     private fun checkAllDone() {
@@ -549,5 +568,9 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         checkDialog?.dismiss()
+    }
+
+    private companion object {
+        const val STATE_PROVIDER_CHECK_PASSED = "provider_check_passed"
     }
 }

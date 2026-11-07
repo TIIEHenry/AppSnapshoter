@@ -135,7 +135,6 @@ class RootArgvTest {
             "activity" to listOf(
                 RootArgv.amForceStop(0, pkg),
                 RootArgv.amStartLauncher(0, pkg),
-                RootArgv.amMoveTaskToFront(7),
             ),
             "appops" to listOf(RootArgv.appopsReset(0, pkg)),
         )

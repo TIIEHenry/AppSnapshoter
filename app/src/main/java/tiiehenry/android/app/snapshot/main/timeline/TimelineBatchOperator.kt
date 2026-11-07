@@ -393,7 +393,7 @@ class TimelineBatchOperator(
                 itemBinding.appIcon.setImageBitmap(archivedApp.appInfo.icon)
                 itemBinding.appLabel.text = archivedApp.appInfo.label
                 itemBinding.packageName.text = key.packageName
-                itemBinding.successInfo.text = key.groupId
+                itemBinding.successInfo.text = archivedApp.group.name
                 return itemBinding.root
             }
         }

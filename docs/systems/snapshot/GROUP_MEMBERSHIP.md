@@ -417,7 +417,7 @@ sequenceDiagram
 7. RestoreRecord：经 `RestoreRecordStore`（补 `remove`）读源 → 写目标 → 删源；失败只打日志
 8. `reloadGroupsLocked`；`endPackageOp`
 
-**幂等（重试）：**
+**幂等（重试）：**「完整」与「不可比较」的判定和不删源的条件见 AS-09.3、AS-09.4。
 
 | 重试时状态 | 行为 |
 |------------|------|

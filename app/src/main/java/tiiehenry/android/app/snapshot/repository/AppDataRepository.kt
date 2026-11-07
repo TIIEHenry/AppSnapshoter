@@ -1005,17 +1005,21 @@ class AppDataRepository private constructor() {
                             }
                         }
                         try {
-                            if (!fileSystem.exists(packageDir)) {
-                                fileSystem.mkdirs(packageDir)
+                            val dirError = prepareRegistrationDirectory(
+                                packageDir, fileSystem::fileType, fileSystem::mkdirs
+                            )
+                            if (dirError != null) {
+                                Log.w(TAG, "addAppsToGroup: $dirError")
+                                resultItems[packageName] = AddAppItemResult.Error(dirError)
+                                continue
                             }
                             val iconFile =
                                 Paths.get(group.path, "$packageName.png").absolutePathString()
                             AppIconUtils.loadAndSaveAppIcon(
-                                context,
                                 fileSystem,
                                 appManager,
                                 packageName,
-                                0,
+                                group.userId,
                                 iconFile
                             )
                             resultItems[packageName] = AddAppItemResult.Added

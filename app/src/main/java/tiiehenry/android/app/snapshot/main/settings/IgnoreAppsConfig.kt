@@ -83,6 +83,13 @@ object IgnoreAppsConfig {
         return cachedIgnoredKeys ?: emptyList()
     }
 
+    /** @return null 表示忽略列表读盘或解析失败，调用方自行决定放行还是全挡。 */
+    fun ignoredKeySetOrNull(): Set<String>? {
+        reloadUnlessLoaded()
+        if (!hasLoadedList()) return null
+        return cachedIgnoredKeys.orEmpty().toSet()
+    }
+
     /** @deprecated 使用 [getIgnoredAppKeys] */
     @Deprecated("Use getIgnoredAppKeys", ReplaceWith("getIgnoredAppKeys()"))
     fun getIgnoredPackageNames(): List<String> = getIgnoredAppKeys()

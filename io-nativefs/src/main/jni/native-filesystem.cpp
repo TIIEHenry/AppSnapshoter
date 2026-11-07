@@ -273,29 +273,3 @@ Java_nota_android_io_NativeFileSystem_calculateTreeSize(JNIEnv *env, jobject, js
     }
     return total_size;
 }
-
-extern "C" JNIEXPORT jint JNICALL
-Java_nota_android_io_NativeFileSystem_getUid(JNIEnv *env, jobject, jstring path) {
-    std::string path_utf8;
-    if (!JStringToStandardUtf8(env, path, &path_utf8)) {
-        return -1;
-    }
-    struct stat file_stat{};
-    if (stat(path_utf8.c_str(), &file_stat) == -1) {
-        return -1;
-    }
-    return (jint) file_stat.st_uid;
-}
-
-extern "C" JNIEXPORT jint JNICALL
-Java_nota_android_io_NativeFileSystem_getGid(JNIEnv *env, jobject, jstring path) {
-    std::string path_utf8;
-    if (!JStringToStandardUtf8(env, path, &path_utf8)) {
-        return -1;
-    }
-    struct stat file_stat{};
-    if (stat(path_utf8.c_str(), &file_stat) == -1) {
-        return -1;
-    }
-    return (jint) file_stat.st_gid;
-}

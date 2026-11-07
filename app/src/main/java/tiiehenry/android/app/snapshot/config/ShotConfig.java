@@ -28,7 +28,18 @@ public class ShotConfig {
      * 从 JSON 字符串解析配置（静态工厂方法）
      */
     public static ShotConfig fromJson(String jsonString) {
-        return JSON.parseObject(jsonString, ShotConfig.class);
+        ShotConfig config = JSON.parseObject(jsonString, ShotConfig.class);
+        if (config == null) {
+            return null;
+        }
+        // 显式 null 与缺省字段同义，回到字段默认值
+        if (config.items == null) {
+            config.items = new HashSet<>(CompressItems.getAll());
+        }
+        if (config.versionRetention == null) {
+            config.versionRetention = new VersionRetentionConfig();
+        }
+        return config;
     }
 
     /**

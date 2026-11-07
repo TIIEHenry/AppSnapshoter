@@ -1,21 +1,31 @@
 package tiiehenry.android.app.snapshot.main.launch.groupsort
 
 import android.view.LayoutInflater
-import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
-import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import tiiehenry.android.app.snapshot.databinding.ItemSortGroupBinding
 
+/** 持有与弹窗同一份行状态；拖拽中不能走 ListAdapter 的异步 diff。 */
 class GroupSortAdapter(
-    private val onItemMove: (Int, Int) -> Unit,
     private val onToggleExpand: (Int) -> Unit,
-) : ListAdapter<SortableItem, GroupSortAdapter.ViewHolder>(ItemDiffCallback()) {
+) : RecyclerView.Adapter<GroupSortAdapter.ViewHolder>() {
 
-    fun onItemMove(fromPosition: Int, toPosition: Int) {
-        onItemMove.invoke(fromPosition, toPosition)
+    var items: List<SortableItem> = emptyList()
+        private set
+
+    fun submit(newItems: List<SortableItem>) {
+        val old = items
+        items = newItems
+        DiffUtil.calculateDiff(ItemDiffCallback(old, newItems)).dispatchUpdatesTo(this)
     }
+
+    fun submitMove(newItems: List<SortableItem>, from: Int, to: Int) {
+        items = newItems
+        notifyItemMoved(from, to)
+    }
+
+    override fun getItemCount(): Int = items.size
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val binding = ItemSortGroupBinding.inflate(
@@ -27,7 +37,7 @@ class GroupSortAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        holder.bind(getItem(position), onToggleExpand)
+        holder.bind(items[position], onToggleExpand)
     }
 
     class ViewHolder(
@@ -71,8 +81,16 @@ class GroupSortAdapter(
         }
     }
 
-    class ItemDiffCallback : DiffUtil.ItemCallback<SortableItem>() {
-        override fun areItemsTheSame(oldItem: SortableItem, newItem: SortableItem): Boolean {
+    private class ItemDiffCallback(
+        private val old: List<SortableItem>,
+        private val new: List<SortableItem>,
+    ) : DiffUtil.Callback() {
+        override fun getOldListSize(): Int = old.size
+        override fun getNewListSize(): Int = new.size
+
+        override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+            val oldItem = old[oldItemPosition]
+            val newItem = new[newItemPosition]
             return when {
                 oldItem is SortableItem.Root && newItem is SortableItem.Root ->
                     oldItem.root == newItem.root
@@ -82,8 +100,7 @@ class GroupSortAdapter(
             }
         }
 
-        override fun areContentsTheSame(oldItem: SortableItem, newItem: SortableItem): Boolean {
-            return oldItem == newItem
-        }
+        override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+            old[oldItemPosition] == new[newItemPosition]
     }
 }

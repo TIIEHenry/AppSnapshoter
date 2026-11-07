@@ -63,6 +63,8 @@ AppSnapshoter 使用 MMKV 作为唯一的配置持久化机制，辅以文件系
 | `ActionConfigManager` | `app/.../config/ActionConfigManager.kt` | 快照后动作 UI |
 | `VersionRetentionManager` | `app/.../config/VersionRetentionManager.kt` | 版本保留策略 UI |
 
+分组配置弹窗拿到的是 `group.config` 活引用，应用配置弹窗拿到的是 `AppConfigManager` 缓存里的 `AppConfig`。各管理器只在加载时读这些对象，控件监听不写回；点保存时弹窗才经 `getCompressItems()`、`saveToActionConfig()`、`saveToConfig()` 等把界面状态写入并落盘。不点保存关闭弹窗，内存和磁盘都保持打开前的值（[r08-3](../../../dev/reviews/2026-11-06-project/r08-launch-batch.md)）。
+
 ## 排除规则
 
 **文件**：`app/.../config/ExcludePatternsManager.kt`

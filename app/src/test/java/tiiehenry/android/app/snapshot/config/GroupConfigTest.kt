@@ -257,6 +257,78 @@ class GroupConfigTest : ConfigJvmTest() {
         assertEquals("exclusive", missing.membershipMode)
     }
 
+    @Test
+    fun `explicit null nested fields read back as their defaults`() {
+        val group = GroupConfigData.fromJson("""{"sortConfig":{"sortType":3,"sortOrder":null}}""")
+        assertEquals(SortConfig.SORT_TYPE_CUSTOM, group.sortConfig.sortType)
+        assertNotNull(group.sortConfig.sortOrder)
+        assertTrue(group.sortConfig.sortOrder.isEmpty())
+
+        val shot = ShotConfig.fromJson("""{"items":null,"versionRetention":null}""")
+        assertEquals(CompressItems.all, shot.items)
+        assertNotNull(shot.versionRetention)
+
+        val extra = ExtraItemsConfig.fromJson("""{"items":[{"name":null,"path":null},null]}""")
+        val items = extra.items
+        assertEquals(1, items.size)
+        assertEquals("", items.single().name)
+        assertEquals("", items.single().path)
+    }
+
+    @Test
+    fun `saveShotOptions from a stale instance keeps the group json written by the current one`() {
+        val dir = temporaryFolder.newFolder("stale-shot")
+        writeGroupFiles(dir, TARGET_ITEMS, TARGET_EXCLUDES, TARGET_ACTION, TARGET_GROUP)
+        val stale = groupAt(dir, "stale")
+        val current = groupAt(dir, "current")
+
+        current.groupConfigData.name = "Renamed"
+        current.groupConfigData.userId = 10
+        current.groupConfigData.membershipMode = "exclusive"
+        current.save()
+
+        stale.shotConfig.items = mutableSetOf("apk", "obb")
+        stale.saveShotOptions()
+
+        val group = GroupConfigData.fromJson(File(dir, ConfigFiles.GROUP_CONFIG_FILE).readText())
+        assertEquals("Renamed", group.name)
+        assertEquals(10, group.userId)
+        assertEquals("exclusive", group.membershipMode)
+        val shot = ShotConfig.fromJson(File(dir, ConfigFiles.SHOT_CONFIG_FILE).readText())
+        assertEquals(setOf("apk", "obb"), shot.items)
+    }
+
+    @Test
+    fun `lock list changes write only group json`() {
+        val dir = temporaryFolder.newFolder("lock-only")
+        writeGroupFiles(dir, TARGET_ITEMS, TARGET_EXCLUDES, TARGET_ACTION, TARGET_GROUP)
+        val stale = groupAt(dir, "stale")
+        val current = groupAt(dir, "current")
+        current.shotConfig.items = mutableSetOf("media")
+        current.saveShotOptions()
+        val shotBefore = File(dir, ConfigFiles.SHOT_CONFIG_FILE).readBytes()
+
+        stale.addToLockedList("com.added.app")
+        stale.removeFromLockedList("com.target.app")
+
+        assertTrue(File(dir, ConfigFiles.SHOT_CONFIG_FILE).readBytes().contentEquals(shotBefore))
+        val group = GroupConfigData.fromJson(File(dir, ConfigFiles.GROUP_CONFIG_FILE).readText())
+        assertEquals(listOf("com.added.app"), group.lockedList)
+    }
+
+    @Test
+    fun `saveShotOptions and saveGroupData refuse to write after a read failure`() {
+        val dir = temporaryFolder.newFolder("split-unreadable")
+        writeGroupFiles(dir, "{", TARGET_EXCLUDES, TARGET_ACTION, TARGET_GROUP)
+        val before = snapshotFiles(dir, GROUP_CONFIG_FILE_NAMES)
+        val config = groupAt(dir)
+
+        assertThrows(IllegalStateException::class.java) { config.saveShotOptions() }
+        assertThrows(IllegalStateException::class.java) { config.saveGroupData() }
+
+        assertSnapshot(dir, before)
+    }
+
     private fun groupAt(dir: File, id: String = "group"): GroupConfig {
         val prefs = MemoryConfigPrefs()
         prefs.encode(GroupConfig.KEY_ROOT_PATH, dir.absolutePath)

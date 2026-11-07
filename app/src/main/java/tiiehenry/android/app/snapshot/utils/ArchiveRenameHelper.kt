@@ -3,6 +3,8 @@ package tiiehenry.android.app.snapshot.utils
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import tiiehenry.android.app.snapshot.archive.SharedApks
+import tiiehenry.android.app.snapshot.instance.InstancePaths
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
 import java.io.File
@@ -181,17 +183,17 @@ object ArchiveRenameHelper {
         }
 
     /**
-     * 验证存档名称是否有效
-     * @param name 存档名称
-     * @return 名称是否有效
+     * 验证存档名称是否有效。包目录里的 `apks`、`instances` 和以 `.` 开头的临时目录
+     * 不是快照，改成这些名字后存档会从列表消失。
      */
-    private fun isValidArchiveName(name: String): Boolean {
+    internal fun isValidArchiveName(name: String): Boolean {
         return name.isNotBlank() &&
-                name.trim().length > 0 &&
+                name == name.trim() &&
+                !name.startsWith(".") &&
                 !name.contains("/") &&
                 !name.contains("\\") &&
-                name != "." &&
-                name != ".."
+                name != SharedApks.DIR_NAME &&
+                name != InstancePaths.ROOT_DIR
     }
 
 }

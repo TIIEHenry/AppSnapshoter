@@ -19,10 +19,10 @@ import tiiehenry.android.app.snapshot.databinding.BottomSheetGroupSortBinding
 import tiiehenry.android.app.snapshot.group.ArchiveRoot
 import tiiehenry.android.app.snapshot.repository.ArchiveListProjector
 import tiiehenry.android.app.snapshot.repository.GroupSetMembership
-import java.util.Collections
 
 /**
  * 两级排序：顶层只重排 [archiveRoots]；展开集后只重排该集 basename [groupOrder]。
+ * 有展开的分组集时顶层不可拖动（见 [GroupSortList]）。
  * 禁止写 [GlobalConfig.groups] 为可见 ID。
  */
 class GroupSortBottomSheet : BottomSheetDialogFragment() {
@@ -33,7 +33,6 @@ class GroupSortBottomSheet : BottomSheetDialogFragment() {
         SingletonViewModelFactory(SnapshotApp.getViewModel())
     }
     private lateinit var adapter: GroupSortAdapter
-    private val items = mutableListOf<SortableItem>()
     /** 集内顺序暂存：展开后拖动写入，折叠后仍保留直至保存 */
     private val pendingMemberOrders = mutableMapOf<String, List<String>>()
     private var onSortSavedListener: (() -> Unit)? = null
@@ -75,20 +74,26 @@ class GroupSortBottomSheet : BottomSheetDialogFragment() {
 
     private fun setupRecyclerView() {
         binding.rvGroups.layoutManager = LinearLayoutManager(requireContext())
-        adapter = GroupSortAdapter(
-            onItemMove = { from, to ->
-                Collections.swap(items, from, to)
-                adapter.notifyItemMoved(from, to)
-                captureMemberOrderAfterMove(from, to)
-            },
-            onToggleExpand = { position -> toggleExpand(position) },
-        )
+        adapter = GroupSortAdapter(onToggleExpand = { position -> toggleExpand(position) })
         binding.rvGroups.adapter = adapter
 
         val itemTouchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
             ItemTouchHelper.UP or ItemTouchHelper.DOWN,
             0,
         ) {
+            override fun getDragDirs(
+                recyclerView: RecyclerView,
+                viewHolder: RecyclerView.ViewHolder,
+            ): Int {
+                val position = viewHolder.bindingAdapterPosition
+                if (position == RecyclerView.NO_POSITION) return 0
+                return if (GroupSortList.canDrag(adapter.items, position)) {
+                    super.getDragDirs(recyclerView, viewHolder)
+                } else {
+                    0
+                }
+            }
+
             override fun onMove(
                 recyclerView: RecyclerView,
                 viewHolder: RecyclerView.ViewHolder,
@@ -97,8 +102,12 @@ class GroupSortBottomSheet : BottomSheetDialogFragment() {
                 val from = viewHolder.bindingAdapterPosition
                 val to = target.bindingAdapterPosition
                 if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION) return false
-                if (!canSwap(from, to)) return false
-                adapter.onItemMove(from, to)
+                if (!GroupSortList.canMove(adapter.items, from, to)) return false
+                val moved = GroupSortList.move(adapter.items, from, to)
+                adapter.submitMove(moved, from, to)
+                (moved[to] as? SortableItem.Member)?.let { member ->
+                    pendingMemberOrders[member.setId] = GroupSortList.memberOrder(moved, member.setId)
+                }
                 return true
             }
 
@@ -110,7 +119,7 @@ class GroupSortBottomSheet : BottomSheetDialogFragment() {
                 val from = current.bindingAdapterPosition
                 val to = target.bindingAdapterPosition
                 if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION) return false
-                return canSwap(from, to)
+                return GroupSortList.canMove(adapter.items, from, to)
             }
 
             override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {}
@@ -120,29 +129,10 @@ class GroupSortBottomSheet : BottomSheetDialogFragment() {
         itemTouchHelper.attachToRecyclerView(binding.rvGroups)
     }
 
-    private fun captureMemberOrderAfterMove(from: Int, to: Int) {
-        val moved = items.getOrNull(to) as? SortableItem.Member
-            ?: items.getOrNull(from) as? SortableItem.Member
-            ?: return
-        pendingMemberOrders[moved.setId] = items.mapNotNull { row ->
-            (row as? SortableItem.Member)?.takeIf { it.setId == moved.setId }?.basename
-        }
-    }
-
-    private fun canSwap(from: Int, to: Int): Boolean {
-        val a = items.getOrNull(from) ?: return false
-        val b = items.getOrNull(to) ?: return false
-        return when {
-            a is SortableItem.Root && b is SortableItem.Root -> true
-            a is SortableItem.Member && b is SortableItem.Member && a.setId == b.setId -> true
-            else -> false
-        }
-    }
-
     private fun loadItems() {
         val groupsById = snapshotViewModel.groupList.value.orEmpty().associateBy { it.id }
         val setsById = snapshotViewModel.groupSetList.value.orEmpty().associateBy { it.id }
-        items.clear()
+        val items = mutableListOf<SortableItem>()
         for (root in GlobalConfig.archiveRoots) {
             when (root) {
                 is ArchiveRoot.Set -> {
@@ -164,19 +154,17 @@ class GroupSortBottomSheet : BottomSheetDialogFragment() {
                 }
             }
         }
-        adapter.submitList(items.toList())
+        adapter.submit(items)
     }
 
     private fun toggleExpand(position: Int) {
+        val items = adapter.items
         val item = items.getOrNull(position) as? SortableItem.Root ?: return
         if (!item.expandable || item.root !is ArchiveRoot.Set) return
         val setId = item.root.setId
         if (item.expanded) {
-            pendingMemberOrders[setId] = items.mapNotNull { row ->
-                (row as? SortableItem.Member)?.takeIf { it.setId == setId }?.basename
-            }
-            items.removeAll { it is SortableItem.Member && it.setId == setId }
-            items[position] = item.copy(expanded = false)
+            pendingMemberOrders[setId] = GroupSortList.memberOrder(items, setId)
+            adapter.submit(GroupSortList.collapse(items, setId))
         } else {
             val set = snapshotViewModel.resolveGroupSet(setId) ?: return
             val members = snapshotViewModel.groupList.value.orEmpty().filter {
@@ -194,20 +182,16 @@ class GroupSortBottomSheet : BottomSheetDialogFragment() {
                     label = group.name,
                 )
             }
-            items[position] = item.copy(expanded = true)
-            items.addAll(position + 1, memberRows)
+            adapter.submit(GroupSortList.expand(items, setId, memberRows))
         }
-        adapter.submitList(items.toList())
     }
 
     private fun saveSortOrder() {
-        // Capture currently expanded member orders
+        val items = adapter.items
         for (setId in items.mapNotNull { (it as? SortableItem.Member)?.setId }.toSet()) {
-            pendingMemberOrders[setId] = items.mapNotNull { row ->
-                (row as? SortableItem.Member)?.takeIf { it.setId == setId }?.basename
-            }
+            pendingMemberOrders[setId] = GroupSortList.memberOrder(items, setId)
         }
-        val roots = items.mapNotNull { (it as? SortableItem.Root)?.root }
+        val roots = GroupSortList.roots(items)
         val memberOrders = pendingMemberOrders.toMap()
         snapshotViewModel.saveArchiveRootsOrder(roots) {
             for ((setId, basenames) in memberOrders) {

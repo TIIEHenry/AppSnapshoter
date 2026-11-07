@@ -58,7 +58,8 @@ summary: "快照与配置文件布局、group.json 格式、MMKV 本机状态和
 
 - 一次快照是包目录下名为 `yyyyMMdd_HHmmss_SSS` 的子目录
 - 目录里有 `meta-info.json`、`permissions.json`，以及按压缩项命名的描述文件（`.json`）和压缩包（`.tar.zst`）；APK 项的压缩包放在包目录的 `apks/` 下共用
-- 制作中的快照先写在 `.snapshot-{uuid}.pending/`，清单先写成 `meta-info.pending.json`，提交时改名
+- 制作中的快照先写在 `.snapshot-{uuid}.pending/`，清单先写成 `meta-info.pending.json`，提交时改名。需要新打包的 APK 先写在其中的 `.apk-staging/`，写清单前才移进 `apks/{versionCode}/`
+- 快照不能重命名为 `apks`、`instances`、以 `.` 开头或带首尾空白的名字
 
 ## group.json 格式
 
@@ -87,7 +88,7 @@ summary: "快照与配置文件布局、group.json 格式、MMKV 本机状态和
 | `ActionConfig` | `action.json`，位置同上 | 快照后动作 |
 | `ExtraItemsConfig` | 只在应用配置目录，`extra.json` | 额外压缩目录列表 |
 
-`GroupConfig` 按分组的 `rootPath` 读写前三份文件；`AppConfigManager` 只做内存缓存，应用配置写在快照根下 `app_configs/`。文件名常量在 `ConfigFiles.java`。这些文件在共享存储上，随 Syncthing 同步，也可能被其他应用改写，读取时按不可信输入处理（见 [安全策略](security.md)）。
+`GroupConfig` 按分组的 `rootPath` 读写前三份文件和 `group.json`：分组配置弹窗只经 `saveShotOptions()` 写前三份，锁定和排序只经 `saveGroupData()` 写 `group.json`，避免旧实例回退另一份文件。字段显式写 `null` 与缺省同义，读回字段默认值；`AppConfigManager` 只做内存缓存，应用配置写在快照根下 `app_configs/`。文件名常量在 `ConfigFiles.java`。这些文件在共享存储上，随 Syncthing 同步，也可能被其他应用改写，读取时按不可信输入处理（见 [安全策略](security.md)）。
 
 ## MMKV 存储
 
@@ -97,7 +98,7 @@ MMKV 只存本机状态，位于 `{filesDir}/mmkv/`（应用私有目录），�
 |---|---|---|
 | 默认实例 | `GlobalConfig`、`AppSuspendTracker` | 见下表；另有 `pending_unsuspend_packages`（恢复时挂起、尚待解除的应用） |
 | `group:{groupId}` | `GroupConfig` | `rootPath` |
-| `groupset:{setId}` | `GroupSetConfig` | `rootPath`、`isCollapsed`、`accentColor` |
+| `groupset:{setId}` | `GroupSetConfig` | `rootPath`、`isCollapsed`、`accentColor`（读到 `groupset.json` 时以文件为准刷新，文件缺省或非法则删键回到默认色） |
 | `external_instance_access` | `ExternalAccessStore` | `state`：对外服务开关、同意名单、MCP 令牌哈希等（JSON 字符串，见 [固定实例](../../systems/snapshot/INSTANCE.md)） |
 
 ### 默认实例（GlobalConfig）
@@ -110,7 +111,7 @@ MMKV 只存本机状态，位于 `{filesDir}/mmkv/`（应用私有目录），�
 | `timeline_custom_start` | `Long` | 自定义起始时间戳（毫秒） |
 | `timeline_custom_end` | `Long` | 自定义结束时间戳（毫秒） |
 
-`archive_roots` **仅键不存在**时由 `groups` 迁成全 `g:`；已写出的空串不得再 flatten。
+`archive_roots` **仅键不存在**时由 `groups` 迁成全 `g:`；已写出的空串不得再 flatten。两者都用无转义逗号拼接，ID 不得为空白或含逗号（`ArchiveRoot.isValidId`，构造和写 `groups` 时校验）。
 
 **文件**：`app/.../config/GlobalConfig.kt`
 

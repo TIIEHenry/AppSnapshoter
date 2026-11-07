@@ -10,11 +10,13 @@ import tiiehenry.android.app.snapshot.databinding.IncludeActionConfigBinding
 /**
  * 动作配置管理器
  * 管理自动存档和打包算法的 UI 和配置
+ *
+ * [actionConfig] 是调用方的活引用，只在 [loadConfig] 读取；控件改动只在 [saveToActionConfig] 写回。
  */
 class ActionConfigManager(
     private val binding: IncludeActionConfigBinding,
     private val context: Context,
-    private var actionConfig: ActionConfig,
+    private val actionConfig: ActionConfig,
     private val showEnabledSwitch: Boolean = true
 ) {
     private var algorithmChips = mutableMapOf<String, Chip>()
@@ -45,21 +47,9 @@ class ActionConfigManager(
             updateViewsEnabled(isChecked)
         }
 
-        binding.cbAutoSnapshot.setOnCheckedChangeListener { _, isChecked ->
-            // 当自动存档选项改变时的处理
-            actionConfig.isAutoSnapshot = isChecked
-        }
-        
-        binding.cbUninstallArchived.setOnCheckedChangeListener { _, isChecked ->
-            // 当卸载已归档版本选项改变时的处理
-            actionConfig.isUninstallArchived = isChecked
-        }
-
-        binding.sliderCompressLevel.addOnChangeListener { slider, value, fromUser ->
+        binding.sliderCompressLevel.addOnChangeListener { _, value, fromUser ->
             if (fromUser) {
-                val level = value.toInt()
-                actionConfig.setCompressLevel(level)
-                updateCompressLevelLabel(level)
+                updateCompressLevelLabel(value.toInt())
             }
         }
     }

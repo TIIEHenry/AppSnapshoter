@@ -14,15 +14,17 @@
 
 ### 2. Root 操作安全隔离
 
-Root 权限是双刃剑。设计上：
-- UI 层**永远不直接接触** Root 内部逻辑
-- Root 操作通过 AIDL 接口暴露，仅包含预定义方法，无任意命令执行
+Root 权限是双刃剑。设计目标：
+- 界面代码不直接执行 Root 命令，只经 `Providers` 进入 Root 服务
+- Root 服务只暴露预定义方法，不提供任意命令执行
 - 双 Root 服务分离：主服务（业务逻辑）和文件 I/O 服务（libsu-nio）
 - Handler 模式隔离各领域（应用管理、权限、SSAID、文件系统）
 
+这些是目标，不是对现状的陈述。现状，包括 app 进程的 libsu 主 shell、`callTarCli` 尚无 argv 白名单、模块边界尚无机械检查和对外控制面，见 [安全策略](docs/architecture/cross-cutting/security.md)。
+
 ### 3. 配置简单，存储透明
 
-- MMKV 作为唯一配置持久化（快、简单、可靠）
+- MMKV 只存本机状态（快、简单、可靠）；需要随快照同步的配置（分组的快照项、排除、动作，以及应用配置）用快照目录里的 JSON 文件，布局见 [存储策略](docs/architecture/cross-cutting/storage.md)。取舍见 [配置持久化分工](docs/decisions/config-persistence-split.md)
 - 快照文件平铺在文件系统上，用户可直接访问和同步
 - 不使用数据库（SQLite/Room），快照元数据从文件系统直接读取
 - 支持 Syncthing 透明同步，无需额外适配
@@ -42,8 +44,9 @@ Root 权限是双刃剑。设计上：
 
 ### 混合 AIDL/纯接口
 
-- 异步+回调场景（压缩进度）用 AIDL
-- 同步查询场景（应用列表）用纯 Java 接口（进程内执行，避免 IPC 开销）
+- 需要进入 Root 进程的调用走 AIDL（`ISnapShotRootService`）和 libsu-nio 的 `FileSystemManager`
+- 应用列表、文件系统等用纯 Java 接口，进程内执行，实现再经上面两个 binder 进入 Root 进程
+- 压缩器接口（`IFileCompressor`、`ICompressCallback`、`ITaskHandler`）定义成 AIDL 类型，但压缩器在 app 进程构造、直接调用，`start()` 同步阻塞；现状见 [Root 服务架构](docs/architecture/root-service.md)，为什么仍沿用 AIDL 类型见 [进程内压缩沿用 AIDL 类型](docs/decisions/in-process-compressor-aidl-types.md)
 
 ### 内嵌 GNU tar 和 zstd-jni
 

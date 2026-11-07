@@ -2,12 +2,13 @@ package tiiehenry.android.app.snapshot.main.launch.config.fragments
 
 import android.app.Dialog
 import android.os.Bundle
-import android.os.Environment
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.PopupMenu
 import androidx.core.view.isVisible
+import com.google.android.material.R as MaterialR
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.chip.Chip
@@ -29,7 +30,6 @@ class ExtraItemEditBottomSheet : BottomSheetDialogFragment() {
     private var excludePatterns: MutableList<String> = mutableListOf()
     private var packageName: String = ""
     private var userId: Int = 0
-    private var rootPath: String = ""
     private var isEditMode: Boolean = false
     private var originalEnabled: Boolean = true
 
@@ -41,22 +41,19 @@ class ExtraItemEditBottomSheet : BottomSheetDialogFragment() {
         private const val ARG_EXCLUDES = "excludes"
         private const val ARG_PACKAGE_NAME = "package_name"
         private const val ARG_USER_ID = "user_id"
-        private const val ARG_ROOT_PATH = "root_path"
         private const val ARG_EDIT_MODE = "edit_mode"
         private const val ARG_ENABLED = "enabled"
 
         /**
          * 创建编辑额外项目实例
          * @param item 要编辑的额外项目（新建时传 null）
-         * @param packageName 应用包名（用于文件选择器的 AppInfo 风格根路径）
-         * @param userId 用户 ID（用于文件选择器的 AppInfo 风格根路径）
-         * @param rootPath 根路径，用于文件选择器
+         * @param packageName 应用包名（决定文件选择器可浏览的应用私有目录）
+         * @param userId 分组用户 ID（决定共享存储与私有目录的用户）
          */
         fun newInstance(
             item: ExtraCompressItem? = null,
             packageName: String = "",
             userId: Int = 0,
-            rootPath: String = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
         ): ExtraItemEditBottomSheet {
             return ExtraItemEditBottomSheet().apply {
                 arguments = Bundle().apply {
@@ -71,7 +68,6 @@ class ExtraItemEditBottomSheet : BottomSheetDialogFragment() {
                     }
                     putString(ARG_PACKAGE_NAME, packageName)
                     putInt(ARG_USER_ID, userId)
-                    putString(ARG_ROOT_PATH, rootPath)
                 }
             }
         }
@@ -85,7 +81,6 @@ class ExtraItemEditBottomSheet : BottomSheetDialogFragment() {
             excludePatterns = it.getStringArrayList(ARG_EXCLUDES)?.toMutableList() ?: mutableListOf()
             packageName = it.getString(ARG_PACKAGE_NAME, "")
             userId = it.getInt(ARG_USER_ID, 0)
-            rootPath = it.getString(ARG_ROOT_PATH, "")
             isEditMode = it.getBoolean(ARG_EDIT_MODE, false)
             originalEnabled = it.getBoolean(ARG_ENABLED, true)
         }
@@ -144,28 +139,48 @@ class ExtraItemEditBottomSheet : BottomSheetDialogFragment() {
     }
 
     /**
-     * 显示文件选择器
+     * 先选浏览根（共享存储 / 本应用私有目录），再打开文件选择器
      */
     private fun showFilePicker() {
-        val browseRootPath = rootPath.ifEmpty {
-            "/data/user/$userId/$packageName"
+        val roots = extraItemBrowseRoots(packageName)
+        if (roots.size == 1) {
+            openFilePicker(roots.first().path(userId, packageName))
+            return
         }
+        val anchor = binding.tilPath.findViewById<View>(MaterialR.id.text_input_end_icon)
+            ?: binding.tilPath
+        PopupMenu(requireContext(), anchor).apply {
+            roots.forEachIndexed { index, root ->
+                menu.add(0, index, index, getString(browseRootLabel(root)))
+            }
+            setOnMenuItemClickListener { item ->
+                openFilePicker(roots[item.itemId].path(userId, packageName))
+                true
+            }
+            show()
+        }
+    }
+
+    private fun browseRootLabel(root: ExtraItemBrowseRoot): Int = when (root) {
+        ExtraItemBrowseRoot.SHARED_STORAGE -> R.string.extra_item_browse_shared_storage
+        ExtraItemBrowseRoot.APP_DATA -> R.string.archive_data_type_user
+        ExtraItemBrowseRoot.APP_DE_DATA -> R.string.archive_data_type_user_de
+    }
+
+    private fun openFilePicker(browseRootPath: String) {
         val filePicker = FilePickerBottomSheet.newInstance(
             rootPath = browseRootPath
         )
 
         filePicker.setOnFilesSelectedListener { selectedFiles ->
-            if (selectedFiles.isNotEmpty()) {
-                // 取第一个选中的文件/目录的完整路径
-                val selectedPath = "$browseRootPath/${selectedFiles.first()}"
-                binding.etPath.setText(selectedPath)
+            val views = _binding ?: return@setOnFilesSelectedListener
+            val first = selectedFiles.firstOrNull() ?: return@setOnFilesSelectedListener
+            val selectedPath = filePickerResolve(browseRootPath, first)
+            views.etPath.setText(selectedPath)
 
-                // 如果名称为空，则自动填入文件名
-                if (binding.etName.text.toString().trim().isEmpty()) {
-                    val fileName =
-                        selectedFiles.first().substringAfterLast('/').substringAfterLast('\\')
-                    binding.etName.setText(fileName)
-                }
+            // 如果名称为空，则自动填入文件名
+            if (views.etName.text.toString().trim().isEmpty()) {
+                views.etName.setText(selectedPath.substringAfterLast('/'))
             }
         }
 
@@ -178,7 +193,7 @@ class ExtraItemEditBottomSheet : BottomSheetDialogFragment() {
     private fun showAddExcludeDialog() {
         val bottomSheet = ExtraExcludePatternBottomSheet.newInstance(
             excludePatterns = excludePatterns,
-            rootPath = binding.etPath.text.toString(),
+            rootPath = binding.etPath.text.toString().trim(),
             packageName = packageName,
             userId = userId
         )
@@ -260,6 +275,29 @@ class ExtraItemEditBottomSheet : BottomSheetDialogFragment() {
         _binding = null
     }
 }
+
+/**
+ * 文件选择器可浏览的根。只取 `docs/decisions/extra-item-restore-target.md` 允许域里的三处：
+ * 分组用户的共享存储、本应用的 `user` 与 `user_de` 私有目录。根内哪些子路径可保存由该决策的校验函数决定。
+ */
+internal enum class ExtraItemBrowseRoot {
+    SHARED_STORAGE,
+    APP_DATA,
+    APP_DE_DATA;
+
+    fun path(userId: Int, packageName: String): String = when (this) {
+        SHARED_STORAGE -> "/storage/emulated/$userId"
+        APP_DATA -> "/data/user/$userId/$packageName"
+        APP_DE_DATA -> "/data/user_de/$userId/$packageName"
+    }
+}
+
+internal fun extraItemBrowseRoots(packageName: String): List<ExtraItemBrowseRoot> =
+    if (packageName.isBlank()) {
+        listOf(ExtraItemBrowseRoot.SHARED_STORAGE)
+    } else {
+        ExtraItemBrowseRoot.entries
+    }
 
 internal fun confirmedExtraCompressItem(
     name: String,

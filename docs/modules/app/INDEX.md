@@ -67,7 +67,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | `main.launch.app` | `AppConfigFragment` | 应用配置 BottomSheet |
 | `main.launch.config` | `ActionConfigManager`, `ExcludePatternsManager`, `ExtraItemsManager`, `ShotOptionsManager`, `VersionRetentionManager` | 配置管理器集合 |
 | `main.launch.config.fragments` | `ExcludePatternBottomSheet`, `ExtraExcludePatternBottomSheet`, `ExtraItemEditBottomSheet`, `FilePickerBottomSheet` | 配置编辑 BottomSheet |
-| `main.launch.group` | `GroupConfigFragment`, `GroupSettingFragment`, `PackageStatus` | 分组设置 |
+| `main.launch.group` | `GroupConfigFragment`, `GroupSettingFragment`, `PackageStatus`, `PendingUserSelection` | 分组设置；`PendingUserSelection` 让异步用户列表和目录导入的 userId 谁后到都选中同一用户 |
 | `main.launch.groupsort` | `GroupSortBottomSheet`, `GroupSortAdapter` | 拖拽排序分组 |
 | `main.launch.makearchive` | `SnapshotCreator`, `SuccessSnapshotInfo` | 快照创建编排 |
 | `main.launch.makearchive.progress` | `AbstractProgressDialog`, `GroupItemsProgressDialog`, `ItemProgressDialog` | 进度对话框 |
@@ -78,8 +78,8 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | 类 | 职责 |
 |---|------|
 | `AppsFragment`, `BaseAppsFragment` | 应用列表 Fragment；长按 `AppsItemPopupMenu` 见 [应用 Tab Item 长按 Popup](../../systems/snapshot/APPS_TAB_ITEM_POPUP.md) |
-| `AppsAdapter`, `AppsListComponent`, `AppsItemPopupMenu`, `AppsPopupGroupAdapter` | 列表与 popup；`groupList` 变化重跑 membership 筛选 |
-| `AppsViewModel` | 多维过滤 ViewModel（搜索、类型、标签、用户 ID） |
+| `AppsAdapter`, `AppsListComponent`, `AppsItemPopupMenu`, `AppsPopupGroupAdapter` | 列表与 popup；`groupList` 变化重跑 membership 筛选并重建标签 Chip（保留仍存在的选中）；`IgnoredAppsMode` 决定是否隐藏忽略的应用，`onResume` 发现忽略列表变了就重绑 |
+| `AppsViewModel` | 多维过滤 ViewModel（搜索、类型、标签、用户 ID）；过滤在 `Dispatchers.Default` 算，视图重建时搜索词与系统/用户筛选从这里回填 |
 
 ### `main.selectapp` — 应用选择
 | 类 | 职责 |
@@ -95,6 +95,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | `TimelineRepository` | 数据查询，从 groupList 内存过滤 |
 | `TimelineModels` | 数据模型（TimelineEntry、TimeRange、TimePreset） |
 | `TimelineGrouping` | 时间段分组逻辑 |
+| `TimelineDateFormats` | 按界面语言取日期格式 |
 | `TimelineBatchOperator` | 批量恢复/删除/导出 |
 | `TimelineHeatmapView` | 热力图自定义 View |
 | `TimelineStickyHeaderDecoration` | RecyclerView 粘性头部 |
@@ -105,7 +106,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | 类 | 职责 |
 |---|------|
 | `SettingsActivity`, `SettingsAdapter` | 设置界面（独立 Activity，竖屏锁定，顶栏 + RecyclerView） |
-| `IgnoreAppsFragment`, `IgnoreAppsConfig` | 忽略应用管理 |
+| `IgnoreAppsFragment`, `IgnoreAppsConfig` | 忽略应用管理；应用 Tab 与向分组添加应用的选择页隐藏被忽略的应用（忽略列表读不到时照常显示）；忽略页观察应用目录，未加载时触发 `loadApps()` |
 | `AboutActivity` | 关于页（竖屏 Activity） |
 | `OpenSourceActivity` | 引用开源 |
 
@@ -118,7 +119,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | 类 | 职责 |
 |---|------|
 | `SnapShotGlideModule` | Glide 模块注册 |
-| `AppInfoDataFetcher`, `AppInfoModelLoader` | 应用图标加载器 |
+| `AppInfoDataFetcher`, `AppInfoModelLoader` | 应用图标加载器；缓存键为包名、userId、versionCode 与分组图标路径，取不到真实图标时加载失败、由请求的 `error` 显示默认图标，不把默认图标写进缓存 |
 
 ### `ui.widget` — 自定义组件
 | 类 | 职责 |

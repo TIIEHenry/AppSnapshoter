@@ -455,7 +455,7 @@ public class SettingsStateApi31 implements SettingsState {
         final int writeGeneration;
 
         synchronized (mLock) {
-            version = mVersion;
+            version = versionForWrite(mVersion);
             writeGeneration = mWriteGeneration;
             final int count = mSettings.size();
             settings = new ArrayMap<>(count);
@@ -564,6 +564,14 @@ public class SettingsStateApi31 implements SettingsState {
             }
         }
         return wroteState;
+    }
+
+    /**
+     * The old encoding writes a null tag as the literal "null" and does not Base64 binary
+     * values, so a new or empty file must never be persisted below the new encoding.
+     */
+    static int versionForWrite(int version) {
+        return Math.max(version, SETTINGS_VERSION_NEW_ENCODING);
     }
 
     private static void logSettingsDirectoryInformation(File settingsFile) {
@@ -701,6 +709,7 @@ public class SettingsStateApi31 implements SettingsState {
         } catch (FileNotFoundException fnfe) {
             Log.w(LOG_TAG, "No settings state " + mStatePersistFile);
             logSettingsDirectoryInformation(mStatePersistFile);
+            mVersion = SETTINGS_VERSION_NEW_ENCODING;
             addHistoricalOperationLocked(HISTORICAL_OPERATION_INITIALIZE, null);
             return;
         }
@@ -719,6 +728,12 @@ public class SettingsStateApi31 implements SettingsState {
         try {
             in = new AtomicFile(statePersistFallbackFile).openRead();
         } catch (FileNotFoundException fnfe) {
+            if (mStatePersistFile.length() == 0L) {
+                Log.w(LOG_TAG, "Empty settings state without fallback " + mStatePersistFile);
+                mVersion = SETTINGS_VERSION_NEW_ENCODING;
+                addHistoricalOperationLocked(HISTORICAL_OPERATION_INITIALIZE, null);
+                return;
+            }
             final String message = "No fallback file found for: " + mStatePersistFile;
             Log.wtf(LOG_TAG, message);
             throw new IllegalStateException(message);

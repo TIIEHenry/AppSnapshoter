@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
+/** 验收：AS-10.1。 */
 class InstalledPackagesForUserTest {
 
     @Test fun `flags and user are forwarded and only that user is queried`() {

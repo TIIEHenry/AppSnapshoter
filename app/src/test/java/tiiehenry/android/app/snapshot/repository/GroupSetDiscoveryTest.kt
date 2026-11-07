@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import tiiehenry.android.snapshot.fs.IFileType
 
+/** 验收：AS-09.1。 */
 class GroupSetDiscoveryTest {
 
     @Test

@@ -326,6 +326,8 @@ tryConsumeNavigate():
 
 禁止把子分组拖到集外或插入另一集中间。要把分组移出某集，改它的路径（走 repository），不要靠排序。
 
+弹窗里两级共用一个列表：展开的分组集后面紧跟它的成员行。有任何分组集展开时顶层项不可拖动，收起后才能调整顶层顺序；成员行只在本集内移动。行状态的拖动、展开、收起都由 `groupsort/GroupSortList` 的纯函数变换，收起按分组集身份而不是旧下标定位，适配器持有同一份列表（不用 `ListAdapter` 的异步 diff），见 [r08-1](../../../dev/reviews/2026-11-06-project/r08-launch-batch.md)。
+
 **禁止** `GlobalConfig.groups = 当前可见/排序后的 ID`（现码 `GroupSortBottomSheet.saveSortOrder()` 就是这样写的）。排序不得改变 `groups` 的 ID **集合**；只允许 `archiveRoots` 与 basename `groupOrder` 变化。保存必须经 repository + mutex 投影，禁止 UI 写完 `archiveRoots` 再自行 `loadGroups()` / `submitList`。两级排序用两个列表 + `ItemTouchHelper` 限制 drop target。
 
 ### 时间线
@@ -620,8 +622,8 @@ DiffUtil：`SetHeader` 以 `set.id` 为 identity；`GroupCard` 以 `group.id` �
 
 | 场景 | 行为 |
 |------|------|
-| 路径不存在 | `mkdirs` 后创建空集；`mkdirs` 后仍不是目录（含同名文件）则返回错误，不写配置、不扫描。新建分组和两种改路径同样处理 |
-| 刷新或改设置时集目录不可读、不存在或列目录失败 | 整次扫描放弃，已登记成员、MMKV 与 `groupOrder` 保持不变 |
+| 路径不存在 | `mkdirs` 后创建空集；`mkdirs` 后仍不是目录（含同名文件）则返回错误，不写配置、不扫描。新建分组和两种改路径同样处理（AS-09.2） |
+| 刷新或改设置时集目录不可读、不存在或列目录失败 | 整次扫描放弃，已登记成员、MMKV 与 `groupOrder` 保持不变（AS-09.1） |
 | 空集 | 允许；计数 0 |
 | 子目录像包名且无 `group.json` | 跳过，不登记 |
 | 已登记分组的 path 迁入集目录 | 刷新或下次 load 后并入该集块，顶层去掉 `g:` |

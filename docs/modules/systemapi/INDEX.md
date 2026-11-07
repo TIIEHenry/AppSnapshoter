@@ -2,7 +2,7 @@
 title: "systemapi 模块"
 type: module
 status: active
-updated: 2026-06-17
+updated: 2026-11-07
 summary: "Android 框架内部类桩，25 个文件，XML/Settings/系统属性实现"
 ---
 
@@ -41,6 +41,8 @@ summary: "Android 框架内部类桩，25 个文件，XML/Settings/系统属性�
 | `SettingsState` | 设置状态管理接口。`persistSyncLocked()` 撤掉待执行的延迟写，在调用线程写盘并返回是否成功，失败不重排 |
 | `SettingsStateApi26` | API 26+ 实现（SSAID 读写）。写盘前在锁内按 `mWriteGeneration` 复制 `Setting`，再在锁外序列化 |
 | `SettingsStateApi31` | API 31+ 实现（SSAID 读写），写盘顺序与 Api26 相同 |
+
+两个实现在文件不存在、或文件为 0 字节（Api31 还要求没有 `.fallback`）时按新文件处理，版本记为 `SETTINGS_VERSION_NEW_ENCODING`（121）；写盘经 `versionForWrite` 兜底，版本不低于 121，`null` 属性不落成 `"null"`。单测：`systemapi/src/test/.../SettingsStateEncodingTest`。
 
 ### 其他
 | 类 | 职责 |

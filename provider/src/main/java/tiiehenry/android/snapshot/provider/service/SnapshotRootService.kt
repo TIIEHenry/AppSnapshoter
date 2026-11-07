@@ -9,7 +9,9 @@ import android.app.ActivityThread
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManagerHidden
+import android.os.Binder
 import android.os.IBinder
+import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.os.UserHandle
 import android.os.UserManagerHidden
@@ -40,6 +42,14 @@ class SnapshotRootService : RootService() {
         private lateinit var permissionManager: PermissionManagementHandler
         private lateinit var fileSystem: FileSystemHandler
         private val ssaidManager = SsaidManagementHandler()
+        private val appUid = context.applicationInfo.uid
+
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (code in IBinder.FIRST_CALL_TRANSACTION..IBinder.LAST_CALL_TRANSACTION) {
+                RootCallers.require(Binder.getCallingUid(), appUid)
+            }
+            return super.onTransact(code, data, reply, flags)
+        }
 
         fun onBind() {
             val systemContext: Context = ActivityThread.systemMain().systemContext

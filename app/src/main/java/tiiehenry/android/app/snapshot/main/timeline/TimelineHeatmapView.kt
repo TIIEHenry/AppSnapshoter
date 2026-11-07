@@ -11,8 +11,6 @@ import androidx.core.content.ContextCompat
 import tiiehenry.android.app.snapshot.R
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 class TimelineHeatmapView @JvmOverloads constructor(
     context: Context,
@@ -45,8 +43,10 @@ class TimelineHeatmapView @JvmOverloads constructor(
     private val colorHigh = ContextCompat.getColor(context, R.color.timeline_heatmap_high)
     private val colorMax = ContextCompat.getColor(context, R.color.timeline_heatmap_max)
 
-    private val dateFormatter = DateTimeFormatter.ofPattern("M/d", Locale.getDefault())
-    private val monthFormatter = DateTimeFormatter.ofPattern("M月", Locale.getDefault())
+    private val dateFormatter =
+        TimelineDateFormats.formatter(context, TimelineDateFormats.SKELETON_MONTH_DAY)
+    private val monthFormatter =
+        TimelineDateFormats.formatter(context, TimelineDateFormats.SKELETON_MONTH)
 
     fun setOnDayClickListener(listener: ((LocalDate) -> Unit)?) {
         onDayClickListener = listener

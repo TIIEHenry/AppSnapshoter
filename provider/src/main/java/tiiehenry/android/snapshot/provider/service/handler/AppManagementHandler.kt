@@ -29,7 +29,7 @@ class AppManagementHandler(
         mPackageManager, mPackageManagerHidden, mUserManager
     )
     private val processManager = ProcessManager(mActivityManagerHidden)
-    private val appLauncher = AppLauncher(processManager)
+    private val appLauncher = AppLauncher()
 
     fun getInstalledAppInfos(): List<tiiehenry.android.snapshot.app.AppInfo> =
         packageManagerDelegate.getInstalledAppInfos()

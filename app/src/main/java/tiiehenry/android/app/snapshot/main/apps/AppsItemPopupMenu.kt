@@ -14,13 +14,15 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.app.AppInfo
+import tiiehenry.android.app.snapshot.config.GlobalConfig
 import tiiehenry.android.app.snapshot.databinding.LayoutAppsPopupMenuBinding
 import tiiehenry.android.app.snapshot.group.AddAppsResultUi
 import tiiehenry.android.app.snapshot.group.AppGroupMembership
+import tiiehenry.android.app.snapshot.group.ArchiveRoot
 import tiiehenry.android.app.snapshot.group.GroupMembershipResolver
 import tiiehenry.android.app.snapshot.group.JoinTargetCard
-import tiiehenry.android.app.snapshot.main.launch.ArchiveListItem
 import tiiehenry.android.app.snapshot.main.launch.app.AppConfigFragment
+import tiiehenry.android.app.snapshot.repository.ArchiveListProjector
 import tiiehenry.android.app.snapshot.utils.AppDetailsLauncher
 
 class AppsItemPopupMenu(
@@ -97,11 +99,17 @@ class AppsItemPopupMenu(
     }
 
     private fun showJoinGroupPicker(appInfo: AppInfo) {
-        val cards = snapshotViewModel.archiveList.value.orEmpty()
-            .filterIsInstance<ArchiveListItem.GroupCard>()
-            .map { JoinTargetCard(it.group, it.setId, it.group.userId) }
-        val setNames = snapshotViewModel.groupSetList.value.orEmpty()
-            .associate { it.id to it.name }
+        val sets = snapshotViewModel.groupSetList.value.orEmpty()
+        val groupsById = snapshotViewModel.groupList.value.orEmpty().associateBy { it.id }
+        val cards = joinCandidateOrder(
+            roots = GlobalConfig.archiveRoots,
+            sets = sets.map { ArchiveListProjector.SetSnap(it.id, it.isCollapsed, it.groupOrder) },
+            setPaths = sets.associate { it.id to it.path },
+            groups = groupsById.values.map { ArchiveListProjector.GroupSnap(it.id, it.path) },
+        ).mapNotNull { (groupId, setId) ->
+            groupsById[groupId]?.let { JoinTargetCard(it, setId, it.userId) }
+        }
+        val setNames = sets.associate { it.id to it.name }
         val targets = GroupMembershipResolver.joinTargets(
             cards,
             appInfo.packageName,
@@ -129,4 +137,27 @@ class AppsItemPopupMenu(
             }
             .show()
     }
+}
+
+/**
+ * 「加入」候选：与存档页同序，但不看分组集是否折叠。
+ * @return (groupId, setId) 列表；独立分组的 setId 为 null。
+ */
+internal fun joinCandidateOrder(
+    roots: List<ArchiveRoot>,
+    sets: List<ArchiveListProjector.SetSnap>,
+    setPaths: Map<String, String>,
+    groups: List<ArchiveListProjector.GroupSnap>,
+): List<Pair<String, String?>> {
+    val expandedSets = sets.map { it.copy(isCollapsed = false) }
+    val members = ArchiveListProjector.deriveMembers(expandedSets, groups, setPaths, roots)
+    return ArchiveListProjector.project(
+        ArchiveListProjector.Input(
+            roots = roots,
+            setsById = expandedSets.associateBy { it.id },
+            groupsById = groups.associateBy { it.id },
+            membersBySetId = members,
+        )
+    ).filterIsInstance<ArchiveListProjector.DraftItem.GroupCard>()
+        .map { it.groupId to it.setId }
 }

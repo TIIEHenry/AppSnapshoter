@@ -17,9 +17,15 @@ class AppInfoModelLoader : ModelLoader<AppInfo, Bitmap> {
         options: Options
     ): ModelLoader.LoadData<Bitmap> {
         return ModelLoader.LoadData(
-            ObjectKey(model.packageName),
+            ObjectKey(cacheKey(model)),
             AppInfoDataFetcher(model)
         )
+    }
+
+    companion object {
+        /** 同名包在不同用户、版本或分组图标路径下是不同的图标，磁盘缓存不能只按包名。 */
+        internal fun cacheKey(model: AppInfo): String =
+            "${model.packageName}|${model.userId}|${model.versionCode}|${model.archiveIconFile.orEmpty()}"
     }
     
     override fun handles(model: AppInfo): Boolean = true

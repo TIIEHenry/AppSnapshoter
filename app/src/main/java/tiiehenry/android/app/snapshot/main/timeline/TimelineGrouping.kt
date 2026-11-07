@@ -5,16 +5,13 @@ import tiiehenry.android.app.snapshot.R
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 object TimelineGrouping {
-
-  private val dateFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.getDefault())
 
   fun groupEntries(entries: List<TimelineEntry>, context: Context): List<TimelineListItem> {
     if (entries.isEmpty()) return emptyList()
 
+    val dateFormatter = TimelineDateFormats.formatter(context, TimelineDateFormats.SKELETON_FULL_DATE)
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
     val yesterday = today.minusDays(1)

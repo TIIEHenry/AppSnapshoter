@@ -55,7 +55,7 @@ class GroupActionsController(
         // 标题长按 - 打开分组设置
         binding.groupTitle.setOnLongClickListener {
             if (groupsAdapter.isBatchRunning) return@setOnLongClickListener true
-            GroupSettingFragment.newInstance(group) {
+            GroupSettingFragment.newInstance(resolveGroup(group)) {
                 notifyRefreshed(resolveGroup(group))
             }.show(fragmentManager, "GroupConfigFragment")
             true
@@ -123,7 +123,7 @@ class GroupActionsController(
         // 配置按钮
         binding.btnTune.setOnClickListener {
             if (groupsAdapter.isBatchRunning) return@setOnClickListener
-            GroupConfigFragment.newInstance(group) {
+            GroupConfigFragment.newInstance(resolveGroup(group)) {
                 notifyRefreshed(resolveGroup(group))
             }.show(fragmentManager, "GroupShotConfigFragment")
         }
@@ -177,8 +177,10 @@ class GroupActionsController(
         }
         popup.setOnMenuItemClickListener { menuItem ->
             val newSortType = menuItem.itemId
-            group.config.sortConfig.sortType = newSortType
-            group.config.save()
+            val current = resolveGroup(group)
+            current.config.sortConfig.sortType = newSortType
+            current.config.saveGroupData()
+            if (current !== group) group.config.sortConfig.sortType = newSortType
             if (newSortType == SortConfig.SORT_TYPE_CUSTOM) {
                 binding.btnMove.setOnLongClickListener {
                     val adapter = binding.groupRecyclerView.adapter as GroupItemAdapter

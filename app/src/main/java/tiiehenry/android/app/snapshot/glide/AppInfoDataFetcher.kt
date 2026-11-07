@@ -5,13 +5,19 @@ import com.bumptech.glide.Priority
 import com.bumptech.glide.load.DataSource
 import com.bumptech.glide.load.data.DataFetcher
 import tiiehenry.android.app.snapshot.app.AppInfo
+import java.io.FileNotFoundException
 
 class AppInfoDataFetcher(private val appInfo: AppInfo) : DataFetcher<Bitmap> {
     
     override fun loadData(priority: Priority, callback: DataFetcher.DataCallback<in Bitmap>) {
         try {
-            // 直接使用 AppInfo 的 icon 属性，它已经是 Bitmap 类型
-            callback.onDataReady(appInfo.icon)
+            // 默认图标走请求的 error 占位，不进缓存；否则之后补进图标或装上应用仍显示默认图标
+            val icon = appInfo.loadIconOrNull()
+            if (icon != null) {
+                callback.onDataReady(icon)
+            } else {
+                callback.onLoadFailed(FileNotFoundException("No icon for ${appInfo.packageName}"))
+            }
         } catch (e: Exception) {
             callback.onLoadFailed(e)
         }

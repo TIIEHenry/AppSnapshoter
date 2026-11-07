@@ -79,7 +79,7 @@ summary: "固定实例的目录、单备份规则，以及需应用内授权的�
 - 总开关。关闭时，SDK、MCP、AppFunction 一律拒绝。
 - 调用方：包名、签名证书摘要、同意或撤销。
 - 管控范围：全部，或白名单。白名单是目标应用包名列表。
-- MCP：仅本机回环。打开后显示一次访问令牌。
+- MCP：仅本机回环。打开后显示一次访问令牌。开关下方写明是否真的在监听，监听失败时显示原因。
 - AppFunction：尚未实现。接入时必须跟随总开关，不单独绕过调用方同意。
 
 ### 交互设计
@@ -114,7 +114,7 @@ summary: "固定实例的目录、单备份规则，以及需应用内授权的�
 - 目录名是 id，不是名称。id 匹配 `^[A-Za-z0-9_-]{1,64}$`，由本应用生成。
 - 实例绑定在一张应用卡片上：`packageDir` 决定目标应用、用户和分组，不能换到另一张卡片。
 - `account` 是给人看的账号名，同一张卡片里非空账号不能重复。
-- `externalId` 是调用方的账号编号。HarnessManager 写成 `提供者/账号 id`，例如 `xai/acct-1`。同一张卡片里非空编号不能重复。调用方用 `bindInstance` 写入，用 `unbindInstance` 清空。这是绑定关系的来源，不从账号名字猜测。已绑定的实例只允许同一 `externalId` 的调用方改写或清空；别人按 `INSTANCE_NOT_FOUND` 处理，不暴露归属。`unbindInstance` 也必须在请求里带上当前 `externalId`，否则同样按 `INSTANCE_NOT_FOUND` 处理，不能凭实例 id 清掉别人的绑定；对未绑定实例解绑也是 `INSTANCE_NOT_FOUND`。`bindInstance` 的 `externalId` 去掉首尾空白后不能为空，否则 `FAILED`。绑定和解绑在 `PackageOpGuard` 内重读实例、判归属、只改 `externalId` 与 `updatedAt`；应用内「编辑资料」不改 `externalId`。
+- `externalId` 是调用方的账号编号。HarnessManager 写成 `提供者/账号 id`，例如 `xai/acct-1`。同一张卡片里非空编号不能重复。调用方用 `bindInstance` 写入，用 `unbindInstance` 清空。这是绑定关系的来源，不从账号名字猜测。已绑定的实例只允许同一 `externalId` 的调用方改写或清空；别人按 `INSTANCE_NOT_FOUND` 处理，不暴露归属。`unbindInstance` 也必须在请求里带上当前 `externalId`，否则同样按 `INSTANCE_NOT_FOUND` 处理，不能凭实例 id 清掉别人的绑定；对未绑定实例解绑也是 `INSTANCE_NOT_FOUND`。`bindInstance` 的 `externalId` 去掉首尾空白后不能为空，否则 `FAILED`。绑定和解绑在 `PackageOpGuard` 内重读实例、判归属、只改 `externalId` 与 `updatedAt`；应用内「编辑资料」不改 `externalId`（AS-11）。
 - 账号类型和实例所在的应用分开设置。每种 Provider 在调用方自己的设置里指定一个 Android 包名。xAI 账号的实例可以是浏览器，也可以是官方客户端。AppSnapshoter 只认这个包名对应的应用卡片，不根据 Provider 猜应用。白名单管的是这些宿主应用。
 - 应用内恢复、更新、删除都要先确认。外部 `switchInstance` 不直接覆盖数据，而是弹出本应用的确认页；用户点确认后才恢复。取消则不变。正在使用的数据不会自动写回别的实例。
 - 每个 id 只保留一份备份。更新是整目录替换，不在 id 下再留时间戳子目录。
@@ -151,7 +151,9 @@ summary: "固定实例的目录、单备份规则，以及需应用内授权的�
 
 ### 操作流程
 
-切换就是对该 id 调用现有恢复。当前正在使用的数据不会自动写回别的实例。确认通知和确认页都打不开时，本次操作立即成为 `error` / `FAILED`，待确认项被取走，调用方不会一直停在 `confirm`。确认页因配置变更重建时不写 `CANCELLED`。
+切换就是对该 id 调用现有恢复。当前正在使用的数据不会自动写回别的实例。确认通知和确认页都打不开时，本次操作立即成为 `error` / `FAILED`，待确认项被取走，调用方不会一直停在 `confirm`。系统丢弃通知和拦截后台启动 Activity 时都不报错，所以「打得开」按条件判断：通知只在应用通知和确认渠道都开着时算数；直接打开确认页只在本应用有可见页面时算数。调用方通常在前台、本应用在后台，这时通知是唯一入口，没有通知权限的切换请求会直接失败。设置里打开总开关时申请通知权限，通知关着时开关下方常驻提示，点按进入系统通知设置。
+
+待确认项超过 10 分钟没人点，调用方下一次 `getOperation` 就得到 `error` / `CANCELLED`，不必等别的请求或打开确认页来触发过期。用户点确认、复核通过后，操作立即变为 `running` / `RUNNING`，直到恢复结束才是 `done` 或 `error`；恢复期间不会再因 10 分钟有效期被取消。确认页因配置变更重建时不写 `CANCELLED`；若恢复已在进行，新页面重新显示同一份进度，恢复结束后自动关闭，旧页面的进度框随页面销毁关闭。
 
 ```mermaid
 sequenceDiagram
@@ -236,7 +238,8 @@ Provider 只实现 `listInstances` 对应的查询（单行 JSON 信封，列名
 
 MCP 是上述 Service 的另一扇门，不是另一套数据。
 
-- 只监听 `127.0.0.1`，不监听局域网。
+- 只监听 `127.0.0.1`，不监听局域网。`app` 为此声明 `android.permission.INTERNET`：Android 按这个权限给进程网络组，没有它连回环 `ServerSocket` 也建不出来。2026-11-07 前的版本没有声明，MCP 开关打开后实际不监听且界面不提示；这一版补上，尚未在真机确认能监听。
+- 设置页 MCP 开关下方显示监听状态：「正在监听 127.0.0.1:47331」；总开关关闭时说明 MCP 不监听；该监听却没在监听时用错误色显示「无法监听」及异常原因（端口被占、权限被拒等）。开关本身保存用户意图，不因监听失败自动关掉。失败后 30 秒内不重试；关掉再打开立即重试，过了 30 秒后打开「对外实例服务」也会重试一次。
 - 每个连接在固定 4 个线程的池里处理，最多排队 16 个，满了直接关闭新连接。单个连接的超时（10 秒）、断连、畸形报文或写回失败只结束这个连接，不终止监听线程，也不让应用进程崩溃。
 - 工具与 AIDL 对齐：`list_instances`、`switch_instance`、`create_instance`、`update_instance`、`delete_instance`、`bind_instance`、`unbind_instance`、`get_operation`。
 - 创建、更新、删除返回 `operationId` 后，用 `get_operation` 轮询到 `done` 或 `error`；MCP 不额外维护一套进度状态。
@@ -301,6 +304,7 @@ MCP 是上述 Service 的另一扇门，不是另一套数据。
 - Provider 不能执行写操作。
 - MCP 拒绝非回环连接和错误令牌。
 - MCP 工具列表包含 `get_operation`，异步写操作可按 `operationId` 查到终态。
+- 待确认超过 10 分钟后轮询得到 `CANCELLED`；确认后轮询得到 `RUNNING`，超过 10 分钟也不被取消；后台启动确认页不算可达入口；MCP 监听失败时状态为失败而不是已开启（`ExternalAccessTest`）。
 - AppFunction 在无法识别调用方时拒绝。
 - 普通快照、恢复、保留策略的现有测试保持通过。
 

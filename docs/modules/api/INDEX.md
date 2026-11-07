@@ -40,7 +40,7 @@ summary: "进程内接口、压缩器 AIDL 类型和数据类；IServiceClient �
 | `FileSystemProvider.java` | IFileSystem 的抽象 Provider |
 | `AppManagerProvider.java` | IAppManager 的抽象 Provider |
 | `Providers.java` | 集中 Provider 管理，处理 Root 服务绑定 |
-| `IServiceClient.java` | 绑定客户端基类（不是纯接口）：单线程执行绑定，处理连接、断开和 binder death |
+| `IServiceClient.java` | 绑定客户端基类（不是纯接口）：单线程执行绑定，处理连接、断开和 binder death。`onConnected` 与 `linkToDeath` 都成功且代际未变后才在锁内发布 `client`；`waitFetch` 只返回当前代际的活跃 `client`，`onFetched` 之后再核一次 |
 | `IServiceRemoteObserver.java` | 远程服务观察者 |
 
 ## 数据类
@@ -51,7 +51,7 @@ summary: "进程内接口、压缩器 AIDL 类型和数据类；IServiceClient �
 | `AppDetail.kt` | 应用详细信息 |
 | `AppPermission.java` | 应用权限（Parcelable，含授权状态、模式、操作码） |
 | `AppStorage.kt`, `AppStorageDetail.kt` | 存储信息 |
-| `UserInfoHide.kt` | 隐藏用户信息 |
+| `UserInfoHide.kt` | 隐藏用户信息。不可变 `data class`，作 `appsList` 的 Map 键 |
 | `IFileType.java` | 文件类型常量（NONE=-1, FILE=0, DIR=1, SYMLINK=2, OTHER=3） |
 | `CompressorAlgorithms.java` | 压缩算法常量（TAR, ZSTD） |
 | `CompressState.kt` | 压缩状态追踪 |

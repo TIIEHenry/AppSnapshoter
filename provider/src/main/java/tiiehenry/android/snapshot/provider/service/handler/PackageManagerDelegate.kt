@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.content.pm.PackageManagerHidden
 import android.content.pm.UserInfo
 import android.graphics.Bitmap
-import android.os.RemoteException
 import nota.android.io.NativeFileSystem
 import tiiehenry.android.snapshot.app.AppDetail
 import tiiehenry.android.snapshot.app.AppInfo
@@ -179,7 +178,7 @@ class PackageManagerDelegate(
             val drawable = appInfo?.loadIcon(mPackageManager)
             drawableToBitmap(drawable)
         } catch (e: Exception) {
-            throw RemoteException("Failed to load icon: $packageName: ${e.message}")
+            throw IllegalStateException("Failed to load icon: $packageName: ${e.message}")
         }
     }
 

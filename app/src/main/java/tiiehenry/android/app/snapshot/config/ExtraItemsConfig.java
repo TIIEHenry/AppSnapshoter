@@ -33,10 +33,15 @@ public class ExtraItemsConfig {
      * 获取额外压缩项目列表
      */
     public List<ExtraCompressItem> getItems() {
-        if (items == null) {
-            return new ArrayList<>();
+        List<ExtraCompressItem> result = new ArrayList<>();
+        if (items != null) {
+            for (ExtraCompressItem item : items) {
+                if (item != null) {
+                    result.add(item);
+                }
+            }
         }
-        return new ArrayList<>(items);
+        return result;
     }
 
     /**

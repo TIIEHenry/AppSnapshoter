@@ -12,6 +12,7 @@ import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.main.launch.batch.BatchTestStubAppManager
 import tiiehenry.android.snapshot.fs.IFileType
 
+/** 验收：AS-08.1。 */
 class ArchivedAppLoadTest {
 
     @Before

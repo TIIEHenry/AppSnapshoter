@@ -30,33 +30,28 @@ object AppStatusHelper {
         } catch (e: Exception) {
             false
         }
+        if (!isInstalled) return PackageStatus.NOT_INSTALLED
 
-        if (!isInstalled) {
-            return PackageStatus.NOT_INSTALLED
-        }
-
-        // 获取存档中最新版本的versionCode
         val latestArchiveVersion = item.latestArchive?.metaInfo?.packageInfo?.versionCode
-
-        // 如果没有存档，返回已安装状态
-        if (latestArchiveVersion == null) {
-            return PackageStatus.INSTALLED
-        }
-
-        // 获取已安装应用的versionCode
+            ?: return PackageStatus.INSTALLED
         val installedVersion = try {
-            val packageInfo = appManager.getPackageInfo(packageName, 0, userId)
-            packageInfo?.longVersionCode ?: 0L
+            appManager.getPackageInfo(packageName, 0, userId)?.longVersionCode
         } catch (e: Exception) {
-            0L
+            null
         }
+        return resolvePackageStatus(true, installedVersion, latestArchiveVersion)
+    }
 
-        // 比较版本：存档版本高于已安装版本表示可更新
-        return if (latestArchiveVersion != installedVersion) {
+    /** 只有存档版本严格高于已安装版本才可更新；读不到已安装版本时不提示。 */
+    internal fun resolvePackageStatus(
+        isInstalled: Boolean,
+        installedVersion: Long?,
+        latestArchiveVersion: Long?,
+    ): PackageStatus = when {
+        !isInstalled -> PackageStatus.NOT_INSTALLED
+        installedVersion != null && latestArchiveVersion != null && latestArchiveVersion > installedVersion ->
             PackageStatus.CAN_UPDATE
-        } else {
-            PackageStatus.INSTALLED
-        }
+        else -> PackageStatus.INSTALLED
     }
 
     /**
@@ -174,5 +169,18 @@ object AppStatusHelper {
         userId: Int
     ): Boolean {
         return runCatching { appManager.isInstalled(packageName, userId) }.getOrDefault(false)
+    }
+}
+
+/**
+ * [AppSuspendTracker] keeps one flag per package, not a count. Unsuspending after the package
+ * op is released could undo the suspension of the next task that just took the op, so
+ * [release] runs first and [endOp] runs even when it throws.
+ */
+internal suspend fun releaseSuspensionThenEndOp(release: suspend () -> Unit, endOp: () -> Unit) {
+    try {
+        release()
+    } finally {
+        endOp()
     }
 }

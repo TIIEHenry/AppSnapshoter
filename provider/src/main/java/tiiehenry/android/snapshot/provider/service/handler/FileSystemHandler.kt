@@ -30,11 +30,13 @@ import java.io.IOException
 import java.security.MessageDigest
 
 class FileSystemHandler(private val context: Context) {
-    private companion object {
-        const val SELINUX_XATTR = "security.selinux"
+    companion object {
+        private const val SELINUX_XATTR = "security.selinux"
+        const val TAR_REJECTED = -2
     }
 
     private val linkSafe = LinkSafeFiles(AndroidLinkOps())
+    private val tarIoPaths by lazy { TarIoPaths(context.cacheDir, ::lstatKind) }
 
     // ==================== 通用工具方法 ====================
 
@@ -104,12 +106,22 @@ class FileSystemHandler(private val context: Context) {
         return NativeFileSystem.calculateTreeSize(path)
     }
 
+    /** @return tar's exit code, -1 when tar could not run, [TAR_REJECTED] when the arguments are refused. */
     fun callTarCli(
         pipeFile: String?,
         stdOut: String,
         stdErr: String,
         argv: Array<String>
     ): Int {
+        try {
+            TarArgvValidator.require(argv)
+            tarIoPaths.requireOutput(stdOut)
+            tarIoPaths.requireOutput(stdErr)
+            if (!pipeFile.isNullOrEmpty()) tarIoPaths.requireInput(pipeFile)
+        } catch (e: IllegalArgumentException) {
+            LogHelper.e("FileSystemHandler", "callTarCli", "Rejected: ${e.message}")
+            return TAR_REJECTED
+        }
         val executable = resolveTarCli() ?: return -1
         // Open the caller's paths directly. A FIFO read end closed by cancel
         // then fails tar's write, so this call returns while tar is still running.
@@ -150,6 +162,20 @@ class FileSystemHandler(private val context: Context) {
         }
         TarJNI.bindExecutable(path)
         return path
+    }
+
+    private fun lstatKind(path: String): TarIoKind {
+        val mode = try {
+            Os.lstat(path).st_mode
+        } catch (e: ErrnoException) {
+            if (e.errno == OsConstants.ENOENT) return TarIoKind.MISSING
+            throw IllegalArgumentException("lstat $path: ${e.message}")
+        }
+        return when (mode and OsConstants.S_IFMT) {
+            OsConstants.S_IFIFO -> TarIoKind.FIFO
+            OsConstants.S_IFREG -> TarIoKind.REGULAR
+            else -> TarIoKind.OTHER
+        }
     }
 
     private fun isFifo(path: String): Boolean {
@@ -363,7 +389,7 @@ class FileSystemHandler(private val context: Context) {
         val stdout = File.createTempFile("tar-stdout-", ".log", context.cacheDir)
         val stderr = File.createTempFile("tar-stderr-", ".log", context.cacheDir)
         try {
-            val arguments = arrayOf("tar", "-xpf", "-", "-C", targetDir)
+            val arguments = extractTarArgv(targetDir)
             val exitCode = execute(stdout.absolutePath, stderr.absolutePath, arguments)
             if (exitCode != 0) {
                 LogHelper.e("FileSystemHandler", "extractTar", "tar exit $exitCode: ${stderr.readText()}")
@@ -377,6 +403,9 @@ class FileSystemHandler(private val context: Context) {
         LogHelper.e("FileSystemHandler", "extractTar", "Failed to extract tar: ${it.message}")
     }.getOrDefault(false)
 }
+
+internal fun extractTarArgv(targetDir: String): Array<String> =
+    arrayOf("tar", "-xpf", "-", "-C", targetDir).also(TarArgvValidator::require)
 
 /** lstat / lchown / unlink. Does not follow a symlink at the named path. */
 private class AndroidLinkOps : LinkOps {

@@ -52,7 +52,7 @@ class GroupSetConfig internal constructor(
 
     /**
      * 强调色：MMKV 优先 → groupset.json → 按 setId 默认。
-     * 写入时双写 MMKV 与 [GroupSetConfigData.accentColor]。
+     * 写入时双写 MMKV 与 [GroupSetConfigData.accentColor]；[load] 读到文件时以文件为准刷新 MMKV。
      */
     var accentColor: Int
         get() {
@@ -86,11 +86,12 @@ class GroupSetConfig internal constructor(
         readFailed = result.failed
         data = result.value ?: GroupSetConfigData()
         loadedPath = path
-        if (readFailed) return
-        if (!prefs.containsKey(KEY_ACCENT_COLOR)) {
-            ConfigEnvironment.parseAccentColor(data.accentColor)?.let { parsed ->
-                prefs.encode(KEY_ACCENT_COLOR, parsed)
-            }
+        if (readFailed || result.value == null) return
+        val parsed = ConfigEnvironment.parseAccentColor(data.accentColor)
+        if (parsed != null) {
+            prefs.encode(KEY_ACCENT_COLOR, parsed)
+        } else {
+            prefs.removeValueForKey(KEY_ACCENT_COLOR)
         }
     }
 

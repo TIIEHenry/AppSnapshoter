@@ -114,10 +114,15 @@ class TimelineAdapter(
         when (holder) {
             is EntryViewHolder -> {
                 val item = getItem(position) as TimelineListItem.Entry
-                when (payloads[0]) {
-                    PAYLOAD_SELECTION -> holder.bindSelection(item.entry)
-                    PAYLOAD_EXPAND -> holder.bindExpand(item.entry)
-                    PAYLOAD_HIGHLIGHT -> holder.bindHighlight(item.entry)
+                for (payload in payloads.toSet()) {
+                    when (payload) {
+                        PAYLOAD_SELECTION -> {
+                            holder.bindSelection(item.entry)
+                            holder.bindExpand(item.entry)
+                        }
+                        PAYLOAD_EXPAND -> holder.bindExpand(item.entry)
+                        PAYLOAD_HIGHLIGHT -> holder.bindHighlight(item.entry)
+                    }
                 }
             }
         }

@@ -4,6 +4,7 @@ import android.util.Log
 import kotlinx.coroutines.delay
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
+import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.main.launch.exception.MissingDataFileException
 import tiiehenry.android.app.snapshot.main.launch.exception.MissingUidException
 import tiiehenry.android.snapshot.app.IAppManager
@@ -47,15 +48,29 @@ object DataRestorer {
             packageName
         )
 
-        val pathContext = fs.getFileSecurityContext(targetDir).orEmpty()
-
-        Log.i(TAG, "Original SELinux context: $pathContext.")
         val parentDir = fs.getParent(targetDir) ?: ""
         if (parentDir.isNotEmpty()) {
             fs.mkdirs(parentDir)
         }
         if (targetDir.endsWith("/" + archiveItem.metaInfo.userId)) {
             throw IllegalArgumentException("！！！！！！！！！！！！ wrong dir: $targetDir")
+        }
+        // Read before decompression: publishing the extracted tree replaces targetDir, and the
+        // replacement carries the source device's group, not this device's.
+        val ownership = resolveRestoreOwnership(
+            externalItem = dataItem.name in EXTERNAL_ITEMS,
+            uid = uid,
+            targetExists = fs.fileType(targetDir) != IFileType.TYPE_NONE,
+            targetGid = { fs.getGid(targetDir) },
+            parentGid = { if (parentDir.isEmpty()) -1 else fs.getGid(parentDir) },
+            targetContext = { fs.getFileSecurityContext(targetDir).orEmpty() },
+            parentContext = { if (parentDir.isEmpty()) "" else fs.getFileSecurityContext(parentDir).orEmpty() },
+        )
+        Log.i(TAG, "Restore owner gid=${ownership.gid}, SELinux context: ${ownership.context}.")
+        if (ownership.gid < 0) {
+            throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(
+                dataItem, "Cannot read gid of $targetDir"
+            )
         }
 
         var errorMsg: String? = null
@@ -93,21 +108,10 @@ object DataRestorer {
         if (!isSuccess) {
             throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, errorMsg)
         } else {
-            var gid = uid
-            if (dataItem.name == tiiehenry.android.app.snapshot.config.CompressItems.COMPRESS_ITEM_DATA ||
-                dataItem.name == tiiehenry.android.app.snapshot.config.CompressItems.COMPRESS_ITEM_OBB ||
-                dataItem.name == tiiehenry.android.app.snapshot.config.CompressItems.COMPRESS_ITEM_MEDIA
-            ) {
-                gid = fs.getGid(targetDir)
-            }
             val errors = mutableListOf<String>()
-            if (gid < 0) {
-                errors += "Cannot read gid of $targetDir"
-            } else {
-                fs.chownRecursive(targetDir, uid, gid).orEmpty().takeIf { it.isNotEmpty() }?.let(errors::add)
-            }
-            if (pathContext.isNotEmpty()) {
-                fs.setFileSecurityContext(targetDir, pathContext, true).orEmpty()
+            fs.chownRecursive(targetDir, uid, ownership.gid).orEmpty().takeIf { it.isNotEmpty() }?.let(errors::add)
+            if (ownership.context.isNotEmpty()) {
+                fs.setFileSecurityContext(targetDir, ownership.context, true).orEmpty()
                     .takeIf { it.isNotEmpty() }?.let(errors::add)
             }
             Log.i(TAG, "Restore owner and SELinux context: ${errors.joinToString(", ").ifEmpty { "ok" }}")
@@ -207,6 +211,38 @@ object DataRestorer {
             }
         }
     }
+}
+
+private val EXTERNAL_ITEMS = setOf(
+    CompressItems.COMPRESS_ITEM_DATA,
+    CompressItems.COMPRESS_ITEM_OBB,
+    CompressItems.COMPRESS_ITEM_MEDIA,
+)
+
+internal data class RestoreOwnership(val gid: Int, val context: String)
+
+/**
+ * Group and SELinux label to apply to a restored data directory, read on this device before
+ * the directory is replaced.
+ *
+ * Internal directories (`user`, `user_de`) take the app uid as group. Their parent
+ * (`/data/user/{u}`) carries a system label, so a missing internal target gets no relabel.
+ * External `data`/`obb`/`media` directories under `/data/media/{u}/Android/...` may not exist
+ * until the app first runs; then the group and label come from that parent, as a package
+ * directory created there would inherit them.
+ */
+internal fun resolveRestoreOwnership(
+    externalItem: Boolean,
+    uid: Int,
+    targetExists: Boolean,
+    targetGid: () -> Int,
+    parentGid: () -> Int,
+    targetContext: () -> String,
+    parentContext: () -> String,
+): RestoreOwnership = when {
+    !externalItem -> RestoreOwnership(uid, if (targetExists) targetContext() else "")
+    targetExists -> RestoreOwnership(targetGid(), targetContext())
+    else -> RestoreOwnership(parentGid(), parentContext())
 }
 
 /** Replace only the requested file; preserve the previous file if publishing fails. */

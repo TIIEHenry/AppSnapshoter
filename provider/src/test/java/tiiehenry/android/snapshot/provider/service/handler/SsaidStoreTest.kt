@@ -11,6 +11,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+/** 验收：AS-03.3。 */
 class SsaidStoreTest {
 
     /** Stands in for `settings_ssaid.xml`: each state reads a copy and writes the whole map back. */

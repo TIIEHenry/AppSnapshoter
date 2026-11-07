@@ -36,7 +36,7 @@ sequenceDiagram
 
 **落盘目录**：`ArchiveMaker` 写入当前卡片的 `ArchivedApp.packageDir`，不用 `group.rootPath + packageName` 重算。同一包在 Shared / vias / System 等多组时，备份只进你点的那张卡。备份后弹层会强制 `reloadArchives`；网格 Diff 指纹含最新档名，避免「磁盘有档、列表不刷新」。
 
-**成功边界**：压缩文件与必需元数据均落盘、校验通过后，才允许执行备份后卸载与保留策略。JSON 写入失败必须使快照失败，不能仅记录日志后继续。删除存档失败时保留共享 APK。
+**成功边界**：压缩文件与必需元数据均落盘、校验通过后，才允许执行备份后卸载与保留策略。JSON 写入失败必须使快照失败，不能仅记录日志后继续。删除存档失败时保留共享 APK。清单、数据项描述和 `permissions.json` 与压缩包一样经 `IFileSystem` 读写，不依赖应用进程对分组目录的 POSIX 权限。快照目录和清单改名完成即算成功：之后不再检查取消，备份后卸载失败只在保存提示里告警，保留策略照常执行。新打包的共享 APK 先写在 pending 目录的 `.apk-staging/`，写清单前才移进 `apks/`；快照没发布时删掉 pending 目录，再按删除存档的引用检查回收已移入的 APK。
 
 **关键类**：
 - `SnapshotCreator` (`app/.../makearchive/SnapshotCreator.kt`) — 编排快照创建流程
@@ -73,9 +73,9 @@ sequenceDiagram
 - `PermissionRestorer` (`app/.../archive/restore/PermissionRestorer.kt`) — 权限和 SSAID 恢复
 - `ZstdDecompressor` — 两阶段管线（ZSTD 解压 → 匿名管道 → `extractTarFromFd`）
 
-**恢复预检**：以 `meta-info.json` 声明的清单为准，恢复前核对数据项描述、压缩文件、大小、校验值和所需共享 APK。缺少声明项时拒绝恢复，不能把加载时跳过的文件视为未备份。权限和 SSAID 按清单里的 `permissionsState` / `ssaidState` 处理（AS-03）：写明已保存权限而 `permissions.json` 缺失或损坏时预检失败；没有 `permissionsState` 的旧快照缺文件或损坏只告警；备份时读取失败的项只告警。数据项全部恢复后先写恢复记录，再写回权限和 SSAID：SSAID 写回失败只告警，权限写回失败报恢复失败，但记录已写，「自上次恢复以来」不会再次覆盖。选择性恢复只替换选中目录，不因选择 OBB、media 或额外项目而整包清除内部数据。
+**恢复预检**：以 `meta-info.json` 声明的清单为准，恢复前核对数据项描述、压缩文件、大小、校验值和所需共享 APK。缺少声明项时拒绝恢复，不能把加载时跳过的文件视为未备份。权限和 SSAID 按清单里的 `permissionsState` / `ssaidState` 处理（AS-03）：写明已保存权限而 `permissions.json` 缺失或损坏时预检失败；没有 `permissionsState` 的旧快照缺文件或损坏只告警；备份时读取失败的项只告警。数据项全部恢复后先写恢复记录，再写回权限和 SSAID：SSAID 写回失败只告警，权限写回失败报恢复失败，但记录已写，「自上次恢复以来」不会再次覆盖。选择性恢复只替换选中目录，不因选择 OBB、media 或额外项目而整包清除内部数据。高级恢复只在选中项覆盖快照的全部数据项、额外项目（以及已安装 APK 与快照不同时的 APK）时写恢复记录，局部提取不让应用退出「自上次恢复以来」。数据目录的属组和 SELinux 标签在解压替换目标之前读取；外部 `data`/`obb`/`media` 目录尚不存在时取其父目录的，内部目录属组用应用 uid。
 
-**并发**：单次恢复（三个入口经 `ArchiveRestorer.launchSingleRestore` → `restoreUnderPackageOp`）、锁定切换和重命名取 `PackageOpGuard` 包级锁，与同一存档目录的快照、删除和实例操作互斥。同一应用可以同时在两个分组里，所以读写应用数据的操作（单次恢复、快照、实例备份与恢复、分组批量存档的逐项）除目录键外还取应用键 `appOpKey(userId, packageName)`，两把在同一次同步块里一起取、一起放；删除、锁定、重命名、移动只改存档目录，只取目录键。单次操作进行中不能开始全局批处理。`restoreArchiveSuspend` 不取锁，经 `requirePackageOpHeld` 确认调用方已在外层持锁（批量与实例恢复）。批处理经 `GlobalBatchRunner.launchGlobalBatch` 以 ATOMIC 启动，作用域在启动前已取消也会走到收尾；收尾在挂起前同步释放全局锁。取锁失败的提示用 `busyMessageRes()` 区分批处理和单应用占用；`ArchiveManager` 的删除、清空、完全删除返回 `ArchiveMutation`，被占用（`Busy`）时提示占用而不报删除失败（AS-05）。
+**并发**：单次恢复（三个入口经 `ArchiveRestorer.launchSingleRestore` → `restoreUnderPackageOp`）、锁定切换和重命名取 `PackageOpGuard` 包级锁，与同一存档目录的快照、删除和实例操作互斥。同一应用可以同时在两个分组里，所以读写应用数据的操作（单次恢复、快照、实例备份与恢复、分组批量存档的逐项）除目录键外还取应用键 `appOpKey(userId, packageName)`，两把在同一次同步块里一起取、一起放；删除、锁定、重命名、移动只改存档目录，只取目录键。单次操作进行中不能开始全局批处理。快照与实例操作先解冻快照前挂起的应用，再释放包级锁，避免解掉下一任务刚做的挂起。`restoreArchiveSuspend` 不取锁，经 `requirePackageOpHeld` 确认调用方已在外层持锁（批量与实例恢复）。批处理经 `GlobalBatchRunner.launchGlobalBatch` 以 ATOMIC 启动，作用域在启动前已取消也会走到收尾；收尾在挂起前同步释放全局锁。取锁失败的提示用 `busyMessageRes()` 区分批处理和单应用占用；`ArchiveManager` 的删除、清空、完全删除返回 `ArchiveMutation`，被占用（`Busy`）时提示占用而不报删除失败（AS-05）。
 
 **额外普通文件**：数据项使用 `source_file` 标记文件来源，缺省为 `false` 以兼容已有目录快照。普通文件先解压到独立暂存目录，再移动到原目标文件；不得把目标父目录交给会清空目录的解压入口。
 
@@ -94,14 +94,14 @@ sequenceDiagram
 
 ### 保留策略
 
-`RetentionPolicyExecutor` (`app/.../archive/manage/RetentionPolicyExecutor.kt`) 按配置自动清理旧存档。
+`RetentionPolicyExecutor` (`app/.../archive/manage/RetentionPolicyExecutor.kt`) 按配置自动清理旧存档。未锁定快照先按 `versionCode` 分组，组的先后按各组最新快照时间。「最大保留版本数」M 保留最近 M 个版本，更早版本的未锁定快照全删；保留下来的每个版本再按「同版本最低保留」K 加「额外保留」E 截断，超出 K 的部分过了额外保留天数也删。锁定快照不删，也不占版本数和每版本配额。
 
 ## 存档元数据
 
 | 字段 | 来源 |
 |------|------|
 | 时间戳 | 文件名（`2026-01-01_120000.tar.zst`） |
-| 包名 | 目录名 |
+| 包名 | 目录名；清单包名与目录名不同的存档加载时跳过，恢复前拒绝（AS-08） |
 | 文件大小 | 文件系统 |
 | 内容项 | `MetaInfo`（JSON，嵌入存档或独立文件） |
 

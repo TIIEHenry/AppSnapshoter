@@ -30,6 +30,14 @@ class SnapshotCommitTest {
         assertFalse(uninstalled)
     }
 
+    /** 验收：r08-5。 */
+    @Test fun `after publication a failed uninstall is a warning, not a failure`() {
+        assertEquals(listOf(SnapshotWarning.UNINSTALL_FAILED), afterSnapshotPublished { false })
+        assertEquals(listOf(SnapshotWarning.UNINSTALL_FAILED), afterSnapshotPublished { error("binder") })
+        assertEquals(emptyList<SnapshotWarning>(), afterSnapshotPublished { true })
+        assertEquals(emptyList<SnapshotWarning>(), afterSnapshotPublished(null))
+    }
+
     @Test fun `uninstall follows verified publication`() {
         val events = mutableListOf<String>()
         commitSnapshot({ events += "metadata" }, { events += "validate" },

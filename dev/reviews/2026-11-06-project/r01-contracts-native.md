@@ -32,6 +32,8 @@
 - 守住不变量：任何由 `SettingsStateApi26` / `SettingsStateApi31` 新建或从空文件写出的 `settings_ssaid.xml`，其 `<settings version>` 均不低于 `121`，`null` 属性不落盘为 `"null"`。
 - 验证：新增针对空目录与 0 字节文件的单测或仪器化用例，验证 `insertSettingLocked` 落盘后重读 `getSettingLocked` 返回原值且 `tag` 保持 `null`。
 
+**落地**（agent:contracts-fixer，2026-11-07）：`SettingsStateApi26` 与 `SettingsStateApi31` 各加静态 `versionForWrite(version)`（取 `max(version, SETTINGS_VERSION_NEW_ENCODING)`），`doWriteState` 在锁内取版本时经它兜底，写出的 `<settings version>` 不再低于 `121`，`null` 的 `tag` 不再落成 `"null"`。读侧：两类在文件不存在时把 `mVersion` 设为 `121`；`SettingsStateApi31` 主文件解析失败且 `.fallback` 不存在时，若主文件长度为 0 则按未初始化处理（`mVersion = 121`，记 `initialize`）并返回，非空损坏文件仍抛 `IllegalStateException`；`SettingsStateApi26` 解析抛错且文件长度为 0 时同样按未初始化处理，解析成功但没有 `<settings>` 时把 `mVersion` 补成 `121`。长度判断放在 `AtomicFile.openRead()` 之后，旧备份已恢复到主文件。`persistSyncLocked()` 未改，仍走同一个 `doWriteState(false)`。测试：新增 `systemapi/src/test/.../SettingsStateEncodingTest`（4 例：未定义版本与 120 写成 121、已知版本保留、Api26 / Api31 用 `FastXmlSerializer` 写出 `tag = null` 的设置时不含 `tag=` 属性），`systemapi/build.gradle.kts` 为此加 `testImplementation(libs.junit)` 与 `unitTests.isReturnDefaultValues = true`；`provider` 的 `SsaidStoreTest` 5 例通过。未做：完整的「空目录 / 0 字节文件 → 写入 → 重读」用例需要 `Looper`、`AtomicFile`、`Os.pread`，JVM 上跑不了，要在真机或仪器化测试上补；1–3 字节的损坏文件仍按损坏处理。需求建议：属 AS-03.3 的修复，可在 AS-03 补一条「新建或空的 `settings_ssaid.xml` 写出版本不低于 121」。
+
 ## r01-2 `IServiceClient.waitFetch` 超时兜底分支直接返回未完成 `onConnected` / `linkToDeath` 的半初始化 `client`，或将已被并发 `releaseClient` 清空的旧代理交回调用方
 
 状态：成立。
@@ -59,6 +61,8 @@
 - 守住不变量：`client` 字段仅在 `onConnected` 与 `linkToDeath` 全部成功且代际未变时对外可见，`waitFetch` 返回的任何非空代理在返回瞬间仍为当前代际的活跃 `client`。
 - 验证：为 `IServiceClient` 编写并发单测，覆盖 `onConnected` 阻塞期间触发 `waitFetch` 超时、`onConnected` 抛异常回滚、以及 `onFetched` 期间并发调用 `releaseClient` / `unbindService` 时 `waitFetch` 均返回 `null`。
 
+**落地**（agent:contracts-fixer，2026-11-07）：`ClientServiceConnection.onServiceConnected` 改为先在 `clientLock` 内只校验代际并置 `connectedOnce`，锁外执行 `onConnected(service)` 与 `linkDeath(watched)`（现在只做 `linkToDeath` 并返回 recipient，失败抛出），再在同一把锁内校验 `generation == bindGeneration`、`!disconnectOnce` 与 `isBinderAlive()`，一次性写入 `client`、新字段 `clientGeneration`、`deathRecipient` 并 `future.complete(service)`；未发布时 `unlinkOwn()` 撤掉死亡监听。`onConnected` / `linkToDeath` 抛错时不再有要回滚的 `client`，只在代际未变时让 future 异常完成，避免把新一轮绑定共用的 future 弄失败。`linkToDeath` 失败原先只记日志仍发布，现在按连接失败处理。`isDeliverable` 增加 `clientGeneration == bindGeneration`，所以 `unbindService` 之后旧代理不再交出；`waitFetch` 超时分支改用 `isDeliverable`，正常与超时分支在 `onFetched` 之后都再核一次。`isMainThread()` 在 `Looper.getMainLooper()` 为空时返回 `false`（JVM 测试用；应用里主 Looper 总在）。测试：新增 `api/src/test/.../IServiceClientTest`（6 例：`onConnected` 阻塞时 `getClient()` 为空且 `waitFetch` 超时返回 `null`、放行后发布并注册死亡监听；`onConnected` 抛错不发布；死 binder 不发布；`onFetched` 里 `releaseClient` 或 `unbindService` 后返回 `null`；过期代际不发布），`api/build.gradle.kts` 加 `testImplementation(libs.junit)` 与 `unitTests.isReturnDefaultValues = true`。未做：真机绑定 Root 服务回归。`IServiceClient` 迁到 `provider` 仍按架构审查 r01-3 另行处理。
+
 ## r01-3 `NativeFileSystem.getUid` 与 `getGid` 在 JNI 层使用跟随符号链接的 `stat` 且将 `0xFFFFFFFF` 强转为 `-1`，与错误返回值混淆并偏离不跟随符号链接的约定
 
 状态：收窄。
@@ -84,6 +88,8 @@
 - 在 `io-nativefs/src/main/jni/native-filesystem.cpp:283,297` 中将 `stat` 改为 `lstat`，并对 `file_stat.st_uid > INT_MAX` 或 `file_stat.st_gid > INT_MAX` 返回 `-1`；同步将 `provider/src/main/java/tiiehenry/android/snapshot/provider/service/handler/FileSystemHandler.kt:220,229` 的 `Os.stat(path)` 改为 `Os.lstat(path)`，与同文件的 `setUid` / `setGid`（`Os.lchown`）及 `getFileSecurityContext`（`Os.lstat`）保持不跟随符号链接的一致语义。
 - 守住不变量：`IFileSystem` 与 `NativeFileSystem` 的属主查询对符号链接自身操作而不跟随目标，且返回值 `< 0` 恒表示查询失败或不可映射属主。
 - 验证：运行 `./gradlew :provider:testDebugUnitTest :io-nativefs:assembleDebug`，并在文件系统测试中验证悬空符号链接与负值属主拦截。
+
+**落地**（agent:contracts-fixer，2026-11-07）：选了删除，不改成 `lstat`。全仓没有调用方，属主查询的唯一入口是 `IFileSystem.getUid` / `getGid` → `FileSystemHandler`；留着一个语义不同的第二实现只会被误用。删掉 `native-filesystem.cpp` 的 `Java_nota_android_io_NativeFileSystem_getUid` / `getGid` 与 `NativeFileSystem.kt` 的两个 `external` 声明，`io-nativefs/README.md` 与 `docs/modules/io-nativefs/INDEX.md` 同步改写。`:io-nativefs:assembleDebug` 通过。未做：方案第一点后半的 `FileSystemHandler.getUid` / `getGid` 从 `Os.stat` 改 `Os.lstat`，该文件在 `provider/service/**`，本轮由 agent:root-surface-fixer 负责，未改。
 
 ## r01-4 `io-tar` 的 `runTar` 在 `fork()` 之后不屏蔽信号且只等待子进程退出，子进程因 `SIGSTOP` / `SIGTSTP` 暂停或父进程阻塞时 `waitpid` 存在无限阻塞与孤儿进程风险
 
@@ -112,6 +118,8 @@
 - 守住不变量：无论是否存在 child subreaper，父进程在 `fork()` 与 `prctl(PR_SET_PDEATHSIG)` 之间退出时子进程必定立即 `_exit(127)`；非法输出路径不会启动 `tar-cli` 或留下临时文件。
 - 验证：运行 `./gradlew :io-tar:assembleDebug :provider:testDebugUnitTest` 验证原生层编译与调用方单测通过。
 
+**落地**（agent:contracts-fixer，2026-11-07）：`runTar` 在 `fork()` 前记 `const pid_t parentPid = getpid();`，子进程 `prctl(PR_SET_PDEATHSIG, SIGTERM)` 之后改为 `if (getppid() != parentPid) _exit(127);`。`createExclusiveTemp` 入口拒绝空路径与以 `/` 结尾的路径（`errno = EINVAL`，返回 `-1`），`runTar` 因此在打开临时文件这一步就失败，不会启动 `tar-cli`。上游 `io-tar/src/main/jni/tar` 未改。`:io-tar:assembleDebug` 通过（arm64-v8a / x86_64）。未做：两处都无法在 JVM 上测，subreaper 环境下父进程在 `fork` 与 `prctl` 之间死亡的路径需要真机构造。
+
 ## r01-5 `UserInfoHide` 作为 `Map` 的键放入 `appsList` 与组件状态，但定义为普通 `class` 且含可变属性，未实现 `equals` / `hashCode`
 
 状态：成立。
@@ -135,3 +143,5 @@
 - 将 `api/src/main/java/tiiehenry/android/snapshot/app/UserInfoHide.kt:10-13` 改为不可变的 `data class UserInfoHide(val id: Int, val name: String?) : Parcelable`。
 - 守住不变量：`UserInfoHide` 作为 `Map` 键时具备不可变字段与按值计算的 `equals` / `hashCode` / `toString`，与 `:api` 其余模型类（`AppInfo`、`AppDetail` 等）一致。
 - 验证：运行 `./gradlew :api:assembleDebug :provider:testDebugUnitTest :app:testDebugUnitTest`，确认跨模块编译及现有单测通过。
+
+**落地**（agent:contracts-fixer，2026-11-07）：`UserInfoHide` 改为 `@Parcelize data class UserInfoHide(val id: Int, val name: String?)`。全仓没有给 `id` / `name` 赋值的地方，`AppManagerImpl` 只用构造器，`:app` 只读字段。Parcel 布局不变（同样两个字段、同样顺序），`consumer-rules.pro` 的 keep 规则不用动。测试：新增 `api/src/test/.../UserInfoHideTest`（2 例：等值实例能查到同一个 Map 项、哈希相等、`toString` 含字段）。

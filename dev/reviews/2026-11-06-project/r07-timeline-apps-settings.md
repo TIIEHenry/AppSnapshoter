@@ -31,6 +31,10 @@
 - `AppsListComponent.onResume()` 检查 `IgnoreAppsConfig.getIgnoredAppKeys()` 是否较上次绑定发生变化，变化时重新调用 `bindCatalog(snapshotViewModel.appsList.value.orEmpty())`。
 - `IgnoreAppsFragment.onViewCreated` 改为 `snapshotViewModel.appsList.observe(viewLifecycleOwner)` 动态更新 `allApps` 并刷新列表；若 `isAppsCatalogLoaded.value != true && isAppsLoading.value != true` 则触发 `snapshotViewModel.loadApps()`。
 
+**落地**（agent:ui-fixer，2026-11-07）：`AppsListComponent.Callbacks.filterIgnoredApps` 换成三态 `IgnoredAppsMode`：`AppsFragment` 与 `SelectAppFragment.newInstance`（向分组添加应用）用 `HIDE_IGNORED`，忽略列表读不到（`IgnoreAppsConfig` 的失败态）时照常显示全部应用，免得忽略文件损坏把应用页清空；`newInstanceForIgnoreApps` 用 `PICK_FOR_IGNORE`，读不到时不给候选（此时写入本来就会被丢弃，与原来一致）。`IgnoreAppsConfig` 新增 `ignoredKeySetOrNull()`（失败返回 null），`bindCatalog` 在后台取一次快照并记下；`onResume` 再取一次，与上次绑定时不同就用当前 `appsList` 重绑，从设置页返回即刷新。`IgnoreAppsFragment` 改为观察 `appsList`、`isAppsLoading`、`isAppsCatalogLoaded`，进入时目录未加载且不在加载就调 `loadApps()`；布局加 `progress_bar`，目录未加载（`AppsCatalogUi.shouldShowLoading`）且没有可显示的条目时显示进度，不再误报「暂无忽略的应用」。测试：新增 `AppsListFilterTest`（三种模式在列表可读/不可读时的结果）、`IgnoreAppsConfigKeySetTest`（文件缺失为空集、旧包名键归一到 user 0、读失败为 null、编辑后快照变化），`:app:testDebugUnitTest --tests 'tiiehenry.android.app.snapshot.main.*'` 全部通过。未做：真机验收（设置里加忽略后返回应用页立即消失、冷启动立刻进忽略页先转圈后出列表）。需求条目待补，建议文本见下一段。向分组添加应用的选择页也隐藏被忽略的应用，是按设置页文案「被忽略的应用不会显示在应用列表中」做的产品判断，需用户确认。
+
+建议需求条目（由 agent:spec-writer 落位）：「被忽略的应用不出现在应用页和向分组添加应用的选择页；忽略列表读不到时这两处照常显示全部应用，挑选要忽略的应用的页面不给候选。设置里改了忽略列表，回到应用页即生效。忽略页在应用目录加载完成前显示进度，不显示为空。」
+
 ## r07-2 应用页长按菜单「加入」只从 `archiveList` 的 `GroupCard` 取候选，折叠分组集内的分组无法被加入
 
 状态：成立。
@@ -53,6 +57,8 @@
 
 - 在 `ArchiveListProjector`（或 `SnapshotViewModel`）提供忽略折叠状态的全量有序分组卡片列表（所有 `SetSnap` 按 `isCollapsed = false` 投影 `GroupCard`），`AppsItemPopupMenu.showJoinGroupPicker` 改用该列表构造 `JoinTargetCard`。
 - 在 `ArchiveListProjectorTest` 或 `GroupMembershipResolverTest` 增加折叠分组集下仍能列出集内候选分组的单测。
+
+**落地**（agent:ui-fixer，2026-11-07）：没有改 repository，候选在界面侧算。`AppsItemPopupMenu.kt` 新增纯函数 `joinCandidateOrder(roots, sets, setPaths, groups)`：把所有 `SetSnap` 视为展开，复用 `ArchiveListProjector.deriveMembers` 与 `project`，只取 `GroupCard` 的 `(groupId, setId)`，顺序与存档 Tab 全部展开时一致。`showJoinGroupPicker` 用 `GlobalConfig.archiveRoots`、`groupSetList`、`groupList` 调它，再按 id 取 `SnapGroup` 交给 `GroupMembershipResolver.joinTargets`。`docs/systems/snapshot/APPS_TAB_ITEM_POPUP.md` 的候选定义与排除项表同步改写。测试：`AppsListFilterTest` 两条（折叠集内的组按 `groupOrder` 进候选且与独立组、展开集保持存档顺序；全是空集时候选为空），通过；`ArchiveListProjectorTest` 未改仍通过。未做：真机验收。属修复，引用 `APPS_TAB_ITEM_POPUP.md` 已有的「仅有集内组 → 集内组进候选」边界，不需要新需求条目。
 
 ## r07-3 时间线批量导出在主线程解析 `fileSystem`，且二次导出到同一目录因 `overwrite = false` 必败并报「暂无成功」
 
@@ -83,7 +89,7 @@
 - `TimelineBatchOperator.batchExport` 将 `val fs = SnapshotApp.getInstance().fileSystem` 与 `fs.mkdirs(destinationPath)` 移入 `launchGlobalBatch` 协程体内部（并用 `try/catch` 兜底）；`copyExportArchives` 改为 `overwrite = true`（或先删目标快照子目录），新增专门的导出复制失败文案替换 `:373` 的 `timeline_batch_no_success`。
 - `batchRestore`、`executeBatchDelete`、`batchExport` 统一在 `tryBeginBatchOperation()` 成功后回调 `onStarted` 清空多选；为删除和导出的 `loadingDialog` 注册 `setOnSuccessListener` 与 `setOnFailListener`；`executeBatchDelete` 按应用条目记录一次失败。
 
-**落地**（agent:mainthread-fixer，2026-11-07）：`TimelineBatchOperator.batchExport` 不再在主线程取 `fileSystem`，改在 `launchGlobalBatch` 的协程体里 `try { SnapshotApp.getInstance().fileSystem.also { it.mkdirs(destinationPath) } }`，解析或建目录抛错时把所有条目记为失败后返回，完成框照常收尾。`copyExportArchives` 改传 `overwrite = true`，同一目录再次导出、重试半成品都能成功（`LinkSafeFiles.copyEntry` 对已存在的目录合并、对文件替换，不跟随符号链接）；单条复制失败的原因改用新文案 `timeline_export_copy_failed`（三语）。`batchRestore`、`batchDelete`、`batchExport` 加 `onStarted` 参数，只在取得全局锁后调用；`TimelineFragment` 的恢复、删除、导出都改为在 `onStarted` 里 `clearSelection()`，被拒时保留多选，导出后退出多选。三个批处理的完成框统一经 `bindResultListeners` 绑「成功项」「失败项」。批删每个条目的删除循环抽成 `internal suspend fun deleteEntryArchives`，返回 `EntryDeleteOutcome(deletedAny, skippedLocked, failure)`，一个应用只记第一条失败、仍继续尝试其余存档；全部锁定的条目既不算成功也不算失败（与原来一致）。测试：新增 `TimelineBatchHelpersTest`（6 条：同一目录导出两次都成功、重试覆盖半成品、取消后不再复制、一个应用多份删不掉只记一次失败、抛错的删除记为失败且后续存档仍尝试、全锁定条目只计跳过）；`RootDepsOffMainThreadTest` 扫描 `batchExport` 在 `launchGlobalBatch(` 之前不出现 `fileSystem`。未做：真机验收；导出覆盖与「仅拿到锁才清多选」属行为变化，需求条目待补（本路不改 `docs/requirements/`）。
+**落地**（agent:mainthread-fixer，2026-11-07）：`TimelineBatchOperator.batchExport` 不再在主线程取 `fileSystem`，改在 `launchGlobalBatch` 的协程体里 `try { SnapshotApp.getInstance().fileSystem.also { it.mkdirs(destinationPath) } }`，解析或建目录抛错时把所有条目记为失败后返回，完成框照常收尾。`copyExportArchives` 改传 `overwrite = true`，同一目录再次导出、重试半成品都能成功（`LinkSafeFiles.copyEntry` 对已存在的目录合并、对文件替换，不跟随符号链接）；单条复制失败的原因改用新文案 `timeline_export_copy_failed`（三语）。`batchRestore`、`batchDelete`、`batchExport` 加 `onStarted` 参数，只在取得全局锁后调用；`TimelineFragment` 的恢复、删除、导出都改为在 `onStarted` 里 `clearSelection()`，被拒时保留多选，导出后退出多选。三个批处理的完成框统一经 `bindResultListeners` 绑「成功项」「失败项」。批删每个条目的删除循环抽成 `internal suspend fun deleteEntryArchives`，返回 `EntryDeleteOutcome(deletedAny, skippedLocked, failure)`，一个应用只记第一条失败、仍继续尝试其余存档；全部锁定的条目既不算成功也不算失败（与原来一致）。测试：新增 `TimelineBatchHelpersTest`（6 条：同一目录导出两次都成功、重试覆盖半成品、取消后不再复制、一个应用多份删不掉只记一次失败、抛错的删除记为失败且后续存档仍尝试、全锁定条目只计跳过）；`RootDepsOffMainThreadTest` 扫描 `batchExport` 在 `launchGlobalBatch(` 之前不出现 `fileSystem`。未做：真机验收；导出覆盖与「仅拿到锁才清多选」属行为变化，需求条目待补（本路不改 `docs/requirements/`）。需求已补：AS-12.1（批量导出覆盖已有目标），`TimelineBatchHelpersTest` 已标验收；AS-12.2（只有拿到全局批处理锁才清空多选）标为人工验证，agent:spec-writer 以代码阅读核对（2026-11-07）。
 
 ## r07-4 时间线并发查询无代际保护、已选中的「自定义」Chip 无法重开日期选择器，且退出多选后展开态失步
 
@@ -115,6 +121,8 @@
 - `TimelineFragment` 以 `timelineViewModel.timeRange.value?.preset` 驱动初始 Chip 选中态与 `previousChipId`，给 `binding.chipCustom` 增加点击监听以支持已选中时重开选择器，`revertToPreviousChip` 使用 `checkTimeChip(previousChipId)` 避免误触发监听器。
 - `TimelineAdapter` 在 `PAYLOAD_SELECTION` 处理分支中同时调用 `holder.bindExpand(item.entry)`，并遍历 `payloads` 列表而非只取 `payloads[0]`。
 
+**落地**（agent:ui-fixer，2026-11-07）：`TimelineViewModel.kt` 新增 `internal class LatestQueryRunner`（递增代际号 + 取消上一个 `Job`，查询在 `Dispatchers.Default`，结果回到 `viewModelScope` 的主线程再比对代际号），`requery` 经它写 `entries` 和 `isQuerying`，不再用 `postValue`；`bindGroupList` 去掉注册观察者后的第三次显式 `requery`（`timeRange` 恒有值，注册即触发）。`TimelineFragment`：`chipCustom` 单独挂点击监听打开日期选择器，选中变化监听对 `chip_custom` 直接返回，已选中时再点也能重开；`restorePersistedChip` 改以 `timelineViewModel.timeRange.value?.preset` 为准，持久化的自定义区间无效时勾 7 天，`previousChipId` 取当前 Chip（自定义时就是自定义）；`revertToPreviousChip` 改调 `checkTimeChip`，取消选择器不再触发选中监听把区间重置为 7 天。`TimelineAdapter.onBindViewHolder` 遍历去重后的全部 payload，`PAYLOAD_SELECTION` 同时 `bindExpand`，退出多选后原展开项立即收起。测试：新增 `LatestQueryRunnerTest`（旧查询在新查询之后算完也不覆盖新结果；先后两次查询都送达），通过。未做：真机验收（快速切 Chip、已选自定义再点、取消选择器、展开后多选再退出）。自定义 Chip 可重开、取消保留原区间属行为修正，建议需求条目：「时间线的时间范围以最后一次选择为准；已选中的『自定义』可再次点击修改区间，取消选择时保持打开前的范围。」
+
 ## r07-5 应用页重建或切回时筛选控件与 `AppsViewModel` 失步，标签预加载跨线程并发写非线程安全缓存，且选应用页多选下长按会清空已选
 
 状态：成立。
@@ -145,6 +153,10 @@
 - `bindCatalog` 先在后台计算好排序列表与标签预热（配合 r05-4 将 `AppTagHelper.appTagsCache` 改为 `ConcurrentHashMap`），切回主线程校验 `generation == bindGeneration` 后再更新 `viewModel.setAppsMap`；`AppsViewModel.applyFilter` 的分组标签过滤改用内存中的 `SnapGroup.apps` 快照或切 `Dispatchers.Default`。
 - `SelectAppAdapter` 长按改为仅在 `!selection.isMultiSelectMode` 时进入多选并勾选当前长按的 `appInfo`。
 
+**落地**（agent:ui-fixer，2026-11-07）：`AppsViewModel` 公开 `getCurrentQuery()`、`getFilterType()`；`AppsListComponent` 建 `CollapsibleSearchController` 时传 `initialQuery`，`AppFilterHelper.setupFilterIconToggles` 新增 `initial` 参数并按 `getFilterType()` 设系统/用户图标，切 Tab 重建后控件与列表一致。`bindCatalog` 在后台只做忽略过滤、排序和 `AppsViewModel.preloadAppTags`（改为伴生函数），切回主线程比对 `generation == bindGeneration` 后才 `clearTagFilter()` + `setAppsMap()`，旧代际不再写 `appsMap`。`AppsViewModel.applyFilter` 在主线程取输入快照，标签（含逐应用 `fileType` IPC）、分组归属与搜索过滤都在 `Dispatchers.Default` 算，代际号不变。`groupList` 观察者追加 `refreshTagsKeepingSelection()`：标签 id 与名称都没变就跳过（`setTags` 会收起已展开的标签行），否则重建 Chip 并保留仍存在的选中标签、丢掉已删分组的标签。`SelectAppAdapter` 长按改调 `enterMultiSelectWith(appInfo)`（`SelectAppSelection.enterMultiSelectWith`）：未在多选时进入并勾选该项，已在多选时什么也不做。`AppTagHelper.appTagsCache` 并发安全不在本路，由 agent:config-fixer 处理；本路的后台预热与后台过滤都依赖那项修复。测试：`SelectAppSelectionTest`（首次长按勾选、多选中再长按不清空）；`AppsListFilterTest` 的 `keptTagSelection` 一条，均通过。未做：真机验收（输入搜索词、关掉系统图标后切 Tab 再回来；分组改名后标签行更新）。属修复，不需要新需求条目。
+
+**落地**（agent:config-fixer，2026-11-07，仅标签缓存部分）：`AppTagHelper.appTagsCache` 换成 `ConcurrentHashMap`，键改为 `包名:userId:versionCode`，后台预热与主线程筛选可并发读写；详见 [r05-4](r05-config-group.md) 的落地与 `AppTagFilterTest.concurrentPreloadAndFilterDoNotCorruptTheCache`。筛选控件同步、`bindCatalog` 代际校验、分组标签过滤移出主线程和 `SelectAppAdapter` 长按由 agent:ui-fixer 负责。
+
 ## r07-6 `MainActivity` 权限检查存在作用域泄漏与返回后不复检，且时间线多处日期与分组信息硬编码中文或内部 ID
 
 状态：成立。
@@ -171,3 +183,5 @@
 
 - `MainActivity` 删去自建 `scope` 改用 `lifecycleScope`；`onResume()` 中若 `checkDialog?.isShowing == true && !allFilesAccessOk && Environment.isExternalStorageManager()` 则自动调用 `checkAllFilesAccess()`；`onCreate` 在未通过权限检查时不论 `savedInstanceState` 是否为空均执行检查。
 - 在 `values/strings.xml`、`values-zh-rCN/strings.xml`、`values-en/strings.xml` 新增日期与月份格式字符串，`TimelineGrouping` 与 `TimelineHeatmapView` 按当前 `context.resources.configuration.locales[0]` 格式化；`TimelineBatchOperator.kt:390` 改为 `archivedApp.group.name`。
+
+**落地**（agent:ui-fixer，2026-11-07）：`MainActivity` 删去自建 `scope`，延时弹框、Root 检查和 `ensureAppsCatalogLoaded` 都改用 `lifecycleScope`，Activity 销毁即取消；三处 `catch (e: Exception)` 前加 `catch (e: CancellationException) { throw e }`，取消不再被当成检查失败去重绑服务。`onSaveInstanceState` 记下「两项检查都已通过」；`onCreate` 只有在重建前已通过且当前仍有所有文件访问权限时才跳过检查直接 `ensureAppsCatalogLoaded()`，否则（含重建前未通过、进程被杀期间撤销了权限）都走 `showProviderCheckDialog()`。新增 `onResume()`：文件访问检查处于失败态而系统已授权时自动 `checkAllFilesAccess()`，从系统授权页返回即通过（弹框是否已显示都适用）；判断抽成 `hasAllFilesAccess()`。日期没有走字符串资源，改用 `TimelineDateFormats`（`DateFormat.getBestDateTimePattern` + `context.resources.configuration.locales[0]`）：分组标题 `yMMMd`、热力图月初 `MMM`、热力图日期与自定义 Chip `Md`，中文仍是「2026年11月7日 / 11月 / 11/7」，英文变为「Nov 7, 2026 / Nov / 11/7」，不必在三份 `strings.xml` 里各写一份格式串。`showSuccessAppsDialog` 改显示 `archivedApp.group.name`。测试：这些都依赖 Android 框架，本路没有新增 JVM 单测，只经编译与代码阅读。未做：真机验收（首次启动授权后返回自动通过、1 秒内旋转/切暗色不崩、英文界面的时间线日期与热力图标签宽度）。属修复，不需要新需求条目。

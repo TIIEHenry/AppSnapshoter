@@ -14,6 +14,21 @@ import tiiehenry.android.snapshot.fs.IFileType
 import tiiehenry.android.snapshot.provider.service.ISnapShotRootService
 import java.io.File
 
+/** Members follow `--`, so a name starting with `-` stays a name. */
+internal fun buildSingleTarCommand(
+    targetFile: String,
+    directory: String,
+    member: String,
+    excludes: List<String>,
+    excludeFiles: List<String>
+): List<String> {
+    val args = mutableListOf("tar", "-cpf", targetFile, "-C", directory)
+    excludes.forEach { args += "--exclude=$it" }
+    excludeFiles.forEach { args += listOf("-X", it) }
+    args += listOf("--", member)
+    return args
+}
+
 class FileSystemImpl(
     private val rootService: () -> ISnapShotRootService,
     private val manager: () -> FileSystemManager,
@@ -238,22 +253,7 @@ class FileSystemImpl(
                 sourceFile.parent ?: "."
             } else sourceFile.absolutePath
             val member = if (sourceType == IFileType.TYPE_FILE) sourceFile.name else "."
-            val args = mutableListOf("tar", "-cpf", targetFile, "-C", directory)
-
-            // 添加排除选项
-            excludes.forEach { exclude ->
-                args.add("--exclude=$exclude")
-            }
-
-            // 添加排除文件选项
-            excludeFiles.forEach { excludeFile ->
-                args.add("-X")
-                args.add(excludeFile)
-            }
-
-            // 添加要打包的文件（相对路径）
-            args.add("--")
-            args.add(member)
+            val args = buildSingleTarCommand(targetFile, directory, member, excludes, excludeFiles)
 
             Log.i("FileSystemProvider", "Executing tar command: ${args.joinToString(" ")}")
             // 调用root服务执行tar命令

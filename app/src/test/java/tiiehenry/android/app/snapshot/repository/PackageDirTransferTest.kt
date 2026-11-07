@@ -10,6 +10,7 @@ import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
 import kotlinx.coroutines.runBlocking
 
+/** 验收：AS-09.3、AS-09.4。 */
 class PackageDirTransferTest {
 
     @Test

@@ -121,105 +121,57 @@ object RetentionPolicyExecutor {
     fun analyzeArchivesToDelete(
         item: ArchivedApp,
         config: VersionRetentionConfig
-    ): List<ArchiveItem> {
-        val sortedArchives = ArchiveManager.getSortedArchives(item)
-        if (sortedArchives.isEmpty()) {
-            return emptyList()
-        }
+    ): List<ArchiveItem> = selectArchivesToDelete(
+        ArchiveManager.getSortedArchives(item), config, System.currentTimeMillis()
+    )
+}
 
-        val toDelete = mutableSetOf<ArchiveItem>()
-
-        // 获取已锁定存档（不参与清理）
-        val lockedArchives = sortedArchives.filter { it.metaInfo.isLocked }
-        val unlockedArchives = sortedArchives.filter { !it.metaInfo.isLocked }
-
-        Log.d(TAG, "存档总数: ${sortedArchives.size}, 已锁定: ${lockedArchives.size}, 未锁定: ${unlockedArchives.size}")
-
-        // 条件A: 最大保留版本数限制
-        if (config.isMaxVersionCountEnabled) {
-            val maxCount = config.maxVersionCount!!
-            // 锁定存档不计入最大保留数限制
-            val effectiveMax = maxCount
-
-            if (unlockedArchives.size > effectiveMax) {
-                // 跳过最新的 effectiveMax 个，其余加入删除列表
-                val excess = unlockedArchives.drop(effectiveMax)
-                val deletable = excess.filter { !it.metaInfo.isLocked }
-                toDelete.addAll(deletable)
-                Log.d(TAG, "条件A触发: 最大保留 $maxCount 个，将删除 ${deletable.size} 个存档")
-            }
-        }
-
-        // 条件B+条件C: 同版本保留策略
-        // 同版本保留数量 = 最低保留数 + 额外保留数
-        val minSameVersionCount = if (config.isMinSameVersionCountEnabled()) {
-            config.minSameVersionCount!!
-        } else {
-            0
-        }
-        val extraRetentionCount = if (config.isExtraRetentionEnabled()) {
-            config.extraRetentionCount ?: 0
-        } else {
-            0
-        }
-
-        // 计算该版本应保留的总数
-        val totalRetentionPerVersion = minSameVersionCount + extraRetentionCount
-
-        if (totalRetentionPerVersion > 0) {
-            // 按版本号分组（只考虑未锁定且未被条件A标记删除的存档）
-            val remainingArchives = unlockedArchives.filter { it !in toDelete }
-            val versionGroups = remainingArchives.groupBy {
-                it.metaInfo.packageInfo.versionCode
-            }
-
-            versionGroups.forEach { (versionCode, archives) ->
-                if (archives.size > totalRetentionPerVersion) {
-                    // 保留最新的 totalRetentionPerVersion 个，其余加入删除列表
-                    // archives 已经是有序的（因为 sortedArchives 是按时间降序）
-                    val toRemove = archives.drop(totalRetentionPerVersion)
-                    toDelete.addAll(toRemove)
-                    Log.d(TAG, "同版本保留触发: 版本 $versionCode 保留 $totalRetentionPerVersion 个（最低 $minSameVersionCount + 额外 $extraRetentionCount），将删除 ${toRemove.size} 个")
-                }
-            }
-        }
-
-        // 额外保留的过期检查（仅当有过期时间时）
-        if (config.isExtraRetentionEnabled() && config.hasExtraRetentionExpiry()) {
-            val extraCount = config.extraRetentionCount ?: 0
-            val expiryDays = config.extraRetentionDays!!
-            val expiryTime = System.currentTimeMillis() - (expiryDays * 24 * 60 * 60 * 1000L)
-
-            // 排除已被标记删除的存档
-            val remainingArchives = unlockedArchives.filter { it !in toDelete }
-
-            // 按版本分组
-            val versionGroups = remainingArchives.groupBy {
-                it.metaInfo.packageInfo.versionCode
-            }
-
-            versionGroups.forEach { (_, archives) ->
-                // 跳过最低保留数，检查额外保留区域是否过期
-                val extraArchives = archives.drop(minSameVersionCount)
-
-                extraArchives.forEach { archive ->
-                    if (archive.metaInfo.makeTime < expiryTime) {
-                        toDelete.add(archive)
-                        Log.d(TAG, "额外保留过期检查: 存档 ${archive.name} 已过期 (${formatDays(expiryDays)}前)")
-                    }
-                }
-            }
-        }
-
-        return toDelete.toList()
+/**
+ * [sortedArchives] newest first. Locked snapshots are never deleted and take no quota.
+ *
+ * - A: [VersionRetentionConfig.maxVersionCount] keeps the versions (`versionCode`) whose newest
+ *   unlocked snapshot is among the most recent M versions; every unlocked snapshot of an
+ *   older version is deleted.
+ * - B + C: within each kept version, the newest `minSameVersionCount + extraRetentionCount`
+ *   unlocked snapshots stay; beyond the first `minSameVersionCount`, those older than
+ *   `extraRetentionDays` are deleted too.
+ *
+ * Snapshots without package info have no version and are left alone.
+ */
+internal fun selectArchivesToDelete(
+    sortedArchives: List<ArchiveItem>,
+    config: VersionRetentionConfig,
+    now: Long,
+): List<ArchiveItem> {
+    val versionGroups = sortedArchives
+        .filter { !it.metaInfo.isLocked && it.metaInfo.packageInfo != null }
+        .groupBy { it.metaInfo.packageInfo.versionCode }
+        .values.toList()
+    val keptVersions = if (config.isMaxVersionCountEnabled) {
+        versionGroups.take(config.maxVersionCount!!)
+    } else {
+        versionGroups
     }
+    val toDelete = versionGroups.drop(keptVersions.size).flatten().toMutableList()
 
-    private fun formatDays(days: Int): String {
-        return when {
-            days >= 365 -> "${days / 365}年"
-            days >= 30 -> "${days / 30}个月"
-            days >= 7 -> "${days / 7}周"
-            else -> "${days}天"
+    val minSameVersionCount = if (config.isMinSameVersionCountEnabled()) config.minSameVersionCount!! else 0
+    val extraRetentionCount = if (config.isExtraRetentionEnabled()) config.extraRetentionCount!! else 0
+    val totalRetentionPerVersion = minSameVersionCount + extraRetentionCount
+    val expiryTime = if (config.isExtraRetentionEnabled() && config.hasExtraRetentionExpiry()) {
+        now - config.extraRetentionDays!! * 24L * 60 * 60 * 1000
+    } else {
+        null
+    }
+    for (archives in keptVersions) {
+        val retained = if (totalRetentionPerVersion > 0) {
+            toDelete += archives.drop(totalRetentionPerVersion)
+            archives.take(totalRetentionPerVersion)
+        } else {
+            archives
+        }
+        if (expiryTime != null) {
+            toDelete += retained.drop(minSameVersionCount).filter { it.metaInfo.makeTime < expiryTime }
         }
     }
+    return toDelete
 }

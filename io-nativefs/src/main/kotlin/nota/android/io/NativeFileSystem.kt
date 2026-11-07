@@ -9,6 +9,4 @@ object NativeFileSystem {
     }
 
     external fun calculateTreeSize(path: String): Long
-    external fun getUid(path: String): Int
-    external fun getGid(path: String): Int
 }

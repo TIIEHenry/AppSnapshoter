@@ -22,6 +22,8 @@ import tiiehenry.android.app.snapshot.archive.manage.RetentionPolicyExecutor
 import tiiehenry.android.app.snapshot.archive.make.ArchiveMaker
 import tiiehenry.android.app.snapshot.archive.make.commitSnapshot
 import tiiehenry.android.app.snapshot.archive.make.SnapshotWarning
+import tiiehenry.android.app.snapshot.archive.make.StagedSharedApk
+import tiiehenry.android.app.snapshot.archive.make.afterSnapshotPublished
 import tiiehenry.android.app.snapshot.archive.make.snapshotWarnings
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.restore.RestorePreflight
@@ -37,6 +39,7 @@ import tiiehenry.android.app.snapshot.main.launch.exception.ArchiveFailedExcepti
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.IItemProgressDialog
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.ItemProgressDialog
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
+import tiiehenry.android.app.snapshot.utils.releaseSuspensionThenEndOp
 import tiiehenry.android.snapshot.file.ICompressCallback
 import tiiehenry.android.snapshot.fs.CompressState
 import tiiehenry.android.snapshot.task.ITaskHandler
@@ -113,10 +116,12 @@ class SnapshotCreator(
             onFinish = { callback?.onFinish() },
         ) {
             val packageDir = item.packageDir
+            val packageName = item.appInfo.packageName
+            val userId = item.appInfo.userId
             val guard = tiiehenry.android.app.snapshot.repository.AppDataRepository.getInstance().packageOpGuard
             val packageOp = beginSnapshotPackageOp(
                 packageDir,
-                appOpKey(item.appInfo.userId, item.appInfo.packageName),
+                appOpKey(userId, packageName),
                 callerHoldsPackageOp,
                 guard::tryBeginPackageOp
             )
@@ -130,19 +135,15 @@ class SnapshotCreator(
                 return@launchWithFinish
             }
             var unfinishedSnapshotDir: String? = null
+            var unpublishedApk: StagedSharedApk? = null
             try {
                 val snapShotApp = SnapshotApp.getInstance()
                 val fs = snapShotApp.fileSystem
                 val appManager = snapShotApp.appManager
 
                 // 获取应用配置（使用 AppConfigManager 复用实例）
-                val appConfig = AppConfigManager.getInstance().getConfig(
-                    item.appInfo.packageName,
-                    item.appInfo.userId
-                )
+                val appConfig = AppConfigManager.getInstance().getConfig(packageName, userId)
                 val groupConfig = group.config
-                val packageName = item.appInfo.packageName
-                val userId = group.userId
                 Log.i(
                     TAG,
                     "createSnapshot pkg=$packageName user=$userId dir=${item.packageDir} group=${group.id}"
@@ -169,6 +170,7 @@ class SnapshotCreator(
                 var currentIndex = 0
                 if (snapshotTasks != null) {
                     unfinishedSnapshotDir = snapshotTasks.dir
+                    unpublishedApk = snapshotTasks.stagedApk
                     val tasks = snapshotTasks.tasks
                     val totalTask = tasks.size
                     fun updateIndex(index: Int) {
@@ -255,7 +257,7 @@ class SnapshotCreator(
                                 RestorePreflight.prepare(
                                     meta, snapshotTasks.dir, packageDir, null,
                                     meta.dataItems.orEmpty().contains("${CompressItems.COMPRESS_ITEM_APK}.json"),
-                                    readItem = { name, dir -> MetaInfoHelper.readDataItem(name, dir) },
+                                    readItem = { name, dir -> MetaInfoHelper.readDataItem(fs, name, dir) },
                                     verifyFile = { data, dir ->
                                         val path = RestorePreflight.childPath(dir, data.file)
                                         fs.fileType(path) == IFileType.TYPE_FILE &&
@@ -280,19 +282,20 @@ class SnapshotCreator(
                                 }
                                 published = true
                                 unfinishedSnapshotDir = null
+                                unpublishedApk = null
                             },
                             afterCommit = {
-                                checkCanceled()
-                                uninstallHandler?.let {
-                                    it.start()
-                                    if (it.state() != CompressState.COMPRESS_STATE_COMPLETE) {
-                                        throw ArchiveFailedException(context.getString(R.string.snapshot_uninstall_failed))
+                                backupWarnings = backupWarnings + afterSnapshotPublished(
+                                    uninstallHandler?.let { handler ->
+                                        {
+                                            handler.start()
+                                            handler.state() == CompressState.COMPRESS_STATE_COMPLETE
+                                        }
                                     }
-                                }
+                                )
                             }
                         )
                     } catch (e: Exception) {
-                        // A failed uninstall must never delete an already committed backup.
                         if (!published) fs.delete(snapshotTasks.dir)
                         throw e
                     }
@@ -309,6 +312,7 @@ class SnapshotCreator(
                                     when (warning) {
                                         SnapshotWarning.SSAID_READ_FAILED -> R.string.snapshot_warning_ssaid_read_failed
                                         SnapshotWarning.PERMISSIONS_READ_FAILED -> R.string.snapshot_warning_permissions_read_failed
+                                        SnapshotWarning.UNINSTALL_FAILED -> R.string.snapshot_warning_uninstall_failed
                                     }
                                 )
                             }
@@ -334,21 +338,25 @@ class SnapshotCreator(
                 }
             } finally {
                 unfinishedSnapshotDir?.let { pending ->
-                    runCatching { SnapshotApp.getInstance().fileSystem.delete(pending) }
+                    val fs = SnapshotApp.getInstance().fileSystem
+                    runCatching { fs.delete(pending) }
+                    ArchiveManager.discardUnpublishedSharedApk(fs, packageDir, unpublishedApk)
                 }
-                endSnapshotPackageOp(packageOp, guard::endPackageOp)
                 withContext(NonCancellable) {
-                    val packageName = item.appInfo.packageName
-                    val userId = group.userId
-                    if (!AppStatusHelper.releasePackageAfterSnapshot(packageName, userId)) {
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.snapshot_unsuspend_failed, packageName),
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    }
+                    releaseSuspensionThenEndOp(
+                        release = {
+                            if (!AppStatusHelper.releasePackageAfterSnapshot(packageName, userId)) {
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.snapshot_unsuspend_failed, packageName),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        },
+                        endOp = { endSnapshotPackageOp(packageOp, guard::endPackageOp) },
+                    )
                     ArchiveManager.reloadArchives(item, true)
                 }
             }

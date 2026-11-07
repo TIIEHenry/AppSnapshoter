@@ -23,6 +23,7 @@ import tiiehenry.android.app.snapshot.group.busyMessageRes
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.IItemProgressDialog
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
+import tiiehenry.android.app.snapshot.utils.releaseSuspensionThenEndOp
 import tiiehenry.android.snapshot.file.ICompressCallback
 import tiiehenry.android.snapshot.fs.CompressState
 import tiiehenry.android.snapshot.fs.IFileType
@@ -236,7 +237,7 @@ class InstanceStore(
                     RestorePreflight.prepare(
                         metadata, tasks.dir, archivedApp.packageDir, null,
                         metadata.dataItems.orEmpty().contains("${CompressItems.COMPRESS_ITEM_APK}.json"),
-                        readItem = { name, dir -> MetaInfoHelper.readDataItem(name, dir) },
+                        readItem = { name, dir -> MetaInfoHelper.readDataItem(fs, name, dir) },
                         verifyFile = { data, dir ->
                             val path = RestorePreflight.childPath(dir, data.file)
                             fs.fileType(path) == IFileType.TYPE_FILE &&
@@ -418,8 +419,10 @@ class InstanceStore(
             }
             throw e
         } finally {
-            guard.endPackageOp(dir, appKey)
-            AppStatusHelper.releasePackageAfterSnapshot(packageName, userId)
+            releaseSuspensionThenEndOp(
+                release = { AppStatusHelper.releasePackageAfterSnapshot(packageName, userId) },
+                endOp = { guard.endPackageOp(dir, appKey) },
+            )
         }
     }
 }

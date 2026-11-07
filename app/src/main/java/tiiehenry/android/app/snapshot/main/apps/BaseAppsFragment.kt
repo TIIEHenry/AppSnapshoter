@@ -33,9 +33,10 @@ abstract class BaseAppsFragment<VB : ViewBinding> : Fragment(), AppsListComponen
     protected val appManager: IAppManager get() = SnapshotApp.getInstance().appManager
 
     /**
-     * 是否过滤已忽略的应用，子类可覆盖此属性
+     * 如何处理已忽略的应用，子类可覆盖此属性
      */
-    override val filterIgnoredApps: Boolean = false
+    override val ignoredAppsMode: AppsListComponent.IgnoredAppsMode =
+        AppsListComponent.IgnoredAppsMode.SHOW_ALL
 
     /**
      * 创建 ViewBinding 实例，由子类实现

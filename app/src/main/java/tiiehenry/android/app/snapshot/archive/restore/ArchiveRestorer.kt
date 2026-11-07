@@ -18,9 +18,9 @@ import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
-import tiiehenry.android.app.snapshot.archive.ArchivedApks
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
+import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.PackageOpGuard
@@ -365,8 +365,9 @@ object ArchiveRestorer {
         val needRestoreApk = selectedTypes.contains(CompressItems.COMPRESS_ITEM_APK)
         val installed = appManager.isInstalled(packageName, userId)
 
-        var needInstallApk = needRestoreApk
-        if (needRestoreApk && installed) {
+        // Computed even when APK is not selected: a full restore would install it.
+        var installedApkMatches = false
+        if (installed) {
             val archiveVersionCode = archiveItem.metaInfo.packageInfo.versionCode
             val archiveApkSize = archiveItem.metaInfo.packageInfo.size
 
@@ -380,13 +381,12 @@ object ArchiveRestorer {
                 } else {
                     0L
                 }
-
-                if (installedVersionCode == archiveVersionCode && installedApkSize == archiveApkSize) {
-                    needInstallApk = false
-                    Log.i(TAG, "高级恢复: 跳过APK安装，版本相同")
-                }
+                installedApkMatches =
+                    installedVersionCode == archiveVersionCode && installedApkSize == archiveApkSize
             }
         }
+        val needInstallApk = needRestoreApk && !installedApkMatches
+        if (needRestoreApk && installedApkMatches) Log.i(TAG, "高级恢复: 跳过APK安装，版本相同")
 
         val hasDataTypes = selectedTypes.any { it != CompressItems.COMPRESS_ITEM_APK }
         if (hasDataTypes && !installed && !needInstallApk) {
@@ -424,7 +424,7 @@ object ArchiveRestorer {
         ) return
 
         val sideWarnings = completeRestore(
-            recordRestore = true,
+            recordRestore = coversAllSnapshotItems(archiveItem.metaInfo, selectedTypes, apkRequired = !installedApkMatches),
             writeRecord = { RestoreRecordWriter.onRestoreSuccess(archivedApp, archiveItem) },
         ) {
             if (restorePermissions) {
@@ -451,7 +451,7 @@ object ArchiveRestorer {
         RestorePreflight.prepare(
             archiveItem.metaInfo, archiveItem.path, archivedApp.packageDir,
             selectedTypes, needInstallApk,
-            readItem = { name, dir -> MetaInfoHelper.readDataItem(name, dir) },
+            readItem = { name, dir -> MetaInfoHelper.readDataItem(fs, name, dir) },
             verifyFile = { item, dir ->
                 val path = RestorePreflight.childPath(dir, item.file)
                 fs.fileType(path) == IFileType.TYPE_FILE &&
@@ -677,6 +677,22 @@ internal suspend fun completeRestore(
 ): List<RestoreWarning> {
     if (recordRestore) writeRecord()
     return restoreSide()
+}
+
+/**
+ * Whether an advanced restore of [selectedTypes] applied everything a full restore of this
+ * snapshot would. Only then may it write the restore record; a partial extraction must not
+ * take the app out of the "since last restore" scope. [apkRequired]: the installed APK
+ * differs from the snapshot's, so a full restore would install it.
+ */
+internal fun coversAllSnapshotItems(metaInfo: MetaInfo, selectedTypes: Set<String>, apkRequired: Boolean): Boolean {
+    val suffix = MetaInfoHelper.DATA_ITEM_FILE_EXTENSION
+    val required = metaInfo.dataItems.orEmpty()
+        .filter { it != "${CompressItems.COMPRESS_ITEM_APK}$suffix" }
+        .map { it.removeSuffix(suffix) } +
+        metaInfo.extraItems.orEmpty().keys.map { it.removeSuffix(suffix) } +
+        listOfNotNull(CompressItems.COMPRESS_ITEM_APK.takeIf { apkRequired })
+    return selectedTypes.containsAll(required)
 }
 
 internal suspend fun <T> beforeEachAppDataOverwrite(

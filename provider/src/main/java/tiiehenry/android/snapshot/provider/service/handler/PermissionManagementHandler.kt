@@ -7,7 +7,6 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.PackageManagerHidden
 import android.content.pm.PermissionInfo
-import android.os.RemoteException
 import android.os.UserHandle
 import android.os.UserHandleHidden
 import androidx.core.content.pm.PermissionInfoCompat
@@ -33,9 +32,9 @@ class PermissionManagementHandler(
                 packageName,
                 PackageManager.GET_PERMISSIONS,
                 userId
-            ) ?: throw RemoteException("Failed to get package info: $packageName")
+            ) ?: throw IllegalStateException("Failed to get package info: $packageName")
             val uid = packageInfo.applicationInfo?.uid
-                ?: throw RemoteException("Failed to get uid: $packageName")
+                ?: throw IllegalStateException("Failed to get uid: $packageName")
             val requestedPermissions = packageInfo.requestedPermissions?.toList() ?: listOf()
             val requestedPermissionsFlags =
                 packageInfo.requestedPermissionsFlags?.toList() ?: listOf()
@@ -67,7 +66,7 @@ class PermissionManagementHandler(
                 }
                 resultMap
             } catch (e: Exception) {
-                throw RemoteException("Failed to get ops: ${e.message}")
+                throw IllegalStateException("Failed to get ops: ${e.message}")
             }
             requestedPermissions.forEachIndexed { i, name ->
                 runCatching {
@@ -272,7 +271,7 @@ class PermissionManagementHandler(
         return try {
             mPackageManagerHidden.getPermissionFlags(permName, packageName, user)
         } catch (e: Exception) {
-            throw RemoteException("Failed to get permission flags: $permName for $packageName: ${e.message}")
+            throw IllegalStateException("Failed to get permission flags: $permName for $packageName: ${e.message}")
         }
     }
 
@@ -315,7 +314,7 @@ class PermissionManagementHandler(
                 userId
             ).applicationInfo?.uid ?: -1
         } catch (e: Exception) {
-            throw RemoteException("Failed to get uid for: $packageName: ${e.message}")
+            throw IllegalStateException("Failed to get uid for: $packageName: ${e.message}")
         }
     }
 
@@ -323,7 +322,7 @@ class PermissionManagementHandler(
         return try {
             UserHandleHidden.of(userId)
         } catch (e: Exception) {
-            throw RemoteException("Failed to get user handle for: $userId: ${e.message}")
+            throw IllegalStateException("Failed to get user handle for: $userId: ${e.message}")
         }
     }
 

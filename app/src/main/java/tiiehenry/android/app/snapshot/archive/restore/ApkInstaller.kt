@@ -2,8 +2,9 @@ package tiiehenry.android.app.snapshot.archive.restore
 
 import android.util.Log
 import kotlinx.coroutines.delay
+import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
-import tiiehenry.android.app.snapshot.archive.ArchivedApks
+import tiiehenry.android.app.snapshot.archive.SharedApks
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.main.launch.exception.InstallFailedException
 import tiiehenry.android.app.snapshot.main.launch.exception.MissingDataFileException
@@ -11,7 +12,10 @@ import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.ICompressCallback
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.CompressState
+import tiiehenry.android.snapshot.fs.IFileType
+import java.io.IOException
 import java.nio.file.Paths
+import java.util.UUID
 
 /**
  * APK 安装器 - 负责从存档中解压并安装 APK
@@ -31,7 +35,7 @@ object ApkInstaller {
         callback: DataItemCallback
     ): Boolean {
         Log.i(TAG, "restoreApk: $packageName")
-        val archiveDir = ArchivedApks.getArchivedApkDir(
+        val archiveDir = SharedApks.dir(
             archivedApp.packageDir,
             archiveItem.metaInfo.packageInfo.versionCode
         )
@@ -41,9 +45,8 @@ object ApkInstaller {
             throw MissingDataFileException(dataItem, archivedApksFile)
         }
 
-        val tempDir = fs.createTempFile("apk-", ".tmp")
-        fs.delete(tempDir)
-        fs.mkdirs(tempDir)
+        val tempDir = Paths.get(SnapshotApp.getInstance().cacheDir.absolutePath, "apk-${UUID.randomUUID()}").toString()
+        if (!fs.mkdirs(tempDir)) throw IOException(tempDir)
 
         var errorMsg: String? = null
         val compressCallback = object : ICompressCallback.Stub() {
@@ -83,6 +86,7 @@ object ApkInstaller {
 
             val apkFiles = mutableListOf<String>()
             listApkFiles(fs, tempDir, apkFiles)
+            apkFiles.sortWith(installOrder)
 
             if (apkFiles.isEmpty()) {
                 throw MissingDataFileException(dataItem, tempDir)
@@ -109,17 +113,21 @@ object ApkInstaller {
         }
     }
 
+    /** `base.apk` first, then by file name, so the install session sees the same order every time. */
+    internal val installOrder: Comparator<String> = compareBy<String>(
+        { Paths.get(it).fileName.toString() != "base.apk" },
+        { Paths.get(it).fileName.toString() },
+        { it },
+    )
+
     private fun listApkFiles(fs: IFileSystem, dir: String, apkFiles: MutableList<String>) {
-        val fileType = fs.fileType(dir)
-        if (fileType == 1) {
-            val files = fs.listDir(dir)
-            for (file in files) {
-                val fullPath = "$dir/$file"
-                if (fullPath.endsWith(".apk")) {
-                    apkFiles.add(fullPath)
-                } else if (fs.fileType(fullPath) == 1) {
-                    listApkFiles(fs, fullPath, apkFiles)
-                }
+        if (fs.fileType(dir) != IFileType.TYPE_DIR) return
+        for (file in fs.listDir(dir)) {
+            val fullPath = "$dir/$file"
+            if (fullPath.endsWith(".apk")) {
+                apkFiles.add(fullPath)
+            } else if (fs.fileType(fullPath) == IFileType.TYPE_DIR) {
+                listApkFiles(fs, fullPath, apkFiles)
             }
         }
     }

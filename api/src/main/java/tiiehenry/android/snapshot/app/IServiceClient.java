@@ -51,6 +51,8 @@ public abstract class IServiceClient<I extends IInterface> {
      * Increased when a new bind starts and when the saved binding is released.
      */
     private int bindGeneration = 0;
+    /** {@link #bindGeneration} at the moment {@link #client} was published. */
+    private int clientGeneration = -1;
     /** Context instance passed to the successful bindService / doBind. */
     private Context boundContext;
     /** ServiceConnection returned by doBind for that bind. */
@@ -213,7 +215,8 @@ public abstract class IServiceClient<I extends IInterface> {
     }
 
     public static boolean isMainThread() {
-        return Thread.currentThread() == Looper.getMainLooper().getThread();
+        Looper mainLooper = Looper.getMainLooper();
+        return mainLooper != null && Thread.currentThread() == mainLooper.getThread();
     }
 
     /**
@@ -268,14 +271,14 @@ public abstract class IServiceClient<I extends IInterface> {
                 return null;
             }
             onFetched(context, fetched);
-            return fetched;
+            return isDeliverable(fetched) ? fetched : null;
         } catch (TimeoutException e) {
             Log.w(getLogTag(), "Timeout waiting for service binding, checking if connected: " + this);
             I cachedClient;
             synchronized (clientLock) {
                 cachedClient = client;
             }
-            if (isBinderUsable(cachedClient)) {
+            if (isDeliverable(cachedClient)) {
                 Log.i(getLogTag(), "Service connected after timeout, returning client");
                 try {
                     onFetched(context, cachedClient);
@@ -283,7 +286,7 @@ public abstract class IServiceClient<I extends IInterface> {
                     Log.e(getLogTag(), "error: " + callbackError.getMessage());
                     return null;
                 }
-                return cachedClient;
+                return isDeliverable(cachedClient) ? cachedClient : null;
             }
             Log.e(getLogTag(), "Service not connected after timeout");
         } catch (CancellationException e) {
@@ -510,14 +513,15 @@ public abstract class IServiceClient<I extends IInterface> {
     }
 
     /**
-     * A non-null wait result must still be the current client and a living binder.
+     * A non-null wait result must still be the current client of the current binding
+     * generation and a living binder.
      */
     private boolean isDeliverable(@Nullable I fetched) {
         if (!isBinderUsable(fetched)) {
             return false;
         }
         synchronized (clientLock) {
-            if (client == null) {
+            if (client == null || clientGeneration != bindGeneration) {
                 return false;
             }
             if (client == fetched) {
@@ -596,42 +600,53 @@ public abstract class IServiceClient<I extends IInterface> {
         @Override
         public void onServiceConnected(ComponentName name, IBinder iBinder) {
             Log.i(getLogTag(), "onServiceConnected: " + name);
-            I service = null;
+            final I service;
+            final IBinder watched;
+            IBinder.DeathRecipient recipient = null;
             try {
                 if (iBinder == null) {
                     throw new IllegalStateException("iBinder is null");
                 }
                 service = asInterface(iBinder);
-                final IBinder watched = service.asBinder();
-                watchedBinder = watched;
+                watched = service.asBinder();
                 synchronized (clientLock) {
                     if (generation != bindGeneration || connectedOnce) {
                         return;
                     }
                     connectedOnce = true;
-                    client = service;
                 }
                 onConnected(service);
-                linkDeath(service, watched);
-                synchronized (clientLock) {
-                    if (generation != bindGeneration || client != service) {
-                        return;
-                    }
-                }
+                recipient = linkDeath(watched);
             } catch (Exception e) {
                 Log.e(getLogTag(), "asInterface failed: " + e.getMessage());
+                unlinkOwn();
                 synchronized (clientLock) {
-                    if (service != null && generation == bindGeneration && client == service) {
-                        client = null;
+                    if (generation == bindGeneration && !future.isDone()) {
+                        future.completeExceptionally(e);
                     }
-                }
-                if (!future.isDone()) {
-                    future.completeExceptionally(e);
                 }
                 return;
             }
-            if (!future.isDone()) {
-                future.complete(service);
+            boolean published = false;
+            synchronized (clientLock) {
+                if (generation == bindGeneration && !disconnectOnce) {
+                    if (watched.isBinderAlive()) {
+                        client = service;
+                        clientGeneration = generation;
+                        deathRecipient = recipient;
+                        if (!future.isDone()) {
+                            future.complete(service);
+                        }
+                        published = true;
+                    } else if (!future.isDone()) {
+                        future.completeExceptionally(
+                                new RemoteException("binder died before the client was published"));
+                    }
+                }
+            }
+            if (!published) {
+                unlinkOwn();
+                return;
             }
             delegate.onServiceConnected(name, iBinder);
         }
@@ -669,7 +684,12 @@ public abstract class IServiceClient<I extends IInterface> {
             delegate.onServiceDisconnected(name);
         }
 
-        private void linkDeath(I service, @Nullable IBinder watched) throws RemoteException {
+        /**
+         * Registers the death recipient before {@link #client} is published; until then
+         * {@code binderDied} sees no matching client and does nothing.
+         */
+        @NonNull
+        private IBinder.DeathRecipient linkDeath(@Nullable IBinder watched) throws RemoteException {
             if (watched == null) {
                 throw new RemoteException("binder is null");
             }
@@ -698,33 +718,20 @@ public abstract class IServiceClient<I extends IInterface> {
                     }
                 }
             };
+            watched.linkToDeath(recipient, 0);
             watchedBinder = watched;
             watchedRecipient = recipient;
-            try {
-                watched.linkToDeath(recipient, 0);
-            } catch (RemoteException e) {
-                watchedRecipient = null;
-                Log.w(getLogTag(), "linkToDeath failed: " + e.getMessage());
-                return;
-            }
-            synchronized (clientLock) {
-                if (generation != bindGeneration || client != service) {
-                    unlinkDeath(watched, recipient);
-                    if (deathRecipient == recipient) {
-                        deathRecipient = null;
-                    }
-                    return;
-                }
-                deathRecipient = recipient;
-            }
+            return recipient;
         }
 
         private void unlinkOwn() {
             IBinder binder = watchedBinder;
             IBinder.DeathRecipient recipient = watchedRecipient;
             unlinkDeath(binder, recipient);
-            if (deathRecipient == recipient) {
-                deathRecipient = null;
+            synchronized (clientLock) {
+                if (recipient != null && deathRecipient == recipient) {
+                    deathRecipient = null;
+                }
             }
         }
     }

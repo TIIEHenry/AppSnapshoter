@@ -13,7 +13,6 @@ object RootArgv {
     private val PM = listOf(CMD, "package")
     private val AM = listOf(CMD, "activity")
     private val APPOPS = listOf(CMD, "appops")
-    private const val DUMPSYS = "/system/bin/dumpsys"
     private const val CHCON = "/system/bin/chcon"
     private const val CHOWN = "/system/bin/chown"
     private const val LS = "/system/bin/ls"
@@ -71,11 +70,6 @@ object RootArgv {
             "-c", "android.intent.category.LAUNCHER",
             PackageNames.require(packageName)
         )
-
-    fun amMoveTaskToFront(taskId: Int): List<String> =
-        AM + listOf("moveTaskToFront", taskId.toString())
-
-    fun dumpsysActivityTasks(): List<String> = listOf(DUMPSYS, "activity", "tasks")
 
     fun appopsReset(userId: Int, packageName: String): List<String> =
         APPOPS + listOf("reset", "--user", userId.toString(), PackageNames.require(packageName))

@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
+/** 验收：AS-08.1。 */
 class SnapGroupLoadTest {
 
     @Test(timeout = 8000)

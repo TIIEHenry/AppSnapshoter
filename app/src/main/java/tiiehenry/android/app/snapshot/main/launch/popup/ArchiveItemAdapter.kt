@@ -406,7 +406,9 @@ class ArchiveItemAdapter(
                     guard.withPackageOp(packageDir, busy = null) {
                         try {
                             item.metaInfo.setLocked(newLockState)
-                            MetaInfoHelper.writeToArchive(item.metaInfo, item.path, true)
+                            MetaInfoHelper.writeToArchive(
+                                SnapshotApp.getInstance().fileSystem, item.metaInfo, item.path, true
+                            )
                         } catch (e: Exception) {
                             e.printStackTrace()
                             false
@@ -492,7 +494,7 @@ class ArchiveItemAdapter(
             val allRestoreOptions = mutableListOf<Pair<MetaDataItem, String?>>()
 
             val sharedApk = File(item.path).parent?.let { packageDir ->
-                MetaInfoHelper.readSharedApkDataItem(item.metaInfo, packageDir)
+                MetaInfoHelper.readSharedApkDataItem(SnapshotApp.getInstance().fileSystem, item.metaInfo, packageDir)
             }
             val apkItem = sharedApk ?: item.dataItems.firstOrNull {
                 it.name == CompressItems.COMPRESS_ITEM_APK

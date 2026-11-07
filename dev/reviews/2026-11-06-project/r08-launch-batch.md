@@ -28,6 +28,8 @@
 - 在 `GroupSortBottomSheet.kt:174-180` 收起分组集时，先执行 `removeAll` 移除该 `setId` 的 `SortableItem.Member`，再通过 `items.indexOfFirst { it is SortableItem.Root && it.root == item.root }` 定位当前下标写回 `expanded = false`。
 - 将 `GroupSortAdapter` 改为持有列表或每次变更统一调 `submitList(items.toList())`，守住「每个展开集的所有 `Member` 行严格紧跟在该 `Root` 之后，且保存前后 `Root` 集合不变」的不变量；新增 `GroupSortListTest` 覆盖展开后拖拽、收起与提取保存顺序。
 
+**落地**（agent:launch-fixer，2026-11-07）：按方案三条做。新增 `groupsort/GroupSortList.kt`，`canDrag`、`canMove`、`move`、`expand`、`collapse`、`memberOrder`、`roots` 都是纯函数：有任何分组集展开时顶层 `Root` 不可拖动（`ItemTouchHelper.getDragDirs` 返回 0，长按不会抬起），成员行只能与同集成员移动；`move` 改为取出再插入，与 `notifyItemMoved(from, to)` 同语义，不再交换两端；`expand`、`collapse` 都按分组集身份重新定位，不用旧下标。`GroupSortAdapter` 从 `ListAdapter` 改为持有列表的普通 `RecyclerView.Adapter`：拖动走 `submitMove`（只发 `notifyItemMoved`），展开收起走 `submit`（同步 `DiffUtil`），弹窗不再自己维护第二份 `items`，`saveSortOrder` 从适配器列表取 `roots` 与集内顺序。选了「展开时禁止拖顶层」而不是「开始拖动时自动收起」：拖动中途改列表会让 `ItemTouchHelper` 持有的位置失效。界面上没有提示「先收起才能拖顶层」，展开集的 ▾ 标记还在。`GroupSortListTest` 7 例覆盖：全部收起时顶层自由移动、取出插入语义、展开时顶层不可拖、成员只在本集内移动、展开收起往返不变、成员行在前时收起仍按身份定位、保存用的 `roots` 不受展开和成员移动影响。未做：真机验收（展开集后长按顶层项不应抬起；收起后再拖顶层并保存，重开弹窗顺序一致）。
+
 ## r08-2 分组卡片进入自定义拖拽排序模式后隐藏原排序按钮，而显示的完成按钮 `btnConfirm` 未绑定点击事件，导致无法正常退出排序模式
 
 状态：成立。
@@ -52,6 +54,8 @@
 - 在 `GroupActionsController.kt:218-225` 的 `setBatchRunning` 中同步设置 `binding.btnConfirm.isEnabled = !running`，守住「`isSortMode == true` 时右上角 `btnConfirm` 可见且点击必定退出拖拽排序、恢复工具栏按钮」的不变量。
 - 验证：单测或手测在自定义排序分组上长按 `btnMove` 进入排序模式后点击 `btnConfirm`，断言 `isSortMode` 回到 `false`、工具栏按钮恢复显示、组内应用点击与长按恢复正常。
 
+**落地**（agent:launch-fixer，2026-11-07）：`btnConfirm` 的点击监听放在 `GroupsAdapter.GroupViewHolder` 的 `init` 里，只调 `exitSortModeIfActive()`，没有写进 `GroupActionsController.setupActions`（该文件本轮由 agent:config-fixer 在改）。`exitSortModeIfActive` 读的是持有者当前的 `boundGroup` 和 `itemAdapter`，卡片复用到别的分组时也不会退到上一组，所以绑一次就够。方案第二条（`setBatchRunning` 里禁用 `btnConfirm`）有意没做：排序模式下工具栏其他按钮全部隐藏，`btnConfirm` 是唯一的退出入口，批量运行中禁用它会把卡片锁在排序模式；退出排序只是卸下 `ItemTouchHelper` 并刷新组内列表，和批处理不冲突。`LaunchUiSourceGuardTest` 的 `sort mode confirm button exits sort mode` 用源码扫描守住这条监听（项目单测没有 Android 运行时）。未做：真机验收（自定义排序分组长按 `btnMove` 进入排序，点右上角勾选退出，工具栏恢复、点击组内应用能启动）。
+
 ## r08-3 `ShotOptionsManager` 与 `ActionConfigManager` 在控件监听中直接原地修改共享配置对象，未点保存关闭弹窗后改动仍在内存生效并会被顺带写盘
 
 状态：成立。
@@ -75,6 +79,8 @@
 - 删除 `ShotOptionsManager.kt:45-74` 的 `setupCompressItemListeners` 与 `updateCompressItems`（`getCompressItems()` 已在 `saveConfig` 时从各 Chip 的 `isChecked` 读取），并在 `GroupConfigFragment.saveConfig` 与 `AppConfigFragment.saveConfig` 中统一通过 `shotOptionsManager` 写回 `shotConfig`。
 - 删除 `ActionConfigManager.kt:48-64` 中对 `actionConfig.isAutoSnapshot`、`actionConfig.isUninstallArchived` 和 `actionConfig.setCompressLevel(level)` 的即时赋值，滑块监听仅保留 `updateCompressLevelLabel(level)`，统一在 `saveToActionConfig`（`:112-118`）中写回。
 - 守住「未点击 `btnSave` 关闭配置弹窗时，`GroupConfig` 与 `AppConfig` 内存字段和磁盘文件均保持打开前状态」的不变量；验证：打开配置弹窗改动各项后直接关闭，断言 `shotConfig.items` 与 `actionConfig` 各字段不变且重开弹窗显示原值。
+
+**落地**（agent:launch-fixer，2026-11-07）：按方案前两条只改两个管理器。`ShotOptionsManager` 删掉 6 个 Chip 监听与 `updateCompressItems`，`ActionConfigManager` 删掉 `cbAutoSnapshot`、`cbUninstallArchived` 的即时赋值，滑块监听只调 `updateCompressLevelLabel`；两者的配置参数从 `private var` 改为 `private val`，类注释写明只在 `loadConfig` 读取。`GroupConfigFragment.saveConfig` 与 `AppConfigFragment.saveConfig` 本来就经 `getCompressItems()`、`saveToActionConfig()` 写回全部字段，没有改动，因此不需要 agent:config-fixer 配合；未点保存时控件状态只留在界面上，弹窗关闭即丢弃。同一弹窗里的 `VersionRetentionManager`（只在 `saveToConfig` 写）、`ExcludePatternsManager`（加载时复制成自己的映射）、`ExtraItemsManager`（自己的列表，启用切换先 `copy()`）核对过，都已经是保存时才提交。`LaunchUiSourceGuardTest` 两例用源码扫描守住：`ShotOptionsManager` 不出现 `shotConfig.x =`，`ActionConfigManager` 在 `saveToActionConfig` 之外不出现 `actionConfig.x =` 或 `actionConfig.setX(`。未做：真机验收（改 Chip、复选框和滑块后下滑关闭，重开显示原值；再切换一次应用锁定触发 `group.config.save()`，`shot.json`、`action.json` 不变）。
 
 ## r08-4 `GroupItemAdapter` 与 `ArchiveItemPopupMenu` 在主线程协程上直接执行 `ArchiveManager` 删档与重载，阻塞主线程且在文件服务需重连时触发主线程检查崩溃
 
@@ -102,7 +108,7 @@
 - 守住「`ArchiveManager` 的所有 `suspend` 入口无论从哪个调度器调用，均不在主线程解析 `Providers` 或执行文件系统 IPC」的不变量；顺手清理 `GroupItemAdapter.kt:373`、`:393` 和 `ArchiveItemPopupMenu.kt:241` 中冗余的 `withContext(Dispatchers.Main)`。
 - 验证：新增源码扫描或调度器单测确认 `ArchiveManager` 入口在 `Dispatchers.IO` 下求值依赖，并在杀掉 root 服务进程后长按应用打开弹窗或删档验证不崩溃。
 
-**落地**（agent:mainthread-fixer，2026-11-07）：按方案第一条在 `ArchiveManager` 内部收口。`mutate` 把 `block` 包进 `withContext(Dispatchers.IO)`（在 `withPackageOp` 取锁之后、finally 同步释放之前，取消时锁照常释放），`deleteArchive`、`clearAllArchives`、`deleteAppCompletely` 因此无论从哪个调度器调用都在 IO 上解析 `fileSystem` 并做文件操作；`reloadArchives` 整体改为 `withContext(Dispatchers.IO)`。`clearAllArchives`、`deleteAppCompletely` 的 `val fs = SnapshotApp.getInstance().fileSystem` 移进各自的 try，`deleteArchive` 改在 `deleteArchiveThenCleanup` 的 `delete` lambda 里取（那里已有 catch），解析失败得到 `Done(false)` 而不是抛到主线程协程。`GroupItemAdapter.clearAllArchives` / `deleteAppCompletely` 与 `ArchiveItemPopupMenu` 打开弹窗时的冗余 `withContext(Dispatchers.Main)` 删除，调用方仍在 `LauncherViewModel.viewModelScope`（主线程）上只做界面更新。时间线批删、保留策略、`SnapshotCreator` 本来就在 IO 上，多一次同调度器切换。`RootDepsOffMainThreadTest` 的 `ArchiveManager mutations and reload switch to the io dispatcher themselves` 用源码扫描守住两处 `withContext(Dispatchers.IO)`。未做：真机验收（杀 root 服务进程后长按应用、删档）。
+**落地**（agent:mainthread-fixer，2026-11-07）：按方案第一条在 `ArchiveManager` 内部收口。`mutate` 把 `block` 包进 `withContext(Dispatchers.IO)`（在 `withPackageOp` 取锁之后、finally 同步释放之前，取消时锁照常释放），`deleteArchive`、`clearAllArchives`、`deleteAppCompletely` 因此无论从哪个调度器调用都在 IO 上解析 `fileSystem` 并做文件操作；`reloadArchives` 整体改为 `withContext(Dispatchers.IO)`。`clearAllArchives`、`deleteAppCompletely` 的 `val fs = SnapshotApp.getInstance().fileSystem` 移进各自的 try，`deleteArchive` 改在 `deleteArchiveThenCleanup` 的 `delete` lambda 里取（那里已有 catch），解析失败得到 `Done(false)` 而不是抛到主线程协程。`GroupItemAdapter.clearAllArchives` / `deleteAppCompletely` 与 `ArchiveItemPopupMenu` 打开弹窗时的冗余 `withContext(Dispatchers.Main)` 删除，调用方仍在 `LauncherViewModel.viewModelScope`（主线程）上只做界面更新。时间线批删、保留策略、`SnapshotCreator` 本来就在 IO 上，多一次同调度器切换。`RootDepsOffMainThreadTest` 的 `ArchiveManager mutations and reload switch to the io dispatcher themselves` 用源码扫描守住两处 `withContext(Dispatchers.IO)`。未做：真机验收（杀 root 服务进程后长按应用、删档）。需求未补：「门面方法不在主线程解析 Provider」是实现约束，不是用户可见行为，不立需求条目；`AGENTS.md` 已有的那句（`fileSystem` 和 `users` 在 IO 线程取得）补上 `ArchiveManager` 的改写与重载，由 `RootDepsOffMainThreadTest` 守住（agent:spec-writer，2026-11-07）。
 
 ## r08-5 `SnapshotCreator` 在快照已发布后执行 `afterCommit` 取消检查与卸载，抛错时跳过保留策略并将已落盘的快照报告为失败
 
@@ -133,6 +139,8 @@
 - 保证 `publish` 成功后必然执行 `ArchiveManager.reloadArchives`、`RetentionPolicyExecutor.applyPolicy`、`callback?.onSuccess()`、`loadingDialog.dismissItem()` 及告警展示，守住「快照一旦发布落盘，必计为快照成功并执行保留策略」的不变量。
 - 在 `SnapshotCommitTest.kt` 中补充测试：验证 `publish` 完成后即使取消标志置位或提交后附加动作报错，也不会将已发布快照回滚或报告为快照创建失败。
 
+**落地**（agent:archive-fixer，2026-11-07）：`afterCommit` 去掉 `checkCanceled()`，最后一道取消门禁停在 `publish` 移动目录之前。卸载交给新增的纯函数 `afterSnapshotPublished(uninstall)`：卸载返回失败或抛异常时，只返回 `SnapshotWarning.UNINSTALL_FAILED`，并入 `backupWarnings`。之后照常 `reloadArchives`、执行保留策略、`onSuccess`，并在「快照已保存，但：…」提示里显示「未能卸载应用」（新增 `snapshot_warning_uninstall_failed`，三语；不再使用的 `snapshot_uninstall_failed` 已删除）。分组批量存档因此把这类应用计入成功。测试：`SnapshotCommitTest` 新增 `after publication a failed uninstall is a warning, not a failure`（卸载返回假、抛异常、成功、未开启四种）。取消标志在发布后已不再被读取，所以这条没有单独写测试。未做：批量存档的结果页不会单列「已保存但未卸载」的应用，只在单项的提示里出现。
+
 ## r08-6 `ExtraItemsManager` 将文件选择器根路径写死为 `Download` 目录且 `FilePickerBottomSheet` 限制向上导航，导致额外项目无法浏览应用数据目录或其他存储目录
 
 状态：收窄。
@@ -160,3 +168,5 @@
 - 在 `FilePickerBottomSheet.kt` 中抽取出纯函数正规化 `rootPath` 与 `currentPath`（`trim()` 后用 `Paths.get(path).normalize().toString()` 去掉尾斜杠与冗余分隔符），`navigateUp` 与 `getRelativePath` 均基于正规化后的 `Path.startsWith` / `relativize` 计算，不再用字符串长度比较，`loadFilesInternal`（`:262`）改用 `Paths.get(path, fileName).toString()` 拼接。
 - 在 `ExtraItemsManager.kt:80-88` 与 `ExtraItemEditBottomSheet.kt:59`、`:150-155` 中，将默认浏览根改为当前用户外部存储根目录（如 `/storage/emulated/$userId` 或 `Environment.getExternalStorageDirectory().absolutePath`），并在 `ExtraItemEditBottomSheet.kt:181` 传入 `binding.etPath.text.toString().trim()`。
 - 新增单测覆盖 `FilePickerBottomSheet` 的路径正规化、带尾斜杠或空白 `rootPath` 下的 `navigateUp` 与 `getRelativePath` 计算。
+
+**落地**（agent:launch-fixer，2026-11-07）：按方案做，浏览根按 [额外项目路径允许域](../../../docs/decisions/extra-item-restore-target.md) 收窄。`FilePickerBottomSheet.kt` 新增纯函数 `filePickerNormalize`、`filePickerChild`、`filePickerParentWithin`、`filePickerRelativePath`、`filePickerResolve`，都基于 `java.nio.file.Path` 的分量比较：`onCreate` 先规范化根（去空白、尾斜杠、`//`、`.`），`navigateUp` 只在父目录仍在根内时上移，不再经 `fileSystem.getParent` 在主线程做 IPC；子项路径用 `Paths.get(dir, name)` 拼接；`/sdcard/foobar` 不再被当成 `/sdcard/foo` 的子路径。`loadFiles` 里 `SnapshotApp.getInstance().fileSystem` 顺手移进 `withContext(Dispatchers.IO)`。`ExtraItemEditBottomSheet` 去掉 `rootPath` 参数和 `Download` 默认值，点路径框的文件夹图标先弹跟手菜单选浏览根：共享存储 `/storage/emulated/{userId}`、本应用 `/data/user/{userId}/{pkg}`、`/data/user_de/{userId}/{pkg}`（`ExtraItemBrowseRoot`，标签复用 `archive_data_type_user`、`archive_data_type_user_de`，新增 `extra_item_browse_shared_storage` 三语言），三处都在决策允许域之内，没有放开到 `/data/data` 全目录或其他用户；包名为空时只给共享存储。选中项经 `filePickerResolve` 拼回绝对路径，打开排除规则弹窗时传 `etPath` 的 `trim()` 值。`ExtraItemsManager` 不再传根。`FilePickerPathsTest` 7 例覆盖：规范化、带尾斜杠根下子目录返回根、上移不越过根且不把 `foobar` 当成 `foo` 的子路径、相对路径按分量计算、相对路径拼回绝对路径、三个浏览根的路径、无包名时只有共享存储。未做：根内仍能选到 `Android`、`Android/data/<其他包>` 这类决策禁止的子路径，拦截由下一轮 `ExtraItemTargets` 在 `confirmEdit` 落地（AS-06.3）；真机验收（`/storage/emulated/{u}` 对非 0 用户在 root 服务的挂载命名空间里是否可列出，三个根各选一次并保存，带尾斜杠的路径打开排除规则浏览后能退回根）。

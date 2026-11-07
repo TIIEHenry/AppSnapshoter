@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 验收：AS-10.2。 */
 class InstalledCatalogScanTest {
 
     @Test

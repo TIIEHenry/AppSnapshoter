@@ -24,7 +24,6 @@ import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.CompressState
 import tiiehenry.android.snapshot.fs.IFileType
 import tiiehenry.android.snapshot.task.ITaskHandler
-import java.io.File
 import java.nio.file.Paths
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -123,16 +122,17 @@ object ArchiveMaker {
             val excludePatternsMap = excludeConfig.getItemExcludePatternsMap()
 
             val realCompressItems = mutableSetOf<String>()
-            val installedApks = listOf(applicationInfo.publicSourceDir) +
-                applicationInfo.splitPublicSourceDirs.orEmpty()
+            val installedApks = ApksUtil.installedApkPaths(applicationInfo)
             // Recorded even when the APK item is off: an APK-less snapshot still installs
             // the shared APK of the same content when the app is missing.
             val apkDigest = SharedApks.contentDigest(installedApks.map { apk ->
                 try { fileSystem.md5(apk) } catch (_: Exception) { null }
             })
             if (apkDigest == null) Log.w("ArchiveMaker", "cannot hash installed APKs of ${appInfo.packageName}")
+            var stagedApk: StagedSharedApk? = null
             val handler =
                 createMetaInfoTask(
+                    fileSystem,
                     appInfo,
                     appManager,
                     packageInfo,
@@ -140,7 +140,8 @@ object ArchiveMaker {
                     apkDigest,
                     realCompressItems,
                     extraItemsMap,
-                    archiveDir
+                    archiveDir,
+                    beforeManifest = { stagedApk?.let { publishStagedSharedApk(fileSystem, it) } },
                 )
             tasks["meta-info"] = handler
             // 处理额外压缩项目。重名和会逃出存档目录的名称在压缩前失败。
@@ -161,6 +162,7 @@ object ArchiveMaker {
                         arrayListOf(),
                         compressLevel,
                         createCompressCallback(
+                            fileSystem,
                             callback,
                             dataItems,
                             algorithm,
@@ -183,7 +185,8 @@ object ArchiveMaker {
                             archivedApp.packageDir,
                             packageInfo.longVersionCode
                         )
-                        val apkPath = applicationInfo.publicSourceDir
+                        val apkPath = installedApks.firstOrNull()
+                            ?: throw IOException("APK path unavailable: ${appInfo.packageName}")
                         val extension = compressor.fileExtension(algorithm, item, apkPath)
                         val size = ApksUtil.calculateInstalledApkSize(fileSystem, applicationInfo)
                         if (apkDigest == null) throw IOException("APK digest unavailable: $apkPath")
@@ -192,6 +195,7 @@ object ArchiveMaker {
                         val filePath = Paths.get(apkDataItemDir, fileName).absolutePathString()
                         realCompressItems.add(item)
                         val savedApk = MetaInfoHelper.readSharedApkDataItem(
+                            fileSystem,
                             MetaInfo().also { meta ->
                                 meta.packageInfo = MetaPackageInfo().also {
                                     it.versionCode = packageInfo.longVersionCode
@@ -208,24 +212,31 @@ object ArchiveMaker {
                             )) {
                             continue
                         }
-                        // Same stem means the same installed content, so replacing a payload
-                        // whose descriptor is missing or stale cannot change what others restore.
-                        if (fileSystem.exists(filePath) && !fileSystem.delete(filePath)) throw IOException(filePath)
+                        // Packed inside the pending snapshot and moved into apks/ only when the
+                        // manifest is written, so a failed or cancelled snapshot leaves nothing there.
+                        val stagingDir = Paths.get(archiveDir, APK_STAGING_DIR).absolutePathString()
+                        if (!fileSystem.mkdirs(stagingDir)) throw IOException(stagingDir)
+                        stagedApk = StagedSharedApk(
+                            stagingDir, apkDataItemDir, fileName,
+                            "$id${MetaInfoHelper.DATA_ITEM_FILE_EXTENSION}",
+                            packageInfo.longVersionCode, id, size,
+                        )
                         val compressLevel = 3// apk use static compress level 高level 压缩不了太多内存了
                         val apks = installedApks.toMutableList()
                         val task = compressor.compressMultiple(
                             algorithm,
                             apks,
-                            filePath,
+                            Paths.get(stagingDir, fileName).absolutePathString(),
                             compressLevel,
                             createCompressCallback(
+                                fileSystem,
                                 callback,
                                 dataItems,
                                 algorithm,
                                 compressLevel,
                                 fileName,
                                 id,
-                                apkDataItemDir
+                                stagingDir
                             )
                         )
                         tasks[item] = task
@@ -247,6 +258,7 @@ object ArchiveMaker {
                                 arrayListOf(),
                                 compressLevel,
                                 createCompressCallback(
+                                    fileSystem,
                                     callback,
                                     dataItems,
                                     algorithm,
@@ -276,6 +288,7 @@ object ArchiveMaker {
                                 arrayListOf(),
                                 compressLevel,
                                 createCompressCallback(
+                                    fileSystem,
                                     callback,
                                     dataItems,
                                     algorithm,
@@ -306,6 +319,7 @@ object ArchiveMaker {
                                 arrayListOf(),
                                 compressLevel,
                                 createCompressCallback(
+                                    fileSystem,
                                     callback,
                                     dataItems,
                                     algorithm,
@@ -335,6 +349,7 @@ object ArchiveMaker {
                                 arrayListOf(),
                                 compressLevel,
                                 createCompressCallback(
+                                    fileSystem,
                                     callback,
                                     dataItems,
                                     algorithm,
@@ -365,6 +380,7 @@ object ArchiveMaker {
                                 arrayListOf(),
                                 compressLevel,
                                 createCompressCallback(
+                                    fileSystem,
                                     callback,
                                     dataItems,
                                     algorithm,
@@ -386,7 +402,7 @@ object ArchiveMaker {
                 tasks["uninstall-app"] = uninstallTask
             }
 
-            return SnapshotTasks(archiveDir, tasks, finalDir)
+            return SnapshotTasks(archiveDir, tasks, finalDir, stagedApk)
         } catch (e: Exception) {
             e.printStackTrace()
             pendingDir?.let { fileSystem.delete(it) }
@@ -395,6 +411,7 @@ object ArchiveMaker {
     }
 
     private fun createMetaInfoTask(
+        fileSystem: IFileSystem,
         appInfo: AppInfo,
         appManager: IAppManager,
         packageInfo: PackageInfo,
@@ -402,7 +419,8 @@ object ArchiveMaker {
         apkDigest: String?,
         compressItems: Set<String>,
         extraItemsMap: Map<String, String>,
-        archiveDir: String
+        archiveDir: String,
+        beforeManifest: () -> Unit,
     ): ITaskHandler.Stub {
         val makeTime = System.currentTimeMillis()
         val handler = object : ITaskHandler.Stub() {
@@ -461,57 +479,16 @@ object ArchiveMaker {
                         MetaInfoHelper.SIDE_STATE_READ_FAILED
                     }
 
+                    beforeManifest()
                     // 分别保存 meta-info.json（使用 compressItems）、permissions.json 和各个 data-item.json
-                    MetaInfoHelper.writePendingMetaInfo(metaInfo, File(archiveDir))
-                    if (permissions != null && !MetaInfoHelper.writePermissions(permissions, File(archiveDir))) {
-                        throw IOException(File(archiveDir, MetaInfoHelper.PERMISSIONS_FILE_NAME).absolutePath)
+                    MetaInfoHelper.writePendingMetaInfo(fileSystem, metaInfo, archiveDir)
+                    if (permissions != null) {
+                        MetaInfoHelper.writePermissions(fileSystem, permissions, archiveDir)
                     }
                     state = CompressState.COMPRESS_STATE_COMPLETE
                 } catch (e: Exception) {
                     e.printStackTrace()
                     Log.e("SnapShotMaker", "MetaInfo task error: ${e.message}", e)
-                    state = CompressState.COMPRESS_STATE_ERROR
-                }
-            }
-
-            override fun cancel() {
-                isCancel.set(true)
-            }
-        }
-        return handler
-    }
-
-    private fun createPermissionTask(
-        appInfo: AppInfo,
-        appManager: IAppManager,
-        packageInfo: PackageInfo,
-        applicationInfo: ApplicationInfo,
-        compressItems: Set<String>,
-        archiveDir: String
-    ): ITaskHandler.Stub {
-        val handler = object : ITaskHandler.Stub() {
-            var state = CompressState.COMPRESS_STATE_NONE
-            var isCancel = AtomicBoolean(false)
-            override fun id(): String {
-                return "permissions"
-            }
-
-            override fun state(): Int {
-                return state
-            }
-
-            override fun start() {
-                state = CompressState.COMPRESS_STATE_RUNNING
-                try {
-                    val permissions = appInfo.getPermissions(appManager)
-                        .map { MetaPermission.fromAppPermission(it) }
-                    if (!MetaInfoHelper.writePermissions(permissions, File(archiveDir))) {
-                        throw IOException(File(archiveDir, MetaInfoHelper.PERMISSIONS_FILE_NAME).absolutePath)
-                    }
-                    state = CompressState.COMPRESS_STATE_COMPLETE
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    Log.e("SnapShotMaker", "Permission task error: ${e.message}", e)
                     state = CompressState.COMPRESS_STATE_ERROR
                 }
             }
@@ -529,6 +506,7 @@ object ArchiveMaker {
     }
 
     private fun createCompressCallback(
+        fileSystem: IFileSystem,
         callback: ICompressCallback,
         dataItems: MutableList<MetaDataItem>,
         algorithm: String,
@@ -572,7 +550,7 @@ object ArchiveMaker {
                 )
                 dataItem.isSourceFile = sourceFile
                 dataItems.add(dataItem)
-                MetaInfoHelper.saveDataItem(dataItem, File(archiveDir))
+                MetaInfoHelper.saveDataItem(fileSystem, dataItem, archiveDir)
             }
 
             override fun onError(msg: String?) {
@@ -677,7 +655,17 @@ internal fun snapshotWarnings(meta: MetaInfo): List<SnapshotWarning> = buildList
     if (meta.permissionsState == MetaInfoHelper.SIDE_STATE_READ_FAILED) add(SnapshotWarning.PERMISSIONS_READ_FAILED)
 }
 
-internal enum class SnapshotWarning { SSAID_READ_FAILED, PERMISSIONS_READ_FAILED }
+internal enum class SnapshotWarning { SSAID_READ_FAILED, PERMISSIONS_READ_FAILED, UNINSTALL_FAILED }
+
+/**
+ * Post-publication actions of a snapshot. The snapshot is already on disk, so neither a
+ * cancel request nor a failed [uninstall] turns it into a failed snapshot.
+ */
+internal fun afterSnapshotPublished(uninstall: (() -> Boolean)?): List<SnapshotWarning> {
+    if (uninstall == null) return emptyList()
+    val uninstalled = try { uninstall() } catch (_: Exception) { false }
+    return if (uninstalled) emptyList() else listOf(SnapshotWarning.UNINSTALL_FAILED)
+}
 
 internal fun snapshotWritePathMismatch(
     cardPackageDir: String,

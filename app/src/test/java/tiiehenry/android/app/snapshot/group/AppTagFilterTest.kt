@@ -123,8 +123,49 @@ class AppTagFilterTest {
         assertEquals(listOf(installed), result)
     }
 
-    private fun app(pkg: String, userId: Int = 0): AppInfo =
-        AppInfo(BatchTestStubFileSystem, BatchTestStubAppManager, pkg, userId)
+    @Test
+    fun samePackageInAnotherUserGetsItsOwnTags() {
+        val owner = app("com.example", userId = 0).also { it.forceXposedModule = true }
+        val work = app("com.example", userId = 10).also { it.forceXposedModule = false }
+        val result = AppTagHelper.filterAppsByTags(listOf(owner, work), setOf(AppTag.TAG_XPOSED))
+        assertEquals(listOf(owner), result)
+    }
+
+    @Test
+    fun upgradedVersionIsRecomputedWithoutClearingTheCache() {
+        val old = app("com.example", versionCode = 1).also { it.forceXposedModule = false }
+        assertTrue(AppTagHelper.getAppTags(old).isEmpty())
+        val upgraded = app("com.example", versionCode = 2).also { it.forceXposedModule = true }
+        assertEquals(listOf(AppTag.XPOSED_TAG), AppTagHelper.getAppTags(upgraded))
+    }
+
+    @Test
+    fun concurrentPreloadAndFilterDoNotCorruptTheCache() {
+        val apps = (0 until 2000).map { i ->
+            app("com.example.p$i").also { it.forceXposedModule = i % 2 == 0 }
+        }
+        val errors = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val threads = (0 until 4).map { t ->
+            Thread {
+                try {
+                    if (t % 2 == 0) {
+                        apps.forEach { AppTagHelper.getAppTags(it) }
+                    } else {
+                        repeat(5) { AppTagHelper.filterAppsByTags(apps, setOf(AppTag.TAG_XPOSED)) }
+                    }
+                } catch (e: Throwable) {
+                    errors += e
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertTrue(errors.toString(), errors.isEmpty())
+        assertEquals(1000, AppTagHelper.filterAppsByTags(apps, setOf(AppTag.TAG_XPOSED)).size)
+    }
+
+    private fun app(pkg: String, userId: Int = 0, versionCode: Long = 0): AppInfo =
+        AppInfo(BatchTestStubFileSystem, BatchTestStubAppManager, pkg, userId, versionCode = versionCode)
 
     private fun group(id: String, userId: Int, path: String): SnapGroup =
         SnapGroup(id).detach(path = path, userId = userId)

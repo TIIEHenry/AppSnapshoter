@@ -39,13 +39,17 @@ class SelectAppFragment : BottomSheetDialogFragment(), AppsListComponent.Callbac
     private var groupId: String? = null
     private var onAppsSelected: ((List<AppInfo>) -> Unit)? = null
 
-    override var filterIgnoredApps: Boolean = false
+    override var ignoredAppsMode: AppsListComponent.IgnoredAppsMode =
+        AppsListComponent.IgnoredAppsMode.HIDE_IGNORED
         private set
 
     companion object {
         private const val ARG_GROUP_ID = "group_id"
-        private const val ARG_FILTER_IGNORED = "filter_ignored"
+        private const val ARG_IGNORED_APPS_MODE = "ignored_apps_mode"
 
+        /**
+         * 向分组添加应用：与应用页一样隐藏已忽略的应用
+         */
         fun newInstance(
             groupId: String,
             onAppsSelected: (List<AppInfo>) -> Unit
@@ -53,7 +57,7 @@ class SelectAppFragment : BottomSheetDialogFragment(), AppsListComponent.Callbac
             return SelectAppFragment().apply {
                 arguments = Bundle().apply {
                     putString(ARG_GROUP_ID, groupId)
-                    putBoolean(ARG_FILTER_IGNORED, false)
+                    putString(ARG_IGNORED_APPS_MODE, AppsListComponent.IgnoredAppsMode.HIDE_IGNORED.name)
                 }
                 this.onAppsSelected = onAppsSelected
             }
@@ -69,7 +73,7 @@ class SelectAppFragment : BottomSheetDialogFragment(), AppsListComponent.Callbac
             return SelectAppFragment().apply {
                 arguments = Bundle().apply {
                     putString(ARG_GROUP_ID, groupId)
-                    putBoolean(ARG_FILTER_IGNORED, true)
+                    putString(ARG_IGNORED_APPS_MODE, AppsListComponent.IgnoredAppsMode.PICK_FOR_IGNORE.name)
                 }
                 this.onAppsSelected = onAppsSelected
             }
@@ -79,7 +83,9 @@ class SelectAppFragment : BottomSheetDialogFragment(), AppsListComponent.Callbac
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         groupId = arguments?.getString(ARG_GROUP_ID)
-        filterIgnoredApps = arguments?.getBoolean(ARG_FILTER_IGNORED, false) ?: false
+        ignoredAppsMode = arguments?.getString(ARG_IGNORED_APPS_MODE)
+            ?.let { name -> AppsListComponent.IgnoredAppsMode.entries.firstOrNull { it.name == name } }
+            ?: AppsListComponent.IgnoredAppsMode.HIDE_IGNORED
     }
 
     override fun onCreateView(

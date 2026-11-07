@@ -1,7 +1,6 @@
 package tiiehenry.android.app.snapshot.external
 
 import android.os.Bundle
-import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.OnBackPressedCallback
 import kotlinx.coroutines.CancellationException
@@ -19,6 +18,8 @@ import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.ItemProgr
 class InstanceConfirmActivity : AppCompatActivity() {
     private var confirming = false
     private var pendingId = ""
+    private var restore: RestoreProgress? = null
+    private var progress: ItemProgressDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -26,6 +27,22 @@ class InstanceConfirmActivity : AppCompatActivity() {
         setContentView(binding.root)
         val id = intent.getStringExtra(InstanceConfirmations.EXTRA_ID).orEmpty()
         pendingId = id
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (confirming) return
+                cancelPending(pendingId)
+                finish()
+            }
+        })
+        // Recreated while the confirmed restore is still running: the prompt is
+        // already taken, so show the restore's progress instead of closing.
+        InstanceConfirmations.restoring(id)?.let { running ->
+            confirming = true
+            binding.btnConfirm.isEnabled = false
+            binding.btnCancel.isEnabled = false
+            showProgress(running)
+            return
+        }
         val pending = InstanceConfirmations.peek(id)
         if (pending == null) {
             finish()
@@ -55,15 +72,18 @@ class InstanceConfirmActivity : AppCompatActivity() {
             confirming = true
             binding.btnConfirm.isEnabled = false
             binding.btnCancel.isEnabled = false
-            val progress = ItemProgressDialog(this)
-            progress.setItemMessage(getString(R.string.instance_progress_restore, job.instanceName))
-            progress.showItem()
+            InstanceConfirmations.dismiss(this, id)
+            val running = InstanceConfirmations.beginRestore(
+                id,
+                getString(R.string.instance_progress_restore, job.instanceName),
+            )
+            showProgress(running)
             // The restore must survive Activity recreation; cancelling it midway can
             // leave the target app with partially restored data.
             val appContext = applicationContext
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 try {
-                    val message = InstanceStore(appContext, job.card, progress)
+                    val message = InstanceStore(appContext, job.card, running)
                         .restore(job.instanceId, job.externalId)
                     InstanceGateway.complete(id, "done", message)
                 } catch (e: CancellationException) {
@@ -84,21 +104,19 @@ class InstanceConfirmActivity : AppCompatActivity() {
                     )
                 } finally {
                     InstanceConfirmations.dismiss(appContext, id)
-                    runOnUiThread {
-                        runCatching { progress.dismissItem() }
-                            .onFailure { Log.w("InstanceConfirm", "dialog dismiss failed", it) }
-                        if (!isFinishing && !isDestroyed) finish()
-                    }
+                    InstanceConfirmations.endRestore(id)
                 }
             }
         }
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (confirming) return
-                cancelPending(pendingId)
-                finish()
-            }
-        })
+    }
+
+    private fun showProgress(running: RestoreProgress) {
+        val dialog = ItemProgressDialog(this)
+        restore = running
+        progress = dialog
+        running.attach(dialog) {
+            if (!isFinishing && !isDestroyed) finish()
+        }
     }
 
     private fun cancelPending(id: String) {
@@ -109,6 +127,12 @@ class InstanceConfirmActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        progress?.let { dialog ->
+            restore?.detach(dialog)
+            dialog.dismissItem()
+        }
+        progress = null
+        restore = null
         if (!confirming && !isChangingConfigurations) {
             cancelPending(pendingId)
         }

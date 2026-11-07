@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content">
 
@@ -22,6 +23,17 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:text="@string/external_service_enabled" />
+
+        <TextView
+            android:id="@+id/notify_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackground"
+            android:paddingVertical="4dp"
+            android:text="@string/external_notify_off"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?attr/colorError"
+            android:visibility="gone" />
 
         <RadioGroup
             android:id="@+id/target_mode"
@@ -77,6 +89,14 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/external_mcp" />
+
+        <TextView
+            android:id="@+id/mcp_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:visibility="gone"
+            tools:text="正在监听 127.0.0.1:47331" />
 
         <TextView
             android:id="@+id/mcp_token"

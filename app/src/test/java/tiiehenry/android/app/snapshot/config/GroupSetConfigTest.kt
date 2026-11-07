@@ -92,6 +92,39 @@ class GroupSetConfigTest : ConfigJvmTest() {
     }
 
     @Test
+    fun `reloading the same path follows a changed or cleared accent color in the file`() {
+        val file = File(globalRoot, ConfigFiles.GROUP_SET_CONFIG_FILE)
+        file.writeText("""{"name":"Set","accentColor":"#FF000001"}""")
+        val prefs = MemoryConfigPrefs()
+        val config = GroupSetConfig("same-path", prefs)
+        config.accentColor = 0xFF000005.toInt()
+        config.save()
+        assertEquals(0xFF000005.toInt(), config.accentColor)
+
+        file.writeText("""{"name":"Set","accentColor":"#FF000002"}""")
+        config.load()
+        assertEquals(0xFF000002.toInt(), config.accentColor)
+
+        file.writeText("""{"name":"Set"}""")
+        config.load()
+        assertFalse(prefs.containsKey(GroupSetConfig.KEY_ACCENT_COLOR))
+        assertEquals(0xFF0078D4.toInt(), config.accentColor)
+
+        prefs.encode(GroupSetConfig.KEY_ACCENT_COLOR, 0xFF000003.toInt())
+        file.writeText("""{"name":"Set","accentColor":"  "}""")
+        GroupSetConfig("same-path", prefs)
+        assertFalse(prefs.containsKey(GroupSetConfig.KEY_ACCENT_COLOR))
+    }
+
+    @Test
+    fun `missing groupset file keeps the local accent color`() {
+        val prefs = MemoryConfigPrefs()
+        prefs.encode(GroupSetConfig.KEY_ACCENT_COLOR, 0xFF000007.toInt())
+        val config = GroupSetConfig("no-file", prefs)
+        assertEquals(0xFF000007.toInt(), config.accentColor)
+    }
+
+    @Test
     fun `clearLocal then save does not create or modify the global groupset file`() {
         val file = File(globalRoot, ConfigFiles.GROUP_SET_CONFIG_FILE)
         val config = GroupSetConfig("cleared", MemoryConfigPrefs())

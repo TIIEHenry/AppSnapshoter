@@ -107,7 +107,7 @@ Root 服务通过 `UserManagerHidden.getUsers()` 获取系统全部用户，并�
 
 关键代码：`provider/.../PackageManagerDelegate.kt` — `getInstalledPackageNames(flags, userId)`、`getUsers()`。
 
-`AppManagerImpl.getInstalledPackages(flags, userId)` 不再缓存全用户列表，每次只向 Root 服务查询该用户、原样透传 `flags`；查询失败时抛异常，由目录扫描判该用户失败，不当成「没有应用」（见 [r02-2](../../../dev/reviews/2026-11-06-project/r02-provider.md)）。
+`AppManagerImpl.getInstalledPackages(flags, userId)` 不再缓存全用户列表，每次只向 Root 服务查询该用户、原样透传 `flags`；查询失败时抛异常，由目录扫描判该用户失败，不当成「没有应用」（AS-10，见 [r02-2](../../../dev/reviews/2026-11-06-project/r02-provider.md)）。
 
 ### 3.2 分组绑定用户
 
@@ -147,6 +147,7 @@ Root 服务通过 `UserManagerHidden.getUsers()` 获取系统全部用户，并�
 - `AppConfigFragment.newInstance(packageName, userId)` 从应用列表打开时传入正确用户
 - `ExcludePatternBottomSheet` 文件浏览器根路径按 `userId` 构建
 - `ExtraExcludePatternBottomSheet` / `ExtraItemEditBottomSheet` 同样传入 `userId`，排除模式文件选择器根路径与 `AppInfo` 一致
+- `ExtraItemEditBottomSheet` 选额外项目路径时先选浏览根：`/storage/emulated/{userId}`、`/data/user/{userId}/{pkg}`、`/data/user_de/{userId}/{pkg}`，与[额外项目路径允许域](../../decisions/extra-item-restore-target.md)同向；`FilePickerBottomSheet` 返回上级不越过所选根（2026-11-07，[r08-6](../../../dev/reviews/2026-11-06-project/r08-launch-batch.md)）
 - `IgnoreAppsConfig` 以复合键持久化，旧版仅包名条目迁移为 user 0
 
 ---

@@ -22,6 +22,9 @@ class AppsFragment : BaseAppsFragment<FragmentAppsBinding>() {
     private lateinit var appsAdapter: AppsAdapter
     private var appsPopup: AppsItemPopupMenu? = null
 
+    override val ignoredAppsMode: AppsListComponent.IgnoredAppsMode =
+        AppsListComponent.IgnoredAppsMode.HIDE_IGNORED
+
     override fun createBinding(inflater: LayoutInflater, container: ViewGroup?): FragmentAppsBinding {
         return FragmentAppsBinding.inflate(inflater, container, false)
     }

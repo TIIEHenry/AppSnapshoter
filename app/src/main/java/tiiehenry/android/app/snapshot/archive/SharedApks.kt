@@ -20,8 +20,7 @@ import java.security.MessageDigest
 object SharedApks {
     const val DIR_NAME = "apks"
 
-    fun dir(packageDir: String, versionCode: Long): String =
-        ArchivedApks.getArchivedApkDir(packageDir, versionCode)
+    fun dir(packageDir: String, versionCode: Long): String = "$packageDir/$DIR_NAME/$versionCode"
 
     fun stem(size: Long, apkDigest: String?): String =
         if (apkDigest.isNullOrBlank()) size.toString() else "$size-${apkDigest.lowercase()}"

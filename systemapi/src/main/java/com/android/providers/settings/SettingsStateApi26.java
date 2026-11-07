@@ -356,7 +356,7 @@ public class SettingsStateApi26 implements SettingsState {
         final int writeGeneration;
 
         synchronized (mLock) {
-            version = mVersion;
+            version = versionForWrite(mVersion);
             writeGeneration = mWriteGeneration;
             final int count = mSettings.size();
             settings = new ArrayMap<>(count);
@@ -435,6 +435,14 @@ public class SettingsStateApi26 implements SettingsState {
         return wroteState;
     }
 
+    /**
+     * The old encoding writes a null tag as the literal "null" and does not Base64 binary
+     * values, so a new or empty file must never be persisted below the new encoding.
+     */
+    static int versionForWrite(int version) {
+        return Math.max(version, SETTINGS_VERSION_NEW_ENCODING);
+    }
+
     static void writeSingleSetting(int version, XmlSerializer serializer, String id,
                                    String name, String value, String defaultValue, String packageName,
                                    String tag, boolean defaultSysSet) throws IOException {
@@ -505,6 +513,7 @@ public class SettingsStateApi26 implements SettingsState {
         FileInputStream in;
         if (!mStatePersistFile.exists()) {
             Log.i(LOG_TAG, "No settings state " + mStatePersistFile);
+            mVersion = SETTINGS_VERSION_NEW_ENCODING;
             addHistoricalOperationLocked(HISTORICAL_OPERATION_INITIALIZE, null);
             return;
         }
@@ -514,13 +523,24 @@ public class SettingsStateApi26 implements SettingsState {
             String message = "No settings state " + mStatePersistFile;
             Log.wtf(LOG_TAG, message);
             Log.i(LOG_TAG, message);
+            mVersion = SETTINGS_VERSION_NEW_ENCODING;
             return;
         }
         try {
             XmlPullParser parser = Xml.newPullParser();
             parser.setInput(in, StandardCharsets.UTF_8.name());
             parseStateLocked(parser);
+            if (mVersion == VERSION_UNDEFINED) {
+                mVersion = SETTINGS_VERSION_NEW_ENCODING;
+            }
         } catch (XmlPullParserException | IOException e) {
+            if (mStatePersistFile.length() == 0L) {
+                Log.w(LOG_TAG, "Empty settings state " + mStatePersistFile);
+                mSettings.clear();
+                mVersion = SETTINGS_VERSION_NEW_ENCODING;
+                addHistoricalOperationLocked(HISTORICAL_OPERATION_INITIALIZE, null);
+                return;
+            }
             String message = "Failed parsing settings file: " + mStatePersistFile;
             Log.wtf(LOG_TAG, message);
             throw new IllegalStateException(message, e);

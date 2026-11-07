@@ -1,7 +1,6 @@
 package tiiehenry.android.snapshot.provider.service.handler
 
 import android.app.ActivityManagerHidden
-import android.os.RemoteException
 import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
 import tiiehenry.android.snapshot.provider.root.RootArgv
 import tiiehenry.android.snapshot.provider.root.RootCommand
@@ -69,7 +68,7 @@ class ProcessManager(
                     )
             } ?: false
         } catch (e: Exception) {
-            throw RemoteException("Failed to check if package is running: $packageName: ${e.message}")
+            throw IllegalStateException("Failed to check if package is running: $packageName: ${e.message}")
         }
     }
 }

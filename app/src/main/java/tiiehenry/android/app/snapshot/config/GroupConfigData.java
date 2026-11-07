@@ -41,6 +41,9 @@ public class GroupConfigData {
         if (data.sortConfig == null) {
             data.sortConfig = new SortConfig();
         }
+        if (data.sortConfig.sortOrder == null) {
+            data.sortConfig.sortOrder = new ArrayList<>();
+        }
         return data;
     }
 

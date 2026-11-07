@@ -20,6 +20,7 @@ import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.databinding.BottomSheetAddGroupBinding
 import tiiehenry.android.app.snapshot.main.launch.LauncherViewModel
+import tiiehenry.android.app.snapshot.main.launch.group.PendingUserSelection
 import tiiehenry.android.app.snapshot.main.launch.userMessage
 import tiiehenry.android.app.snapshot.repository.PathRegistrationResult
 import tiiehenry.android.app.snapshot.utils.GroupPathPickerHelper
@@ -37,6 +38,7 @@ class AddGroupBottomSheet : BottomSheetDialogFragment() {
 
     private lateinit var userIdSpinner: Spinner
     private val userInfoList = mutableListOf<UserInfoHide>()
+    private val userSelection = PendingUserSelection()
     private var addingSet = false
 
     private val pathPickerHelper = GroupPathPickerHelper(this) { absolutePath, uri ->
@@ -48,13 +50,11 @@ class AddGroupBottomSheet : BottomSheetDialogFragment() {
             absolutePath,
             binding.etGroupName
         )
-        if (!addingSet) {
-            val configData = GroupPathPickerHelper.readGroupConfigData(this, uri)
-            if (configData != null) {
-                val idx = userInfoList.indexOfFirst { it.id == configData.userId }
-                if (idx >= 0) userIdSpinner.setSelection(idx)
-            }
-        } else if (binding.etGroupName.text.isNullOrBlank()) {
+        // 添加分组集时也记下 userId，切回添加分组后下拉框已选中目录里的用户
+        GroupPathPickerHelper.readGroupConfigData(this, uri)?.let { configData ->
+            userSelection.onImported(configData.userId)?.let { userIdSpinner.setSelection(it) }
+        }
+        if (addingSet && binding.etGroupName.text.isNullOrBlank()) {
             val base = Paths.get(absolutePath).fileName?.toString().orEmpty()
             if (base.isNotEmpty()) binding.etGroupName.setText(base)
         }
@@ -127,6 +127,7 @@ class AddGroupBottomSheet : BottomSheetDialogFragment() {
                 ArrayAdapter(requireContext(), android.R.layout.simple_spinner_item, userLabels)
             userAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
             userIdSpinner.adapter = userAdapter
+            userSelection.onUsersLoaded(userInfoList.map { it.id })?.let { userIdSpinner.setSelection(it) }
         }
 
         binding.tilGroupPath.setEndIconOnClickListener {
@@ -188,10 +189,7 @@ class AddGroupBottomSheet : BottomSheetDialogFragment() {
                 ).show()
             }
         } else {
-            val selectedIndex = userIdSpinner.selectedItemPosition
-            val userId = if (selectedIndex >= 0 && selectedIndex < userInfoList.size) {
-                userInfoList[selectedIndex].id
-            } else 0
+            val userId = userSelection.resolve(userIdSpinner.selectedItemPosition) ?: 0
             val appContext = requireContext().applicationContext
             snapshotViewModel.addGroup(name, path, userId) { result ->
                 result.userMessage(appContext)?.let {

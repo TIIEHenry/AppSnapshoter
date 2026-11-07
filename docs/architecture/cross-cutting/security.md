@@ -12,11 +12,11 @@ summary: "Root 通道与权限管理、IPC 安全、对外控制面、数据安�
 
 | 威胁 | 风险等级 | 缓解措施 |
 |------|---------|----------|
-| Root 权限滥用 | 高 | AIDL 只暴露已声明的方法，Root 进程内的系统命令一律是显式 argv，不经 `sh`。例外是 `callTarCli`：调用方给的 argv 原样交给内嵌 GNU tar，没有白名单，`-I` / `--use-compress-program` 和 `--to-command` 可以执行外部程序。白名单是 [架构加固第二期](../../../dev/plans/2026-11-arch-hardening.md) 第 3 批的任务 |
+| Root 权限滥用 | 高 | AIDL 只暴露已声明的方法，Root 进程内的系统命令一律是显式 argv，不经 `sh`。`callTarCli` 交给内嵌 GNU tar 的 argv 先过 `TarArgvValidator` 白名单，`-I` / `--use-compress-program`、`--to-command`、`--checkpoint-action` 等能执行外部程序的选项一律拒绝；它的 stdout、stderr、stdin 路径必须落在本应用缓存目录内。主服务的每次调用都在 `onTransact` 校验调用方 uid 是本应用 uid。其余按路径工作的文件方法仍接受任意路径 |
 | IPC 数据泄露 | 中 | Root 服务运行在独立进程，`ParcelFileDescriptor` 传递文件数据 |
 | 快照文件被篡改 | 低 | 存储在外部存储，设备 Root 后文件系统本身已不安全 |
 | 中途 Root 权限被撤销 | 中 | 服务连接断开，操作中止，下次使用需重新授权 |
-| 恶意应用伪造请求 | 中 | 两个 Root 服务的 binder 只交给本应用。但本应用导出 `InstanceControlService`、`InstanceProvider`，并在本机回环上开 MCP 端口，门禁是 app 进程里的运行时同意，见 [对外控制面](#对外控制面) |
+| 恶意应用伪造请求 | 中 | 两个 Root 服务的 binder 只交给本应用，主服务另外拒绝本应用 uid 以外的调用方。但本应用导出 `InstanceControlService`、`InstanceProvider`，并在本机回环上开 MCP 端口，门禁是 app 进程里的运行时同意，见 [对外控制面](#对外控制面) |
 
 ## Root 权限管理
 
@@ -63,12 +63,12 @@ ProvidersImpl ←── AIDL ──→ SnapshotRootService.Impl
 - 两个 Root 服务运行在独立 root 进程。界面代码的 Root 操作只经 `Providers` 进入它们；恢复后的属主与 SELinux 还原也是 `IFileSystem` 方法，在 Root 进程执行。app 进程另有 libsu 主 shell，只用于 root 检测和启动 Root 服务（见上文「Shell 生命周期」）
 - 这条边界目前没有机械检查：`app` 依赖 `provider`，`provider` 的内部类型对 `app` 可见。`internal` 化与 `BoundaryImportTest` 是加固第二期第 4 批的任务
 - Root 进程崩溃不影响 UI 进程
-- AIDL 只暴露已声明的方法。`callTarCli` 把参数原样交给 `libtar-cli.so`；内嵌 GNU tar 的 `-I` / `--use-compress-program` 和 `--to-command` 会执行外部程序
+- AIDL 只暴露已声明的方法。`callTarCli` 只接受白名单 argv，规则见 [Root 服务架构 · 安全隔离](../root-service.md#安全隔离)
 
 ### ParcelFileDescriptor 安全
 
 - 压缩和解压的字节流用 `ParcelFileDescriptor` 传递
-- 一部分 AIDL 仍接收路径并在 Root 侧打开，例如 `openFile`、`readText`、`extractTar`、`callTarCli`
+- 一部分 AIDL 仍接收路径并在 Root 侧打开，例如 `openFile`、`readText`、`extractTar`。`callTarCli` 的三个路径限定在本应用缓存目录内
 - `extractTarFromFd` 和 `writeText` 的内容使用调用方已经打开的描述符
 
 ### Handler 领域隔离
@@ -94,9 +94,9 @@ Root 服务内 4 个 Handler 各自封装一个领域。应用管理会通过 `N
 
 残余风险：
 
-- 门禁全在 app 进程，背后的 Root 服务原语（任意路径读写、`callTarCli` 任意 argv）不设限。收窄见 [r02-3](../../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md) 与加固第二期第 3 批。
+- 门禁全在 app 进程，背后按路径工作的 Root 文件方法（`openFile`、`copyRecursively`、`deleteRecursively`、`writeText`、`setUid` 等）仍接受任意路径；`callTarCli` 已收窄为白名单 argv 加缓存目录内的 I/O 路径。收窄见 [r02-3](../../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md) 与加固第二期第 3 批。
 - 已同意的调用方可以不经确认页更新或删除任何未绑定的实例，包括用户在应用内自建的。是否也要确认属于产品取舍，尚未决定，见 [r06-2](../../../dev/reviews/2026-11-06-architecture/r06-docs-drift.md)。
-- 合并后的 Manifest 没有 `android.permission.INTERNET`。按 Android 的网络权限模型，MCP 的 `ServerSocket` 很可能无法监听，尚未在真机确认。补权限或在补之前隐藏 MCP 开关留待后续。
+- `app` 为 MCP 声明了 `android.permission.INTERNET`（没有它连回环 socket 都建不出来）。这个权限也允许对外联网，应用自身代码除 MCP 监听外没有网络调用；新增网络代码要回到这里评估。MCP 能否真正监听尚未在真机确认，设置页会显示监听失败及原因。
 
 ## 数据安全
 

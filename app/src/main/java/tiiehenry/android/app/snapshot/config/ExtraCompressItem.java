@@ -38,7 +38,7 @@ public class ExtraCompressItem {
      * 获取 name
      */
     public String getName() {
-        return name;
+        return name != null ? name : "";
     }
 
     /**
@@ -52,7 +52,7 @@ public class ExtraCompressItem {
      * 获取 path
      */
     public String getPath() {
-        return path;
+        return path != null ? path : "";
     }
 
     /**

@@ -29,6 +29,8 @@
 - `resetAppOps` 改看命令退出码（和 r02-2 的 argv 改造一起做）；`AppLauncher` 把 `shell.close()` 移到 `finally`，moveTaskToFront 失败后仍能执行 `am start`。
 - 与计划的关系：[加固计划 I3](../../plans/2026-08-arch-hardening.md) 的最低交付只覆盖 `FileSystemHandler` 的失败日志，计划的非目标又排除了 `IFileSystem` 布尔方法的错误码化；本方案只改异常类型和三处元数据调用，不与之冲突，属于新增。验收：在设备上对不存在的包名制作快照，app 侧日志能看到带包名的异常，快照报失败而不是成功。
 
+**落地**（agent:root-surface-fixer，2026-11-07）：方案第一步完成。`SsaidManagementHandler` 与 `getPermissions` 外层 catch 此前已改，余下 10 处（`PermissionManagementHandler` 6 处、`PackageManagerDelegate.loadIcon`、`ProcessManager.isPackageRunning`、`AppLauncher.launchApp`）全部改为 `IllegalStateException`，保留原消息，删掉不再使用的 `RemoteException` import。`getPackageUid` 失败时客户端现在收到 `IllegalStateException`，`AppManagerImpl.safeCall` 换成 -1，不再从空回复读出 0。新增 `RootServiceExceptionsTest`：扫描 `provider/src/main/java/.../provider/service/`、`root/`、`filesystem/root/` 下的源码（跳过 app 进程里的 `SnapShotRootServiceClient.java`），断言没有构造 `RemoteException(`。方案第三步此前已随 r02-2 落地（`resetAppOps` 看退出码、`AppLauncher` 不再提前关 shell）。顺带做了第二期第 3 批的 `AppLauncher` 项：API 36 上 `am moveTaskToFront` 是 `Unknown command`、退出 255（[r08 核对](r08-fix-root-commands.md)），所以删掉 `dumpsys activity tasks` 解析和这一步，`launchApp` 只执行原来每次都会走到的 `cmd activity start` 加启动器 Intent；`RootArgv.amMoveTaskToFront`、`dumpsysActivityTasks` 一并删除。未做：方案第二步（`AppManagerImpl` 对写进元数据的三项不再用默认值、`ArchiveMaker` 判失败），`AppManagerImpl` 不在本次范围；真机验收。
+
 ## r02-2 快照里的 tar 成员名、额外项目路径和包名被拼进 root shell 命令字符串，双引号挡不住命令替换
 
 状态：成立。
@@ -86,6 +88,17 @@
 - 新增：`SnapshotRootService.Impl` 覆写 `onTransact`，`Binder.getCallingUid()` 不等于本应用 uid 时抛 `SecurityException`。libsu 不做这件事，这几行是纵深防御，防止 root binder 日后被误转交给外部调用方。
 - 路径型文件方法（`openFile`、`copyRecursively`、`deleteRecursively`、`writeText`、`setUid`）的领域化收窄不在本条做，等 D4 之后按调用点逐个评估。本条先随 r06-2 删掉 `DESIGN.md:19` 里“无任意命令执行”的说法。
 - 验收：`TarArgvValidator` 单测按 D5；路径校验单测覆盖 `../`、符号链接和缓存目录以外的绝对路径；uid 判定写成纯函数，用 JVM 单测覆盖本应用 uid 与其他 uid 两种输入。
+
+**落地**（agent:root-surface-fixer，2026-11-07）：前三条方案完成。
+
+- argv 盘点：`callTarCli` 只有两个调用点，都在 `FileSystemImpl`。`createTarArchive` 发 `tar -cpf <target> -C <dir> [--exclude=<模式>]* [-X <文件>]* -- <成员>`（拼法抽成 `buildSingleTarCommand`），`createTarArchiveForMultiple` 发 `buildMultiTarCommand` 的 `tar -cpf <target> [-C <dir>] --add-file=<名字>...`；现网 `target` 恒为 `-`（`ZstdCompressor`、`TarCompressor`），`-X` 列表恒为空（`ArchiveMaker` 传 `arrayListOf()`），排除模式来自共享存储上的配置。第三处是 root 内部的解包 `tar -xpf - -C <dir>`，走 `TarJNI.callCli` 而不经 `callTarCli`，抽成 `extractTarArgv` 后也过校验。
+- 新增 `service/handler/TarArgvValidator.kt`：`argv[0]` 必须是 `tar`；`argv[1]` 是由 `c`/`x`（恰好一个）、`p`、`f` 组成的短选项簇且 `f` 在末尾；归档必须是 `-`，从而 `host:path` 远程归档也被拒；打包模式之后只收 `-C <绝对路径>`、`-X <绝对路径>`、`--exclude=…`、非空 `--add-file=…`、`--` 和其后的非空成员名，解包模式只收 `-C <绝对路径>`；`--` 之前不收裸操作数，其余一律拒绝。和 D5 原设计的差别：归档限定为 `-`，`-C`/`-X` 的值必须是绝对路径。
+- 新增 `service/handler/TarIoPaths.kt`：`stdOut`、`stdErr` 必须是 FIFO 或尚不存在，`pipeFile` 非空时必须是 FIFO 或普通文件；路径要绝对、不含 NUL，`canonicalPath` 严格位于 Root 进程上下文的 `cacheDir` 之内，路径本身经 `Os.lstat` 判断，是符号链接就拒绝。libsu 6.0.0 的 `RootServerMain` 用 `createPackageContextAsUser(包名, …, 客户端 uid / 100000)` 建上下文，所以这个 `cacheDir` 就是 app 进程 `createTempFile` 建 FIFO 的目录。`FileSystemHandler.callTarCli` 先跑两项校验，被拒时记日志、返回新常量 `TAR_REJECTED`（-2），不启动 tar；tar 无法启动仍返回 -1。残留：校验与 `ProcessBuilder` 按路径打开之间有竞态窗口，缓存目录归 app uid 所有。
+- 新增 `service/RootCallers.kt`，`SnapshotRootService.Impl.onTransact` 对 `FIRST_CALL_TRANSACTION..LAST_CALL_TRANSACTION` 的调用要求 `Binder.getCallingUid() == context.applicationInfo.uid`，否则抛 `SecurityException`（Binder 会把它传给调用方）。若 libsu 建按用户的上下文失败、退回用户 0 的上下文，次用户下的调用会全被拒，需在多用户设备上确认。
+- 测试：`TarArgvValidatorTest`（17 条：三处现网 argv 和含 `--to-command=sh`、`$(id)`、换行的排除模式通过；`-I`、`--use-compress-program`、`--to-command`、`--checkpoint-action`、`--rsh-command`、`-F`、`--info-script`、`--new-volume-script`、长选项缩写、`-T`/`--files-from`/`--exclude-from`、越界模式簇、非 `-` 归档、相对 `-C`/`-X`、`--` 前的裸操作数、空成员名、解包带成员或排除项全部被拒；再用本机 GNU tar 跑一遍，确认通过校验的恶意模式和名字只当模式和文件名用，标记文件不出现）、`TarIoPathsTest`（12 条：缓存内 FIFO、子目录、缺失输出、普通文件只读不写、目录、指向内外的符号链接、跳出缓存的父目录链接、`../`、缓存外绝对路径、同前缀兄弟目录、缓存目录本身、相对路径与 NUL）、`RootCallersTest`（2 条）。`:provider:testDebugUnitTest` 全部通过。
+- 文档：`docs/architecture/root-service.md`「安全隔离」写明白名单与路径规则，`docs/architecture/cross-cutting/security.md` 威胁表、IPC 安全与残余风险同步，`docs/modules/provider/INDEX.md` 补新类。`DESIGN.md:23` 仍写「`callTarCli` 尚无 argv 白名单」，本轮由 agent:spec-writer 负责该文件，未改。
+- 需求建议（未写入，交 agent:spec-writer）：在 `docs/requirements/snapshot-safety.md` 新增一条「Root 服务只为本应用执行受限的 tar」，验收拆成「`callTarCli` 拒绝白名单外的 argv」（`TarArgvValidatorTest`）、「tar 的 I/O 路径只能在本应用缓存目录内」（`TarIoPathsTest`）、「非本应用 uid 的调用被拒」（`RootCallersTest`）、「Root 侧失败以 Binder 能编组的异常传给调用方」（`RootServiceExceptionsTest`）。
+- 未做：路径型文件方法的领域化收窄（方案第四条，等后续按调用点评估）；第 2 批的允许域下沉到 root 解压入口；真机验收（压缩、恢复各跑一次，确认缓存目录判定与 uid 校验不误拒）。
 
 ## r02-4 app 进程常驻 root 主 shell，恢复的属主与 SELinux 还原仍经它执行，外部切换实例也走这条路
 

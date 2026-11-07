@@ -75,4 +75,28 @@ class RestoreCompletionOrderTest {
         val (app, _) = appWithLatest(1000L)
         assertTrue(GroupBatchRestorePlanner.needsRestoreSinceLast(app, null))
     }
+
+    private fun fullMeta() = MetaInfo(
+        MetaPackageInfo("A", "com.a", 1L, "1.0", 0L, 0, 0L, 0L), 0, "",
+        listOf("apk.json", "user.json", "user_de.json", "media.json"),
+        mapOf("notes.json" to "/sdcard/notes"), emptyList(), 1000L, false,
+    )
+
+    /** 验收：r03-4。 */
+    @Test fun `advanced restore of a subset does not write the record`() = runBlocking {
+        val (app, archive) = appWithLatest(1000L)
+        val covered = coversAllSnapshotItems(fullMeta(), setOf("media", "notes"), apkRequired = false)
+        assertFalse(covered)
+        var record: RestoreRecord? = null
+        completeRestore(covered, writeRecord = { record = RestoreRecordWriter.recordOf(archive, 1L) }) { emptyList() }
+        assertEquals(null, record)
+        assertTrue(GroupBatchRestorePlanner.needsRestoreSinceLast(app, record))
+    }
+
+    @Test fun `advanced restore of every item writes the record`() {
+        val all = setOf("user", "user_de", "media", "notes")
+        assertTrue(coversAllSnapshotItems(fullMeta(), all, apkRequired = false))
+        assertFalse(coversAllSnapshotItems(fullMeta(), all, apkRequired = true))
+        assertTrue(coversAllSnapshotItems(fullMeta(), all + "apk", apkRequired = true))
+    }
 }

@@ -3,7 +3,9 @@ package tiiehenry.android.app.snapshot.main.apps
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 import tiiehenry.android.app.snapshot.app.AppFilterHelper
 import tiiehenry.android.app.snapshot.app.AppFilterType
@@ -37,13 +39,12 @@ class AppsViewModel : ViewModel() {
     var groupsProvider: (() -> List<SnapGroup>)? = null
 
     /**
-     * 设置应用列表（使用Map格式，包含用户分组信息）
+     * 设置应用列表（使用Map格式，包含用户分组信息）。只在主线程调用；
+     * 标签预热先在后台用 [preloadAppTags] 做完。
      * @param appsMap UserInfoParcelable到应用列表的映射
      */
     fun setAppsMap(appsMap: Map<UserInfoHide, List<AppInfo>>) {
         this.appsMap = appsMap.map { it.key.id to it.value }.toMap()
-        // 预计算所有应用的标签（轻量级）
-        preloadAppTags()
         applyFilter()
     }
 
@@ -54,23 +55,19 @@ class AppsViewModel : ViewModel() {
         return appsListedForUser(appsMap, currentUserId)
     }
 
-    /**
-     * 预计算所有应用的标签（只计算轻量级的内置标签）
-     */
-    private fun preloadAppTags() {
-        val allApps = appsMap.flatMap { it.value }.distinctBy { it.packageName }
-        allApps.forEach { AppTagHelper.getAppTags(it) }
-    }
-
     fun setFilterType(filterType: Set<AppFilterType>) {
         currentFilterType = filterType
         applyFilter()
     }
 
+    fun getFilterType(): Set<AppFilterType> = currentFilterType
+
     fun filterApps(query: String) {
         currentQuery = query
         applyFilter()
     }
+
+    fun getCurrentQuery(): String = currentQuery
 
     fun setUserFilter(userId: Int) {
         currentUserId = userId
@@ -120,24 +117,37 @@ class AppsViewModel : ViewModel() {
         membershipFilter = MembershipFilter.ALL
     }
 
+    /** 分组标签逐个应用查 [IFileSystem.fileType]，只能在后台算。 */
     private fun applyFilter() {
         val generation = filterGeneration.incrementAndGet()
+        val apps = getAppsForCurrentUser()
+        val tagIds = selectedTagIds
+        val membership = membershipFilter
+        val query = currentQuery
+        val filterTypes = currentFilterType
+        val groups = groupsProvider?.invoke()
+        val fs = fileSystem
         viewModelScope.launch {
-            var result = getAppsForCurrentUser()
-            result = filterAppsByTagsWithCache(result, selectedTagIds)
-            result = filterByMembership(result)
+            val result = withContext(Dispatchers.Default) {
+                var filtered = filterAppsByTagsWithCache(apps, tagIds, groups, fs)
+                filtered = filterByMembership(filtered, membership, groups.orEmpty())
+                AppFilterHelper.filterApps(filtered, query, filterTypes)
+            }
             if (generation != filterGeneration.get()) return@launch
-            filteredAppList.value =
-                AppFilterHelper.filterApps(result, currentQuery, currentFilterType)
+            filteredAppList.value = result
         }
     }
 
-    private fun filterByMembership(apps: List<AppInfo>): List<AppInfo> {
-        if (membershipFilter == MembershipFilter.ALL) {
+    private fun filterByMembership(
+        apps: List<AppInfo>,
+        membership: MembershipFilter,
+        groups: List<SnapGroup>,
+    ): List<AppInfo> {
+        if (membership == MembershipFilter.ALL) {
             return apps
         }
-        val groupedKeys = groupedAppKeys()
-        return when (membershipFilter) {
+        val groupedKeys = groupedAppKeys(groups)
+        return when (membership) {
             MembershipFilter.UNGROUPED_ONLY ->
                 apps.filter { app -> "${app.packageName}:${app.userId}" !in groupedKeys }
             MembershipFilter.GROUPED_ONLY ->
@@ -146,8 +156,7 @@ class AppsViewModel : ViewModel() {
         }
     }
 
-    private fun groupedAppKeys(): Set<String> {
-        val groups = groupsProvider?.invoke().orEmpty()
+    private fun groupedAppKeys(groups: List<SnapGroup>): Set<String> {
         val keys = HashSet<String>()
         for (group in groups) {
             if (!group.isExclusive) continue
@@ -165,17 +174,28 @@ class AppsViewModel : ViewModel() {
      */
     private fun filterAppsByTagsWithCache(
         apps: List<AppInfo>,
-        selectedTagIds: Set<String>
+        selectedTagIds: Set<String>,
+        groups: List<SnapGroup>?,
+        fs: IFileSystem?,
     ): List<AppInfo> {
-        val fs = fileSystem
         return AppTagHelper.filterAppsByTags(
             apps,
             selectedTagIds,
-            groups = groupsProvider?.invoke(),
+            groups = groups,
             fileType = { path ->
                 if (fs == null) IFileType.TYPE_NONE else fs.fileType(path)
             },
         )
+    }
+
+    companion object {
+        /**
+         * 预计算所有应用的标签（只计算轻量级的内置标签）。在后台线程调用。
+         */
+        fun preloadAppTags(appsMap: Map<UserInfoHide, List<AppInfo>>) {
+            val allApps = appsMap.flatMap { it.value }.distinctBy { it.packageName }
+            allApps.forEach { AppTagHelper.getAppTags(it) }
+        }
     }
 }
 

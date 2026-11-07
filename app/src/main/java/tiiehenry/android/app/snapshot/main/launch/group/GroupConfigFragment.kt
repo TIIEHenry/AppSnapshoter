@@ -203,7 +203,7 @@ class GroupConfigFragment : BottomSheetDialogFragment() {
         // 使用版本保留管理器保存配置
         groupConfig.shotConfig.versionRetentionConfig = versionRetentionManager.saveToConfig()
 
-        groupConfig.save()
+        groupConfig.saveShotOptions()
     }
 
     override fun onDestroyView() {

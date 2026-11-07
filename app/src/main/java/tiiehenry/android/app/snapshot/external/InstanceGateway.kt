@@ -174,15 +174,7 @@ class InstanceGateway(private val context: Context) {
         val denied = ExternalAccess.decideOperation(store.read(), caller)
             ?.let { InstanceProtocol.error(it) }
         if (denied != null) return denied
-        val entry = operations[id]
-        if (entry == null || entry.caller != callerKey(caller)) {
-            return InstanceProtocol.error(ExternalAccess.FAILED, "unknown operation")
-        }
-        if (System.currentTimeMillis() - entry.createdAt > OPERATION_TTL_MS) {
-            operations.remove(id, entry)
-            return InstanceProtocol.error(ExternalAccess.FAILED, "unknown operation")
-        }
-        return entry.result
+        return poll(id, caller)
     }
 
     private fun resultOperation(id: String, result: String): String {
@@ -275,7 +267,24 @@ class InstanceGateway(private val context: Context) {
             operations.remove(id)
         }
 
-        private fun putOperation(id: String, caller: CallerId?, result: String) {
+        /**
+         * Nothing else expires an unanswered confirmation while the caller only polls,
+         * so check it here before answering.
+         */
+        internal fun poll(id: String, caller: CallerId?, now: Long = System.currentTimeMillis()): String {
+            val unknown = InstanceProtocol.error(ExternalAccess.FAILED, "unknown operation")
+            val owner = callerKey(caller)
+            if (operations[id]?.caller != owner) return unknown
+            InstanceConfirmations.peek(id, now)
+            val entry = operations[id] ?: return unknown
+            if (now - entry.createdAt > OPERATION_TTL_MS) {
+                operations.remove(id, entry)
+                return unknown
+            }
+            return entry.result
+        }
+
+        internal fun putOperation(id: String, caller: CallerId?, result: String) {
             val now = System.currentTimeMillis()
             operations.entries.removeIf { now - it.value.createdAt > OPERATION_TTL_MS }
             if (operations.size >= MAX_OPERATIONS) {
