@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import tiiehenry.android.snapshot.file.IFileCompressor
 import tiiehenry.android.snapshot.file.IFileSystem
+import tiiehenry.android.snapshot.fs.TarExtractResult
 import java.io.IOException
 
 class MeasuredTreeBytesTest {
@@ -73,8 +74,9 @@ private class SizeFileSystem(
     override fun mkfifo(path: String, mode: Int) = error("unused")
     override fun isFifo(path: String) = error("unused")
     override fun extractTar(tarFifo: String, targetDir: String) = error("unused")
-    override fun extractTarFromFd(input: ParcelFileDescriptor, targetDir: String) = error("unused")
+    override fun extractTarFromFd(input: ParcelFileDescriptor, targetDir: String): TarExtractResult = error("unused")
     override fun cleanDir(path: String) = error("unused")
     override fun move(sourcePath: String, targetPath: String) = error("unused")
+    override fun moveExtracted(sourcePath: String, targetPath: String) = error("unused")
     override fun copyRecursively(source: String, target: String, overwrite: Boolean) = error("unused")
 }

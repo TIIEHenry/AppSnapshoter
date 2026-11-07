@@ -28,7 +28,6 @@ summary: "app 进程客户端与压缩器 + Root 进程的双 Root 服务实现"
 | `filesystem.ExtraItemTargets` | 额外项目路径允许域的纯函数，不做 I/O；app 的恢复预检、编辑框与 root 侧解包入口共用同一张表，见 [决策](../../decisions/extra-item-restore-target.md) |
 | `service.SnapshotRootService`、`filesystem.root.fsm.FileSystemManagerRootService` | libsu `RootService` 子类，由 root 进程按类名启动，ProGuard 按名保留 |
 | `service.bean.StatFsResult`、`RemoteAppInfo`、`AppDetail`、`AppStorage`、`AppStorageDetail` | `ISnapShotRootService` AIDL 签名里的 Parcelable，生成代码引用它们，public 的 `Impl` 覆写也暴露它们 |
-| `service.SnapShotRootServiceClient`（Java） | 跨 `appmanager`、`filesystem` 两个包使用，Java 没有模块级可见性。`awaitService` 是两条客户端路径共用的取服务入口 |
 | `nota.io.StreamParallelCopier`（Java） | `internal` 的 `FlowableStreamParallelCopier` 继承它，包私有会让 Kotlin 报父类暴露 |
 | `nota.lang.reflect.ReflectionCache`（Java） | `service.handler` 跨包使用；`ClassInfo` 已改为包私有 |
 | AIDL 生成的 `ISnapShotRootService` | 生成代码固定 public |
@@ -65,8 +64,8 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 | 类 | 职责 |
 |---|------|
 | `SnapshotRootService` | 主 Root 服务，继承 `RootService`，`onBind()` 创建 `Impl` 并初始化 4 个 Handler；`Impl.onTransact` 经 `RootCallers` 拒绝本应用 uid 以外的调用方 |
-| `SnapShotRootServiceClient` | 客户端 Binder，按 `ProvidersImpl` 传入的 `context.packageName` 取单例，管理服务连接/断开；`awaitService` 未连接时在主线程重绑、在调用线程等待 |
-| `RootServiceAwait` | `awaitService` 的等待逻辑（纯 JVM，可单测）：并发调用共用一次投递，主线程上投递后立即失败 |
+| `RootServiceBinding` | app 进程里一个 Root 服务的连接（两个服务共用这个类）：一次只有一个未完成的绑定、代际号、DeathRecipient、主线程发起绑定 / 工作线程等待 / 主线程立即失败、15 秒作废重来。纯 JVM，可单测；规则见 [连接生命周期](../../architecture/root-service.md#连接生命周期) |
+| `RootServiceBindings` | 把 `RootServiceBinding` 接到 libsu：`RootService.bind` / `unbind` 投递到主线程，回调在共用的 `root-service-callbacks` 线程 |
 | `bean/StatFsResult` | 文件系统统计数据类（Parcelable） |
 | `bean/RemoteAppInfo`、`AppDetail`、`AppStorage`、`AppStorageDetail` | `getInstalledAppInfos`、`getInstalledAppStorages` 的线格式 Parcelable；`RemoteAppInfo` 与 app 的领域 `AppInfo` 无关 |
 
@@ -87,21 +86,23 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 | `AppLauncher` | 应用启动（`am start --user` 加启动器 Intent） |
 | `TarArgvValidator` | tar argv 白名单（打包 `-cpf -`、解包 `-xpf -`，规则见 [Root 服务架构 · 安全隔离](../../architecture/root-service.md#安全隔离)） |
 | `TarIoPaths` | `callTarCli` 的 stdout / stderr / stdin 必须规范化后落在本应用缓存目录内，且不是符号链接 |
-| `RootExtractTargets` | 解压入口的目标目录：原路径和解析符号链接后的路径都要过 `ExtraItemTargets.checkExtractionTarget` |
+| `RootExtractTargets` | 解压入口的目标目录：原路径和解析符号链接后的路径都要过 `ExtraItemTargets.checkExtractionTarget`；`requireEntry` 给 `moveExtracted` 用，只解析父目录 |
+| `RootArchiveSources` | 打包形状每个成员的源路径：`ArchiveSourceDomain` 是解压并集加已安装 APK，原路径和 tar 实际打开的路径都要通过 |
+| `TarExtractResults` | 把 JNI 解压的退出码和 stderr 映射成 `TarExtractResult`（`ERR_TAR_FAILED` 带 stderr 前 512 字符、目标被拒为 `ERR_ARGV_REJECTED`） |
 | `PermissionManagementHandler` | 权限操作（`PackageManagerHidden` + `AppOpsManagerHidden` 反射） |
 | `SsaidManagementHandler` | SSAID 读写（直接操作 `settings_ssaid.xml`，API 26/31 双实现）。锁与落盘在 `SsaidStore`：每次调用在进程锁内重读文件，写入后同步落盘，失败返回 `false` |
-| `FileSystemHandler` | 文件系统操作（`calculateTreeSize`、`callTarCli`（压缩侧，用 `ProcessBuilder` 启动 `libtar-cli.so`，argv 经 `TarArgvValidator`、I/O 路径经 `TarIoPaths` 校验，被拒返回 -2；运行中的 tar 按 stdout 路径登记在 `TarProcesses`，`stopTar` 结束它并让 `callTarCli` 返回 -3）、`chown`、`chownRecursive`（argv `chown -hR`，不可用时逐项 `Os.lchown`）、SELinux 上下文读写、`md5`、`extractTar`） |
+| `FileSystemHandler` | 文件系统操作（`calculateTreeSize`、`callTarCli`（压缩侧，用 `ProcessBuilder` 启动 `libtar-cli.so`，argv 经 `TarArgvValidator`、打包成员经 `RootArchiveSources`、I/O 路径经 `TarIoPaths` 校验，被拒返回 -2；环境变量 `SNAPSHOT_TAR_PARENT` 让 tar 带上父进程死亡信号；运行中的 tar 按 stdout 路径登记在 `TarProcesses`，`stopTar` 结束它并让 `callTarCli` 返回 -3）、`chown`、`chownRecursive`（argv `chown -hR`，不可用时逐项 `Os.lchown`）、SELinux 上下文读写、`md5`、`extractTar`、`extractTarFromFd`（返回 `TarExtractResult`）、`moveExtracted`） |
 
 ### `appmanager` — 客户端应用管理（App 进程）
 | 类 | 职责 |
 |---|------|
-| `ProvidersImpl` | 实现 `Providers` 接口，服务入口，懒创建 `AppManagerImpl` 和 `FileSystemProviderImpl` |
-| `AppManagerImpl` | 同时实现 `IAppManager`、`IPackageManager`、`IPermissionManager`，`runBlocking` 桥接协程；每次调用经 `SnapShotRootServiceClient.awaitService` 取服务，主服务断开后会重绑 |
+| `ProvidersImpl` | 实现 `Providers` 接口，服务入口：持有两个 `RootServiceBinding`，懒创建 `AppManagerImpl` 和 `FileSystemProviderImpl`，合并两个连接的状态供 `isRootServiceConnected` 和连接监听 |
+| `AppManagerImpl` | 同时实现 `IAppManager`、`IPackageManager`、`IPermissionManager`，`runBlocking` 桥接协程；每次调用经主服务连接的 `await()` 取服务，主服务断开后会重绑 |
 
 ### `filesystem` — 文件系统层（App 进程）
 | 类 | 职责 |
 |---|------|
-| `FileSystemProviderImpl` | 绑定 `FileSystemManagerRootService`，提供 `FileSystemImpl` |
+| `FileSystemProviderImpl` | 发起文件服务绑定，`provide()` 等两个连接后返回 `FileSystemImpl` |
 | `ExtraItemTargets` | 额外项目路径允许域（纯函数，app 与 Root 进程共用）：`check` 是按包、按分组用户的判断（制作、恢复预检、配置编辑），`checkExtractionTarget` 是 Root 解压入口用的并集判断。对 `app` 公开 |
 | `FileSystemImpl` | 混合文件系统：libsu-nio `FileSystemManager`（普通操作）+ AIDL Binder（特权操作）。`createTarArchive()` 构建 `tar -cpf` 命令 |
 | `FileCompressor` | 实现 `IFileCompressor.Stub()`，路由到 ZSTD/TAR 压缩器 |

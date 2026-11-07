@@ -9,7 +9,6 @@
 # Root service classes — bound via Intent, must not be renamed
 # ========================
 -keep class tiiehenry.android.snapshot.provider.service.SnapshotRootService { *; }
--keep class tiiehenry.android.snapshot.provider.service.SnapShotRootServiceClient { *; }
 -keep class tiiehenry.android.snapshot.provider.filesystem.root.fsm.FileSystemManagerRootService { *; }
 
 # ========================

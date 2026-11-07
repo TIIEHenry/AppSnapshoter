@@ -1,6 +1,7 @@
 package tiiehenry.android.app.snapshot.archive.restore
 
 import android.util.Log
+import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.SharedApks
@@ -83,6 +84,16 @@ object ApkInstaller {
 
             if (apkFiles.isEmpty()) {
                 throw MissingDataFileException(dataItem, tempDir)
+            }
+            SharedApks.digestToVerifyBeforeInstall(archiveItem.metaInfo.packageInfo, dataItem.file)?.let { expected ->
+                val actual = SharedApks.extractedDigest(apkFiles, fs::md5)
+                if (actual != expected) {
+                    Log.w(TAG, "legacy shared APK digest $actual differs from snapshot $expected: $packageName")
+                    throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(
+                        dataItem,
+                        SnapshotApp.getContext().getString(R.string.archive_legacy_apk_mismatch),
+                    )
+                }
             }
             // pm install cannot be interrupted once started; force cancel only takes effect before it.
             if (session.isForceCancelled) {

@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.bumptech.glide.Glide
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -143,7 +144,7 @@ class GroupBatchRestorer(
                     ItemErrorAppBinding.inflate(LayoutInflater.from(context), parent, false)
                 }
                 val (archivedApp, exception) = items[position]
-                itemBinding.appIcon.setImageBitmap(archivedApp.appInfo.icon)
+                Glide.with(context).load(archivedApp.appInfo).error(android.R.drawable.sym_def_app_icon).into(itemBinding.appIcon)
                 itemBinding.appLabel.text = archivedApp.appInfo.label
                 itemBinding.packageName.text = archivedApp.appInfo.packageName
                 itemBinding.errorIcon.setOnClickListener {
@@ -177,7 +178,7 @@ class GroupBatchRestorer(
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val itemBinding = ItemSuccessAppBinding.inflate(LayoutInflater.from(context), parent, false)
                 val archivedApp = items[position]
-                itemBinding.appIcon.setImageBitmap(archivedApp.appInfo.icon)
+                Glide.with(context).load(archivedApp.appInfo).error(android.R.drawable.sym_def_app_icon).into(itemBinding.appIcon)
                 itemBinding.appLabel.text = archivedApp.appInfo.label
                 itemBinding.packageName.text = archivedApp.appInfo.packageName
                 itemBinding.successInfo.text = archivedApp.group.name

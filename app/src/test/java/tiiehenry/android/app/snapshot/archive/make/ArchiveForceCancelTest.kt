@@ -13,7 +13,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** 验收：AS-25.1（存档时强制取消中断当前应用的压缩，结果按未创建处理）、I1 的 app 一侧。 */
+/** 验收：AS-25.1（发布之前任何阶段的强制取消都按未创建处理）、I1 的 app 一侧。 */
 class ArchiveForceCancelTest {
     /** Blocks like a compressor until cancelled. */
     private class BlockingCompress : ITaskHandler {
@@ -63,6 +63,29 @@ class ArchiveForceCancelTest {
             pool.shutdownNow()
         }
         assertEquals(0, meta.starts)
+        assertFalse(fs.exists(pending))
+        assertFalse(fs.exists(final))
+    }
+
+    @Test fun `force cancel while the manifest is written ends as not created, like one during compression`() {
+        val fs = MemoryArchiveFs().apply { mkdirs(pending) }
+        val session = TaskSession()
+        val meta = object : ITaskHandler {
+            override fun id() = "meta-info"
+            override fun start(): Int {
+                session.cancel(force = true)
+                return CompressErrorCode.OK
+            }
+            override fun cancel() {}
+            override fun asBinder(): IBinder? = null
+        }
+        val committer = SnapshotCommitter(
+            fs, "/g/pkg",
+            isCancelled = { session.isForceCancelled },
+            startTask = session::startAttached,
+        )
+        val tasks = SnapshotTasks(pending, linkedMapOf<String, ITaskHandler>("data" to CountingTask()), final, meta = meta)
+        assertEquals(SnapshotCommitOutcome.Cancelled, runBlocking { committer.commit(tasks, runUninstall = true) })
         assertFalse(fs.exists(pending))
         assertFalse(fs.exists(final))
     }

@@ -172,16 +172,31 @@ class SnapshotCommitterTest {
         assertFalse(fs.exists(pending))
     }
 
-    @Test fun `cancel during the commit steps fails before publication`() {
+    /** 验收：AS-25.1。 */
+    @Test fun `cancel after the manifest is written ends as not created and reclaims the new APK`() = runBlocking {
+        stageApk()
         var cancelled = false
-        val e = commitFailure {
-            committer(
-                cancelled = { cancelled },
-                verify = { _, _ -> cancelled = true; true },
-            ).commit(tasks(), runUninstall = true)
-        }
-        assertEquals(SnapshotCommitStage.CANCELLED, e.stage)
+        val outcome = committer(
+            cancelled = { cancelled },
+            verify = { _, _ -> cancelled = true; true },
+        ).commit(tasks(meta = metaTask(publishApk = true), stagedApk = staged), runUninstall = true)
+        assertEquals(SnapshotCommitOutcome.Cancelled, outcome)
         assertFalse(fs.exists(finalDir))
+        assertFalse(fs.exists(pending))
+        assertFalse(fs.exists("${staged.apkDir}/${staged.payloadName}"))
+        assertFalse(fs.exists("${staged.apkDir}/${staged.descriptorName}"))
+        assertFalse("uninstall" in events)
+    }
+
+    /** 验收：AS-25.1。 */
+    @Test fun `cancel right after the metadata task ends as not created`() = runBlocking {
+        var cancelled = false
+        val meta = metaTask()
+        val outcome = committer(cancelled = { cancelled })
+            .commit(tasks(meta = FakeTask { meta.start(); cancelled = true }), runUninstall = true)
+        assertEquals(SnapshotCommitOutcome.Cancelled, outcome)
+        assertFalse(fs.exists(finalDir))
+        assertFalse(fs.exists(pending))
     }
 
     @Test fun `shared APK moved in by the metadata step is reclaimed when the snapshot is not published`() {

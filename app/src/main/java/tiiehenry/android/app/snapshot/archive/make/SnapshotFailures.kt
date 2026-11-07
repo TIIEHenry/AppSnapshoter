@@ -25,8 +25,6 @@ enum class SnapshotCommitStage {
     METADATA,
     VALIDATE,
     PUBLISH,
-    /** Cancelled after the payload was complete, before publication. */
-    CANCELLED,
 }
 
 /**

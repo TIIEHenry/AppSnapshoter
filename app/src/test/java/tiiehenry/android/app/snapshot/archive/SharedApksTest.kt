@@ -15,7 +15,7 @@ import tiiehenry.android.app.snapshot.main.launch.batch.BatchTestStubFileSystem
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
 
-/** 验收：AS-02.1、AS-02.2。 */
+/** 验收：AS-02.1、AS-02.2、AS-02.4。 */
 class SharedApksTest {
     private fun meta(versionCode: Long, size: Long, digest: String? = null) = MetaInfo().apply {
         packageInfo = MetaPackageInfo().apply {
@@ -177,5 +177,28 @@ class SharedApksTest {
             InstancePaths.ROOT_DIR to SnapshotManifest.Unreadable,
         )
         assertFalse(referenced(disk, stem = "123"))
+    }
+
+    /** 验收：AS-02.4。 */
+    @Test fun `only an APK that is not the manifest's own digest stem is verified before install`() {
+        val digested = meta(7, 123, "AB").packageInfo
+        assertEquals("ab", SharedApks.digestToVerifyBeforeInstall(digested, "123.tar.zst"))
+        assertNull(SharedApks.digestToVerifyBeforeInstall(digested, "123-ab.tar.zst"))
+        assertNull(SharedApks.digestToVerifyBeforeInstall(meta(7, 123).packageInfo, "123.tar.zst"))
+        assertEquals("123.json", SharedApks.legacyDescriptorName(digested))
+    }
+
+    /** 验收：AS-02.4。 */
+    @Test fun `extracted APKs are hashed in the installed order, and any unreadable file fails the check`() {
+        val md5s = mapOf(
+            "/t/x/base.apk" to "b0",
+            "/t/x/split_config.abc.apk" to "s1",
+            "/t/x/split_config.apk" to "s0",
+        )
+        val installed = SharedApks.contentDigest(listOf("b0", "s0", "s1"))
+        assertEquals(installed, SharedApks.extractedDigest(md5s.keys.toList()) { md5s[it] })
+        assertNull(SharedApks.extractedDigest(md5s.keys.toList()) { if (it.endsWith("base.apk")) "" else md5s[it] })
+        assertNull(SharedApks.extractedDigest(md5s.keys.toList()) { error("io") })
+        assertNotEquals(installed, SharedApks.extractedDigest(md5s.keys.toList()) { md5s[it]!!.reversed() })
     }
 }

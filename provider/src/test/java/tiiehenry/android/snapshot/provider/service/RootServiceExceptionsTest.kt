@@ -21,7 +21,7 @@ class RootServiceExceptionsTest {
     )
 
     // The binding client runs in the app process.
-    private val appSide = setOf("SnapShotRootServiceClient.java")
+    private val appSide = setOf("RootServiceBinding.kt", "RootServiceBindings.kt")
 
     private val construction = Regex("""\bRemoteException\s*\(""")
 

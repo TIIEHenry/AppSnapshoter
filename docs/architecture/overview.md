@@ -35,7 +35,7 @@ graph TD
     provider --> iozstd
 ```
 
-`app/src/test/.../ModuleDependencyGraphTest` 解析各模块 `build.gradle.kts` 里的 `project(":x")`，和上图及 AGENTS.md 的「模块依赖」一句比对，三处必须一致。`app` 不直接依赖 `hiddenapi`，它唯一要的常量 `OP_NONE` 在 `api` 的 `AppPermission`。同一测试还检查 `provider` 及其依赖（`api`、`systemapi`、`hiddenapi`、`io-*`）的源码不出现 app 的包名 `tiiehenry.android.app.snapshot`（`instance-sdk` 是给外部调用方的契约，不在此列）：下层要用 app 的身份时由上层传入，例如 `ProvidersImpl` 把 `context.packageName` 交给 `SnapShotRootServiceClient`，`SsaidManagementHandler` 用 `provider` 自己的 `BuildConfig.DEBUG` 决定 `SettingsState` 是否记录历史。
+`app/src/test/.../ModuleDependencyGraphTest` 解析各模块 `build.gradle.kts` 里的 `project(":x")`，和上图及 AGENTS.md 的「模块依赖」一句比对，三处必须一致。`app` 不直接依赖 `hiddenapi`，它唯一要的常量 `OP_NONE` 在 `api` 的 `AppPermission`。同一测试还检查 `provider` 及其依赖（`api`、`systemapi`、`hiddenapi`、`io-*`）的源码不出现 app 的包名 `tiiehenry.android.app.snapshot`（`instance-sdk` 是给外部调用方的契约，不在此列）：下层要用 app 的身份时由上层传入，例如 `ProvidersImpl` 用调用方传入的 `Context` 构造两个 Root 服务的连接，`SsaidManagementHandler` 用 `provider` 自己的 `BuildConfig.DEBUG` 决定 `SettingsState` 是否记录历史。
 
 ## 分层架构（按进程）
 

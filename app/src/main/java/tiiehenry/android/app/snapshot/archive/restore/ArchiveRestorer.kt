@@ -434,6 +434,7 @@ object ArchiveRestorer {
             checkPermissions = checkPermissions,
             readPermissions = { path -> MetaInfoHelper.readPermissions(fs, path) },
             targetUserId = archiveItem.appInfo.userId,
+            allowLegacyApk = true,
         )
     } catch (e: ArchiveValidationException) {
         val message = e.extraItemName?.let { context.getString(R.string.extra_item_path_not_allowed, it, e.invalidPath) }

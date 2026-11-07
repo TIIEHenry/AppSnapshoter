@@ -1,9 +1,12 @@
 package tiiehenry.android.app.snapshot.repository
 
+/** @property label system label read during the scan; null when it could not be read. */
 internal data class CatalogPackage(
     val packageName: String,
     val versionName: String?,
     val versionCode: Long,
+    val label: String? = null,
+    val systemApp: Boolean = false,
 )
 
 /**

@@ -18,8 +18,9 @@
 - AS-02.1 版本号和大小相同但内容摘要不同的 APK 不复用、不覆盖；没有摘要的旧清单恢复时只找 `apks/{versionCode}/{size}`。
 - AS-02.2 删除存档后回收共享 APK 前，重新读取该包目录下的全部清单；任一清单缺失、读不到或解析失败时保留 APK。包目录用 `listDirOrNull` 列出，返回 null 即视为读不到；条目刚列出却读成不存在也按读不到处理；能读到的列表即使不含 `apks`，也按列出的清单判断。没有摘要的清单同时算作引用同版本的 `{size}` 和所有 `{size}-*`。清空全部存档时，重新列出的包目录必须仍含 `apks` 且只剩保留项，才删除 `apks/`。
 - AS-02.3 制作快照时新打包的 APK 先写在待提交快照目录里，写待提交清单之前才移进 `apks/`（先载荷、后描述文件）；之前的任务失败或取消时，`apks/` 里不留新文件。APK 已移入、快照却没有发布时，若磁盘上没有已发布的快照或实例引用它，就把它删掉。
+- AS-02.4 恢复带摘要的快照需要安装 APK、而同版本的 `{size}-{摘要}` 描述文件读不到时，退回同版本目录下的旧名 `{size}`（版本号和大小都与清单相同）：描述文件和载荷照常校验；解压后按已安装时的顺序（主 APK，再按分包名）算出内容摘要，与清单记录的摘要相同才安装，不同或算不出就失败、不安装，提示「旧安装包与快照记录的内容不一致」。两种名字都在时只用 `{size}-{摘要}`。新快照提交前的校验不走这条退路；快照时是否自动补存 APK 不在本条范围。
 
-来源：[r05-3](../../dev/reviews/2026-11-06-architecture/r05-snapshot-domain.md)、[r10-2、r10-3](../../dev/reviews/2026-11-06-architecture/r10-fix-archive.md)、[项目审查 r06-3](../../dev/reviews/2026-11-06-project/r06-repository-state.md)、[项目审查 r03-6](../../dev/reviews/2026-11-06-project/r03-archive-core.md)。验收由 `SharedApksTest`（AS-02.1、AS-02.2）、`ApkVersionDirRemovableTest`（AS-02.2，删掉 APK 后版本目录何时一起删）和 `SharedApkStagingTest`（AS-02.3）覆盖；实例备份在 APK 已移入、实例发布失败时还不回收，这一小段窗口留下的 APK 等下次删除同版本快照时回收。
+来源：[r05-3](../../dev/reviews/2026-11-06-architecture/r05-snapshot-domain.md)、[r10-2、r10-3、r10-4](../../dev/reviews/2026-11-06-architecture/r10-fix-archive.md)、[项目审查 r06-3](../../dev/reviews/2026-11-06-project/r06-repository-state.md)、[项目审查 r03-6](../../dev/reviews/2026-11-06-project/r03-archive-core.md)。验收由 `SharedApksTest`（AS-02.1、AS-02.2，以及 AS-02.4 的待校验摘要与解压后摘要顺序）、`RestorePreflightTest`（AS-02.4 的退路与优先级）、`ApkVersionDirRemovableTest`（AS-02.2，删掉 APK 后版本目录何时一起删）和 `SharedApkStagingTest`（AS-02.3）覆盖；实例备份在 APK 已移入、实例发布失败时还不回收，这一小段窗口留下的 APK 等下次删除同版本快照时回收。AS-02.4 里 `ApkInstaller` 在 `pm install` 之前调 `SharedApks.digestToVerifyBeforeInstall` / `extractedDigest` 只经代码阅读；旧名 `{size}` 的回收仍只看无摘要清单（AS-02.2），旧快照都删掉后这条退路随之失效；卸载后用仅数据的新快照恢复、装上旧包，未经真机验证。
 
 ### AS-03 权限与 SSAID 的读写失败进入结果
 
@@ -64,8 +65,10 @@
   验收核对：AS-06.4，agent:extra-target-fixer，2026-11-07。
 - AS-06.5 额外项目的文件选择器只提供允许域内的浏览根（当前用户共享存储、本应用的 `user` 与 `user_de`），返回上级不越过所选根。
 - AS-06.6 Root 进程的解压入口不信任 app 侧的判断，自己按允许域对所有用户和包取的并集校验目标目录，原路径和解析符号链接后的路径都要通过；越界时不建目录、不启动 tar。
+- AS-06.7 Root 进程的打包入口（`tar -cpf -`）对 tar 要读的每个成员按 AS-06.6 的并集加已安装 APK（`/data/app`、`/mnt/expand/<uuid>/app` 与 `/system`、`/system_ext`、`/product`、`/vendor`、`/odm`、`/oem` 下的 `.apk` 文件）校验：成员按它前面最后一个 `-C` 拼成绝对路径，原路径和 tar 实际打开的路径（成员 `.` 解析整条路径，具名成员只解析父目录，因为 tar 只把末端符号链接存成链接）都要通过；成员名含 `.`、`..` 分量或以 `/` 结尾、相对成员前没有 `-C` 时拒绝。被拒时不启动 tar，压缩任务以 `ERR_ARGV_REJECTED` 失败。
+- AS-06.8 解压后把临时目录或暂存文件换到目标位置（以及把原目标挪到备份位置）的改名经 Root 侧 `moveExtracted`，源和目标都要落在 AS-06.6 的并集内，原路径和解析父目录符号链接后的路径都要通过；越界时不改名，该项恢复失败。
 
-设计见 [额外项目的路径允许域](../decisions/extra-item-restore-target.md)。判断写成同一个纯函数 `ExtraItemTargets`（`provider` 模块，app 与 Root 进程共用），路径里出现 `.` 或 `..` 分量直接拒绝，共享存储按大小写不敏感比较。验收：`ExtraItemTargetsTest`（AS-06.1 至 AS-06.3 的判断本身，含 `..`、别名 `/sdcard`、`/storage/self/primary`、`/data/media/{u}`、`/data/data`、大小写变体、其他用户、其他包、存档目录祖先）、`RestorePreflightTest`（AS-06.1，越界时 `verifyFile` 未被调用）、`ExtraItemSnapshotGateTest`（AS-06.2）、`FilePickerPathsTest`（AS-06.3、AS-06.5）、`RootExtractTargetsTest` 与 `TarArgvValidatorTest`（AS-06.6，含指向域外的符号链接）。AS-06.4 只经代码阅读（`ArchiveRestorer.restoreItems` 的进度标签用 `archive_restore_extra_progress`）。未经真机验证：篡改 meta 的恢复失败、配置页输入 `/data/system` 不能保存、Root 侧 `canonicalPath` 在各设备上的解析结果不误拒正常恢复。
+设计见 [额外项目的路径允许域](../decisions/extra-item-restore-target.md)。判断写成同一个纯函数 `ExtraItemTargets`（`provider` 模块，app 与 Root 进程共用），路径里出现 `.` 或 `..` 分量直接拒绝，共享存储按大小写不敏感比较。验收：`ExtraItemTargetsTest`（AS-06.1 至 AS-06.3 的判断本身，含 `..`、别名 `/sdcard`、`/storage/self/primary`、`/data/media/{u}`、`/data/data`、大小写变体、其他用户、其他包、存档目录祖先）、`RestorePreflightTest`（AS-06.1，越界时 `verifyFile` 未被调用）、`ExtraItemSnapshotGateTest`（AS-06.2）、`FilePickerPathsTest`（AS-06.3、AS-06.5）、`RootExtractTargetsTest` 与 `TarArgvValidatorTest`（AS-06.6，含指向域外的符号链接）、`RootArchiveSourcesTest`（AS-06.7，现网全部打包形状、域外源、`..` 成员、绝对成员、符号链接绕过，并用本机 GNU tar 确认具名符号链接成员只存链接）、`RootExtractTargetsTest`（AS-06.8，解压器与额外项目恢复用到的改名路径、父目录符号链接绕过）。AS-06.4 只经代码阅读（`ArchiveRestorer.restoreItems` 的进度标签用 `archive_restore_extra_progress`）。未经真机验证：篡改 meta 的恢复失败、配置页输入 `/data/system` 不能保存、Root 侧 `canonicalPath` 在各设备上的解析结果不误拒正常恢复；AS-06.7、AS-06.8 在真机上不误拒正常的存档（含系统应用 APK、二级用户、外置存储上的 APK）和恢复。
 
 ### AS-07 取消正在进行的恢复只有三种结束状态
 
@@ -269,11 +272,13 @@
 
 状态：已实现。
 
-- AS-25.1 分组批量存档时，强制取消立即中断当前应用正在运行的压缩任务：该应用的未发布目录和暂存的共享 APK 被清理，不计入成功或失败名单，批处理不再开始下一个应用。写清单到发布之间到达的强制取消使该应用不发布、以「已取消」进入失败名单；快照目录和清单改名完成后到达的强制取消不再生效，按 AS-14 报告成功。普通取消仍只在应用之间生效。
+- AS-25.1 分组批量存档时，强制取消立即中断当前应用正在运行的压缩任务，批处理不再开始下一个应用。快照目录改名之前任何阶段（计算摘要、压缩、写清单、校验）到达的强制取消，结果相同：该应用按未创建处理，未发布目录和本次新移入 `apks/` 的共享 APK 被清理，不计入成功或失败名单。快照目录和清单改名完成后到达的强制取消不再生效，按 AS-14 报告成功。普通取消仍只在应用之间生效。
 - AS-25.2 压缩侧 tar 不再写输出时（例如阻塞在读源文件），取消或读端失败仍在有限时间内结束 Root 进程里的这个 tar（先 SIGTERM，2 秒后 SIGKILL）；取消在 tar 启动之前到达时，这次启动被拒绝。
 - AS-25.3 压缩和解压的失败带分类错误码交回调用方：`ITaskHandler.start()` 的返回值与 `ICompressCallback.onError` 的错误码相同，返回时恰好已有一次终态回调；取消优先于它引起的其他失败；tar 自己失败时错误文本带 tar 的 stderr 摘要，Root 拒绝参数单列为 `ERR_ARGV_REJECTED`，MD5 取不到按失败处理，不交出空 MD5。
+- AS-25.4 解压一侧同样如实交回：Root 侧 `extractTarFromFd` 返回错误码和原因，tar 自己失败（非零退出或被信号结束）是 `ERR_TAR_FAILED`，原因带退出码和 tar stderr 的前 512 个字符；目标不在允许域是 `ERR_ARGV_REJECTED`；读写管道或建目录失败是 `ERR_IO`。解压任务经 `onError` 交出同一个码和这段原因，取消仍然优先。
+- AS-25.5 压缩侧 tar 在启动它的 Root 服务进程死亡时随之退出（父进程死亡信号 SIGTERM）；父进程在 tar 设置这个信号之前已经不在时，tar 不运行。
 
-来源：[r03-2、r03-3、r03-5](../../dev/reviews/2026-11-06-architecture/r03-compression-pipeline.md)、[架构加固第二期](../../dev/plans/2026-11-arch-hardening.md) 第 5 批。契约写在 `ITaskHandler.aidl` 注释里，错误码表是 `api` 的 `CompressErrorCode`。验收：`ArchiveForceCancelTest`（AS-25.1，提交器在阻塞的载荷任务中被强制取消）、`TarProcessesTest` 与 `TaskContractInvariantTest`（AS-25.2，真实进程与真实 FIFO）、`TaskRunTest`（AS-25.3）。未经真机验证：批量存档大应用时强制取消 2 秒内停止且 Root 进程下没有残留的 `libtar-cli.so`；tar 阻塞在 FUSE 上的 media、obb 时 SIGKILL 是否生效取决于内核，处于不可中断睡眠的进程要等 I/O 返回。
+来源：[r03-2、r03-3、r03-5](../../dev/reviews/2026-11-06-architecture/r03-compression-pipeline.md)、[架构加固第二期](../../dev/plans/2026-11-arch-hardening.md) 第 5 批。契约写在 `ITaskHandler.aidl` 注释里，错误码表是 `api` 的 `CompressErrorCode`。验收：`ArchiveForceCancelTest`（AS-25.1，提交器在阻塞的载荷任务中、写清单时被强制取消）、`SnapshotCommitterTest`（AS-25.1，写清单后、校验后取消按未创建结束并回收新 APK）、`TarProcessesTest` 与 `TaskContractInvariantTest`（AS-25.2，真实进程与真实 FIFO）、`TaskRunTest`（AS-25.3）、`TarExtractResultsTest`（AS-25.4）、`TarCliParentDeathTest`（AS-25.5，用本机 C 编译器编出 `tar-cli.c` 的启动前检查，在真实进程上杀父进程）。未经真机验证：杀掉 Root 服务进程后 Root 下没有残留的压缩侧 `libtar-cli.so`；人为让恢复时 tar 失败，错误提示里带 tar stderr；批量存档大应用时强制取消 2 秒内停止且 Root 进程下没有残留的 `libtar-cli.so`；tar 阻塞在 FUSE 上的 media、obb 时 SIGKILL 是否生效取决于内核，处于不可中断睡眠的进程要等 I/O 返回。
 
 ### AS-28 普通存档与实例备份共用一条提交协议，准备失败给出原因
 
@@ -320,8 +325,9 @@
 - AS-34.2 单击存档页的应用格子时，在后台线程重新查询安装状态（必要时等 Root 服务连上）：已安装就启动应用，确认未安装才用最新快照恢复，查不到就提示「无法确认是否已安装」，不恢复。
 - AS-34.3 格子显示状态未知时，分组列表在后台等 Root 服务再查一次，查到后刷新这个分组的格子；点分组的刷新按钮也立即重取格子状态。应用名称在查不到时显示存档里的名称或包名，查到后改回系统名称。（人工验证）
   验收核对：AS-34.3，agent:device-defect-fixer，2026-11-07。
+- AS-34.4 存档页格子的角标、运行标记和名称，长按菜单「信息」「快照」按钮的启用，分组批量存档的「已安装」筛选，分组批量恢复的范围统计，分组统计里的已安装数，都取后台线程查到后发布的状态；界面读取时不向 Root 服务查询。分组加载时随扫描一起查；还没查过的应用按「状态未知」显示（同 AS-34.1）。长按菜单先按已发布的状态显示，弹出后在后台重查一次再更新按钮；分组批量存档、批量恢复和分组统计在弹框前先在后台重查组内应用；恢复结束后在后台重查该应用再刷新格子。已安装应用列表的名称和「系统应用」标记在扫描已安装应用时一并取得。
 
-来源：[项目审查真机验收（2026-11-07）](../../dev/reviews/2026-11-06-project/README.md#真机验收2026-11-07)。验收：`InstallStateTest`（AS-34.1 的状态归类与批量恢复范围、AS-34.2 的单击决策）、`MetadataReadsPropagateTest`（AS-34.1，源码扫描：`AppManagerImpl.isInstalled` 不经吞异常的 `safeCall`）。AS-34.3 的核对是代码阅读（`GroupItemAdapter.submitApps` 发现未知角标时 `scheduleStatusRecheck` 在 IO 线程最多查 3 次，查到就 `refreshStatuses`；`GroupActionsController` 的刷新按钮先调 `refreshItemStatuses`；`AppInfo.label` 只缓存查到的结果，`AppCellSnapshot` 带上名称让改名的格子重新 bind）；`kill` 掉 Root 进程后回到存档页，格子显示未知角标、单击不恢复、重连后自动刷新，未经真机复验。
+来源：[项目审查真机验收（2026-11-07）](../../dev/reviews/2026-11-06-project/README.md#真机验收2026-11-07)、[架构审查 r04-6](../../dev/reviews/2026-11-06-architecture/r04-app-state.md)。验收：`InstallStateTest`（AS-34.1 的状态归类与批量恢复范围、AS-34.2 的单击决策）、`MetadataReadsPropagateTest`（AS-34.1，源码扫描：`AppManagerImpl.isInstalled` 不经吞异常的 `safeCall`）、`AppRuntimeStateTest`（AS-34.1 未解析即未知、AS-34.4 读取已发布状态不发 IPC、查询失败与重连后的名称）、`UiRootQueriesSourceTest`（AS-34.4，源码扫描：`main/`、`ui/` 不直接调 `isInstalled`、`isPackageRunning`、`loadLabel`、`loadIcon`，刷新运行状态只写在 `withContext(Dispatchers.IO)` 里）。AS-34.3 的核对是代码阅读（`GroupItemAdapter.submitApps` 发现未知角标时 `scheduleStatusRecheck` 在 IO 线程最多查 3 次，查到就 `refreshStatuses`；`GroupActionsController` 的刷新按钮先调 `refreshItemStatuses`；`AppInfo.label` 只缓存查到的结果，`AppCellSnapshot` 带上名称让改名的格子重新 bind）；`kill` 掉 Root 进程后回到存档页，格子显示未知角标、单击不恢复、重连后自动刷新，未经真机复验。
 
 ### AS-35 应用格子的长按菜单在屏幕内完整显示
 
@@ -339,4 +345,14 @@
 - AS-36.1 `IAppManager` 与 `IFileSystem` 取 Root 主服务都经同一个等待入口：binder 存活就直接用；否则在主线程发起一次重绑，调用线程等待绑定与连接，超时、绑定失败或中断时抛错，不折成默认值。并发调用只发起一次重绑。
 - AS-36.2 在主线程上调用时同样发起重绑，但立即抛错，不阻塞界面。
 
-来源：[架构审查 r02-5](../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md)。验收由 `RootServiceAwaitTest` 覆盖等待入口的各分支；`AppManagerImpl.rootService()` 与 `FileSystemProviderImpl.awaitRootService` 改调它只经代码阅读。杀掉 Root 服务进程后不经文件系统直接在应用页查安装状态、日志出现一次重绑，未经真机复验。
+来源：[架构审查 r02-5](../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md)。验收由 `RootServiceBindingTest` 覆盖等待入口的各分支（原 `RootServiceAwaitTest`，随 AS-37 并入）；`AppManagerImpl.rootService()` 与 `FileSystemProviderImpl` 改调它只经代码阅读。杀掉 Root 服务进程后不经文件系统直接在应用页查安装状态、日志出现一次重绑，未经真机复验。
+
+### AS-37 两个 Root 服务按同一套规则绑定、超时和重连，连接状态可读可订阅
+
+状态：已实现。
+
+- AS-37.1 同一个 Root 服务同一时刻最多一次未完成的绑定。绑定进行中再次请求（包括启动、检查弹窗和应用页三处 `bindRootService`）加入这一次，不解绑重来。一次绑定从发起起 15 秒内没连上就作废并解绑，等待方抛错，下一次调用重新绑定；作废的绑定晚到的连接回调不生效。
+- AS-37.2 文件服务与主服务的断开处理相同：binder 死亡、断开回调或调用时发现 binder 已死，都丢弃这次连接并解绑，下一次调用重绑；工作线程上等待，主线程上发起绑定后立即抛错（AS-36 对主服务的规则扩展到文件服务）。
+- AS-37.3 `Providers.isRootServiceConnected()` 返回两个服务的 binder 是否都存活，不发起绑定；`addRootConnectionListener` 注册的监听在这个值变化时于主线程回调。
+
+来源：[架构审查 r02-6](../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md)、[r01-3](../../dev/reviews/2026-11-06-architecture/r01-module-boundaries.md)。设计见 [Root 服务架构 · 连接生命周期](../architecture/root-service.md#连接生命周期)。验收由 `RootServiceBindingTest` 覆盖绑定状态机（注入的绑定、解绑和主线程）；`ProvidersImpl` 把两个服务接到它、合并连接状态只经代码阅读。冷启动后连续触发三个绑定调用点、日志里每个服务只出现一次 `bind #1`；杀掉 Root 服务进程后，经应用管理和经文件系统的下一次调用都能重连；`addRootConnectionListener` 在 app 层还没有接线，未经真机验证。

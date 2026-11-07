@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.bumptech.glide.Glide
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -395,7 +396,7 @@ class TimelineBatchOperator(
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val itemBinding = ItemSuccessAppBinding.inflate(LayoutInflater.from(context), parent, false)
                 val (key, archivedApp) = items[position]
-                itemBinding.appIcon.setImageBitmap(archivedApp.appInfo.icon)
+                Glide.with(context).load(archivedApp.appInfo).error(android.R.drawable.sym_def_app_icon).into(itemBinding.appIcon)
                 itemBinding.appLabel.text = archivedApp.appInfo.label
                 itemBinding.packageName.text = key.packageName
                 itemBinding.successInfo.text = archivedApp.group.name

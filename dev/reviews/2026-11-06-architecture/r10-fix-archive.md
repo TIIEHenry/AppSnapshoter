@@ -113,6 +113,8 @@
 - 我的建议是自动补存：备份时若 APK 项未勾选、`apkDigest` 非空且 `apks/{versionCode}/{size}-{摘要}.json` 不存在，就把 APK 项加入本次 `realCompressItems`，日志写明原因；每个版本只会发生一次，用户无需理解「内容键」。恢复侧不提供用旧包的选项，保持 AS-02.1 的边界。
 - 本轮：r05-3 落地记录里「新代码不复用旧名」补一句「摘要算不出时仍写 `{size}`，这类快照退回旧行为」，并在 `docs/systems/snapshot/INDEX.md` 的升级说明里写「升级后第一次勾 APK 的快照之前，仅数据快照不能独立重装应用」。
 - 验收（落地时）：`RestorePreflightTest` 固定「无摘要清单找 `{size}`、有摘要清单只找 `{size}-{摘要}`」已有；新增 `ArchiveMaker` 侧的纯函数 `shouldStoreApkForDigest(apkSelected, digest, descriptorExists)` 用例。
+
+**落地**（agent:appinfo-fixer，2026-11-07）：只做恢复一侧的技术退路，快照时是否自动补存 APK 的产品决定未做（待处理项保持待分诊，补了一条观察）。`RestorePreflight.prepare` 新增 `allowLegacyApk`：带摘要的清单读不到 `apks/{versionCode}/{size}-{摘要}.json` 时，改读同版本目录下的 `{size}.json`（`SharedApks.legacyDescriptorName`），描述文件和载荷照常按大小和 md5 校验；两者都在时只用摘要形式。只有 `ArchiveRestorer.prepareRestore` 传 `true`，`SnapshotCommitter` 对新快照的提交前校验不走退路。内容核对放在安装前：`ApkInstaller` 解压后若载荷不是清单自己的 `{size}-{摘要}`（`SharedApks.digestToVerifyBeforeInstall`），就按已安装时的顺序（主 APK，再按分包名，`SharedApks.installedDigestOrder`）对解压出的文件逐个取 md5 算 `contentDigest`（`SharedApks.extractedDigest`），与清单的 `apkDigest` 不同或有文件取不到 md5 就以「同版本的旧安装包与这份快照记录的内容不一致，未安装」失败，不执行 `pm install`（新文案 `archive_legacy_apk_mismatch`，三份 `strings.xml` 同步）。所以 AS-02.1「摘要不同的 APK 不复用」仍成立：退路装上的一定是内容相同的包。需求 AS-02.4；测试 `RestorePreflightTest`（退回同版本 `{size}`、载荷校验失败仍失败、版本或大小不同不退、两者都在时用摘要形式；原有「提交校验不认旧名」用例保持）、`SharedApksTest`（只有非自身摘要形式的载荷需要核对、解压后摘要按分包名排序、空或抛错的 md5 使核对失败）。`docs/systems/snapshot/INDEX.md` 的升级说明同步。未做：旧名 `{size}` 的回收仍只看无摘要清单（AS-02.2），旧快照都删掉后旧包被回收，这条退路随之失效；解压出的文件名若不是 `base.apk` / `split_{名}.apk`，排序可能与安装时不同而误报不一致（只会拒装，不会错装）。真机待验：配置不勾 APK、包目录只有旧版 `{size}` 包时做一份新快照，卸载应用后用它恢复，能装回应用并恢复数据。
 ## r10-5 每次快照都整读一遍已安装 APK 算 md5，勾 APK 时同一份 APK 要读三遍；回收逐次扫全部清单
 
 状态：成立。

@@ -1,5 +1,7 @@
 package tiiehenry.android.snapshot.provider.filesystem
 
+import tiiehenry.android.snapshot.fs.CompressErrorCode
+import tiiehenry.android.snapshot.fs.TarExtractResult
 import java.io.IOException
 
 internal data class ExtractScratch(val temp: String, val backup: String)
@@ -18,6 +20,13 @@ internal fun extractScratch(targetDir: String, token: String): ExtractScratch {
 
 internal fun shouldCommitExtract(cancelled: Boolean, extracted: Boolean): Boolean =
     !cancelled && extracted
+
+/** Turns a root extraction failure into the task's [CompressFailure] with the root's code and reason. */
+internal fun requireExtracted(result: TarExtractResult) {
+    if (result.isOk) return
+    val code = result.code.takeIf { it < 0 } ?: CompressErrorCode.ERR_TAR_FAILED
+    throw CompressFailure(code, result.message.ifEmpty { "Tar extraction failed" })
+}
 
 /**
  * Publish [temp] onto [target]. On failure the previous [target] tree is moved

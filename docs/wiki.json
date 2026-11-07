@@ -88,8 +88,9 @@
           "provider/src/main/java/*/FileSystemProviderImpl.kt",
           "provider/src/main/java/*/AppManagerImpl.kt",
           "provider/src/main/java/*/ProvidersImpl.kt",
-          "provider/src/main/java/*/SnapShotRootServiceClient.java",
-          "api/src/main/java/*/IServiceClient.java"
+          "provider/src/main/java/*/RootServiceBinding.kt",
+          "provider/src/main/java/*/RootServiceBindings.kt",
+          "api/src/main/java/*/Providers.java"
         ],
         "docs": ["docs/architecture/root-service.md"]
       },

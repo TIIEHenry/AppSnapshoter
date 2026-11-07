@@ -15,7 +15,9 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.recyclerview.widget.LinearLayoutManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.main.launch.app.AppConfigFragment
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
@@ -25,7 +27,7 @@ import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.instance.InstanceSheet
 import tiiehenry.android.app.snapshot.utils.AppDetailsLauncher
-import tiiehenry.android.app.snapshot.utils.AppStatusHelper
+import tiiehenry.android.app.snapshot.utils.InstallState
 
 /**
  * 弹出菜单帮助类
@@ -191,10 +193,18 @@ class ArchiveItemPopupMenu(
             popupWindow.dismiss()
         }
 
-        // 根据应用安装状态控制信息按钮的可见性
-        val isAppInstalled = AppStatusHelper.isAppInstalled(item)
-        popupBinding.btnInfo.isEnabled = isAppInstalled
-        popupBinding.btnShot.isEnabled = isAppInstalled
+        // 先按已发布的安装状态启用，弹出后在后台重查一次再更新。
+        var isAppInstalled = false
+        fun applyInstallState(state: InstallState) {
+            isAppInstalled = state == InstallState.INSTALLED
+            popupBinding.btnInfo.isEnabled = isAppInstalled
+            popupBinding.btnShot.isEnabled = isAppInstalled
+        }
+        applyInstallState(item.runtime.installState)
+        coroutineScope.launch {
+            val state = withContext(Dispatchers.IO) { item.refreshRuntime().installState }
+            if (popupWindow.isShowing) applyInstallState(state)
+        }
 
         // 信息按钮
         popupBinding.btnInfo.setOnClickListener {

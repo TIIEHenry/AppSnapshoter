@@ -56,7 +56,6 @@ class JavaSourceBaselineTest {
             "provider/src/main/java/nota/io/StreamParallelCopier.java",
             "provider/src/main/java/nota/lang/reflect/ClassInfo.java",
             "provider/src/main/java/nota/lang/reflect/ReflectionCache.java",
-            "provider/src/main/java/tiiehenry/android/snapshot/provider/service/SnapShotRootServiceClient.java",
         )
 
         fun repoRoot(): File {

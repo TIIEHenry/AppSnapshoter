@@ -60,15 +60,23 @@ class GroupItemAdapter(
         if (rows.any { it.snapshot.packageStatus == PackageStatus.UNKNOWN }) scheduleStatusRecheck()
     }
 
-    /** 重新取一遍角标；内容变了的格子才重新 bind。 */
-    fun refreshStatuses() {
+    /** 用已发布的运行状态重建格子快照；内容变了的格子才重新 bind。不发 IPC。 */
+    fun resubmit() {
         submitApps(currentList.map { it.app })
+    }
+
+    /** 在 IO 线程重查 [apps] 的运行状态，再 [resubmit]。 */
+    fun refreshStatuses(apps: List<ArchivedApp> = currentList.map { it.app }) {
+        viewModel.viewModelScope.launch {
+            withContext(Dispatchers.IO) { AppStatusHelper.refreshRuntimes(apps) }
+            resubmit()
+        }
     }
 
     private var statusRecheck: Job? = null
 
     /**
-     * 主线程上 Root 服务未连接时状态只能记为未知；在后台等服务连上再查，查到了就刷新整组格子。
+     * Root 服务未连接时状态只能记为未知；在后台等服务连上再查一个，查到了就刷新整组格子（AS-34.3）。
      */
     private fun scheduleStatusRecheck() {
         if (statusRecheck?.isActive == true) return
@@ -77,7 +85,7 @@ class GroupItemAdapter(
                 delay(STATUS_RECHECK_DELAY_MS)
                 val probe = currentList.firstOrNull { it.snapshot.packageStatus == PackageStatus.UNKNOWN }?.app
                     ?: return@launch
-                val state = withContext(Dispatchers.IO) { AppStatusHelper.installState(probe) }
+                val state = withContext(Dispatchers.IO) { probe.refreshRuntime().installState }
                 if (state != InstallState.UNKNOWN) {
                     refreshStatuses()
                     return@launch
@@ -104,7 +112,7 @@ class GroupItemAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
         if (payloads.contains(PAYLOAD_HIGHLIGHT)) {
-            holder.bindHighlight(getItem(position).app)
+            holder.bindHighlight(getItem(position).snapshot)
             return
         }
         super.onBindViewHolder(holder, position, payloads)
@@ -116,7 +124,7 @@ class GroupItemAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        holder.bind(getItem(position).app)
+        holder.bind(getItem(position))
         if (groupsHolder.isSortMode) {
             holder.setupDragOnTouch()
         } else {
@@ -136,26 +144,28 @@ class GroupItemAdapter(
 
         private val group get() = adapter.group
 
-        fun bindHighlight(item: ArchivedApp) {
+        fun bindHighlight(snapshot: AppCellSnapshot) {
             val query = adapter.searchQuery().trim()
-            binding.appName.text = TextHighlight.highlight(binding.root.context, item.appInfo.label, query)
+            binding.appName.text = TextHighlight.highlight(binding.root.context, snapshot.label, query)
         }
 
-        fun bind(item: ArchivedApp) {
-            val appInfo = item.appInfo
-            bindHighlight(item)
-            loadAppIcon(appInfo)
-            updateCurrent(item)
+        /** 角标、运行标记和名称都取提交时的 [AppCellSnapshot]，bind 不发 IPC。 */
+        fun bind(row: GroupAppRow) {
+            val item = row.app
+            bindHighlight(row.snapshot)
+            loadAppIcon(item.appInfo)
+            updateStatusIndicator(row.snapshot.packageStatus)
+            updateRunningIndicator(row.snapshot.running)
+            updateLockIndicator(item)
             setupClickListeners(item)
             val running = isBatchRunning()
             binding.root.alpha = if (running) 0.5f else 1f
             binding.root.isEnabled = !running
         }
 
-        private fun updateCurrent(item: ArchivedApp) {
-            updateStatusIndicator(item)
-            updateRunningIndicator(item)
-            updateLockIndicator(item)
+        /** 恢复等操作结束后在后台重查这一项，结果经 [resubmit] 回到格子。 */
+        private fun refreshAfterChange(item: ArchivedApp) {
+            adapter.refreshStatuses(listOf(item))
         }
 
         /**
@@ -183,7 +193,7 @@ class GroupItemAdapter(
             if (groupsHolder.isSortMode || isBatchRunning()) return
 
             viewModel.viewModelScope.launch {
-                val state = withContext(Dispatchers.IO) { AppStatusHelper.installState(item) }
+                val state = withContext(Dispatchers.IO) { item.refreshRuntime().installState }
                 if (groupsHolder.isSortMode || isBatchRunning()) return@launch
                 when (gridClickAction(state)) {
                     GridClickAction.LAUNCH -> launchApp(item.appInfo.packageName, item.appInfo.userId)
@@ -198,7 +208,7 @@ class GroupItemAdapter(
                         Toast.LENGTH_LONG
                     ).show()
                 }
-                adapter.refreshStatuses()
+                adapter.resubmit()
             }
         }
 
@@ -213,7 +223,7 @@ class GroupItemAdapter(
                         binding.root.context,
                         item,
                         selected,
-                    ) { updateCurrent(item) }
+                    ) { refreshAfterChange(item) }
                 }
 
                 override fun restoreLatest() {
@@ -223,7 +233,7 @@ class GroupItemAdapter(
                         group.mmkv,
                         item.appInfo.packageName,
                         item,
-                    ) { updateCurrent(item) }
+                    ) { refreshAfterChange(item) }
                 }
             }
         }
@@ -239,8 +249,7 @@ class GroupItemAdapter(
             return !groupsHolder.isSortMode
         }
 
-        private fun updateStatusIndicator(item: ArchivedApp) {
-            val status = AppStatusHelper.getPackageStatus(item)
+        private fun updateStatusIndicator(status: PackageStatus) {
             binding.appStatusIndicator.visibility = android.view.View.VISIBLE
             val iconRes = when (status) {
                 PackageStatus.NOT_INSTALLED -> R.drawable.ic_status_not_installed
@@ -254,8 +263,8 @@ class GroupItemAdapter(
         /**
          * 更新运行状态指示器
          */
-        private fun updateRunningIndicator(item: ArchivedApp) {
-            binding.appRunIndicator.visibility = if (item.isRunning) {
+        private fun updateRunningIndicator(running: Boolean) {
+            binding.appRunIndicator.visibility = if (running) {
                 android.view.View.VISIBLE
             } else {
                 android.view.View.GONE
@@ -383,22 +392,25 @@ class GroupItemAdapter(
                     item,
                     archiveItem,
                     selectedTypes,
-                    { updateCurrent(item) }
+                    { refreshAfterChange(item) }
                 )
             }
 
             override fun onCreateSnapshot(item: ArchivedApp) {
-                val state = AppStatusHelper.installState(item)
-                if (state != InstallState.INSTALLED) {
-                    Toast.makeText(
-                        binding.root.context,
-                        if (state == InstallState.UNKNOWN) R.string.group_install_state_unknown_no_snapshot
-                        else R.string.group_app_not_installed_no_snapshot,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    return
+                viewModel.viewModelScope.launch {
+                    val state = withContext(Dispatchers.IO) { item.refreshRuntime().installState }
+                    if (state != InstallState.INSTALLED) {
+                        Toast.makeText(
+                            binding.root.context,
+                            if (state == InstallState.UNKNOWN) R.string.group_install_state_unknown_no_snapshot
+                            else R.string.group_app_not_installed_no_snapshot,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        adapter.resubmit()
+                        return@launch
+                    }
+                    createSnapshot(item)
                 }
-                createSnapshot(item)
             }
 
             override fun onClearAllArchives(item: ArchivedApp, onComplete: () -> Unit) {

@@ -9,11 +9,11 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.databinding.DialogGroupBatchRestoreBinding
 import tiiehenry.android.app.snapshot.group.SnapGroup
-import tiiehenry.android.app.snapshot.utils.AppStatusHelper
 import tiiehenry.android.app.snapshot.utils.countsAsInstalledForRestoreScope
 
 object GroupBatchRestoreDialog {
 
+    /** 范围统计只读成员已发布的 [tiiehenry.android.app.snapshot.group.ArchivedApp.runtime]；调用方先在 IO 线程刷新。 */
     fun show(
         context: Context,
         group: SnapGroup,
@@ -28,7 +28,7 @@ object GroupBatchRestoreDialog {
         val binding = DialogGroupBatchRestoreBinding.inflate(LayoutInflater.from(context))
         val records = RestoreRecordStore.loadAll(group)
         val isInstalled: (tiiehenry.android.app.snapshot.group.ArchivedApp) -> Boolean =
-            { AppStatusHelper.installState(it).countsAsInstalledForRestoreScope }
+            { it.runtime.installState.countsAsInstalledForRestoreScope }
 
         var dialog: AlertDialog? = null
 

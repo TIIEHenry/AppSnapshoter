@@ -8,7 +8,7 @@ import tiiehenry.android.snapshot.provider.utils.normalizeTarStdErr
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicReference
 
-private const val STDERR_IN_MESSAGE = 512
+internal const val STDERR_IN_MESSAGE = 512
 
 /** Checks sources and target, reports start, and returns the bytes tar will read. */
 internal fun prepareTarCompress(

@@ -4,6 +4,9 @@ import android.view.View
 import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.config.SortConfig
@@ -15,6 +18,7 @@ import tiiehenry.android.app.snapshot.main.launch.batch.GroupBatchRestorer
 import tiiehenry.android.app.snapshot.main.launch.group.GroupConfigFragment
 import tiiehenry.android.app.snapshot.main.launch.group.GroupSettingFragment
 import tiiehenry.android.app.snapshot.main.selectapp.SelectAppFragment
+import tiiehenry.android.app.snapshot.utils.AppStatusHelper
 
 /**
  * GroupViewHolder 的动作控制器
@@ -143,8 +147,12 @@ class GroupActionsController(
                         R.id.menu_batch_archive -> archiver?.archiveAllApps(resolveGroup(group))
                         R.id.menu_batch_restore -> {
                             val current = resolveGroup(group)
-                            GroupBatchRestoreDialog.show(anchor.context, current) { tasks ->
-                                restorer?.execute(current, tasks)
+                            viewModel.viewModelScope.launch {
+                                val members = current.apps
+                                withContext(Dispatchers.IO) { AppStatusHelper.refreshRuntimes(members) }
+                                GroupBatchRestoreDialog.show(anchor.context, current) { tasks ->
+                                    restorer?.execute(current, tasks)
+                                }
                             }
                         }
                     }

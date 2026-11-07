@@ -319,7 +319,6 @@ internal fun snapshotCommitFailureMessage(context: Context, e: SnapshotCommitExc
     SnapshotCommitStage.PAYLOAD -> e.taskName?.let { "task $it failed (code=${e.taskCode})" }
         ?: context.getString(R.string.snapshot_payload_failed)
     SnapshotCommitStage.METADATA -> context.getString(R.string.snapshot_metadata_failed)
-    SnapshotCommitStage.CANCELLED -> context.getString(R.string.group_batch_archive_cancelled)
     SnapshotCommitStage.VALIDATE, SnapshotCommitStage.PUBLISH -> e.message.orEmpty()
 }
 

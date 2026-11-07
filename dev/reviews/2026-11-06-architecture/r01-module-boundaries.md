@@ -81,6 +81,8 @@
 - 新增：迁移时在同一次改动里把 `api/README.md:5` 和 `docs/modules/api/INDEX.md:62` 改回“只放接口和数据类”，与 AGENTS.md 一致。如果决定保留这个例外，就要按 AGENTS.md 补决策记录，并和 r06-7 一起改规则文本。
 - 验收：`./gradlew :provider:build assembleDebug` 通过，`api/src/main/java` 下不再有 `IServiceClient` 和 `AppManagerProvider`。
 
+**落地**（agent:rootconn-fixer，2026-11-07）：没有原样搬，和 r02-6 一起改写成 `provider/.../service/RootServiceBinding.kt`（Kotlin），两个 Root 服务共用，细节见 [r02-6](r02-root-ipc.md) 落地记录。`api` 删除 `IServiceClient.java`、`IServiceRemoteObserver.java`（只有前者用）、`AppManagerProvider.java`（0 个使用者）和 `IServiceClientTest.java`，`api/consumer-rules.pro` 去掉 `IServiceClient` 的 keep，`api/build.gradle.kts` 去掉只为它开的 `isReturnDefaultValues`。`provider` 删除 `SnapShotRootServiceClient.java` 及其 keep，`JavaSourceBaselineTest` 基线减为 18 个，`RootServiceExceptionsTest` 的 app 侧排除改成新文件名。全仓引用核过：`instance-sdk`、`:app` 都没有用到这几个类。`IServiceClient_FIX.md` 删除：它记的是旧类 `waitFetch` 在 `finally` 里换掉共享 future 的竞态，仍有效的一点（等待者超时不能换掉共享 future）并进 `root-service.md`「连接生命周期」；`wiki.py archive` 只收登记过的 Markdown，不收源码目录里的文件，原文留在 git 历史。`api` 新增的只有接口：`Providers` 加 `isRootServiceConnected`、`addRootConnectionListener`、`removeRootConnectionListener`，以及 `RootConnectionListener`（`BoundaryImportTest` 从 `api/src/main` 读允许类，自动放行）。文档改回「只放接口和数据类」：AGENTS.md 删掉 `IServiceClient` 例外那句，`api/README.md`、`docs/modules/api/INDEX.md`、`docs/standards/development.md` 同步。旧计划 Phase E 的这一项写的是「`api` 仅留 `IServiceRemoteObserver`」，实际一并删除，连接状态改由 `Providers` 提供。验收：`api/src/main/java` 下已没有 `IServiceClient` 和 `AppManagerProvider`；`:api:testDebugUnitTest :provider:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug` 通过（方案写的 `:provider:build` 未单独跑）。
+
 ## r01-4 跨进程主契约 `ISnapShotRootService` 在 `provider`，它的 Parcelable 却在 `api` 且 `:app` 从不使用，`AppInfo` 一名两义
 
 状态：收窄。

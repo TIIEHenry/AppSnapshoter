@@ -14,7 +14,7 @@ import java.nio.file.Paths
 internal sealed interface SnapshotCommitOutcome {
     data class Published(val warnings: List<SnapshotWarning>) : SnapshotCommitOutcome
 
-    /** Cancelled before the manifest was written; nothing was published or left behind. */
+    /** Cancelled at any step before publication; nothing was published or left behind. */
     data object Cancelled : SnapshotCommitOutcome
 }
 
@@ -42,8 +42,8 @@ internal class SnapshotPublishTarget(
  * shared APK it moved into `apks/` that nothing on disk references.
  *
  * @param isCancelled checked before each payload task and before every commit step until
- *   publication; never afterwards. A payload task that returns `ERR_CANCELLED` while it is true
- *   was interrupted by a force cancel and ends the commit as [SnapshotCommitOutcome.Cancelled].
+ *   publication; never afterwards. True at any of these points, or a payload task that returns
+ *   `ERR_CANCELLED` while it is true, ends the commit as [SnapshotCommitOutcome.Cancelled].
  * @param failed set by compress callbacks that report a failure the caller shows itself.
  * @param startTask runs one payload task, blocks until it ends and returns its code.
  * @param beforeTask progress hook, called with a 1-based index.
@@ -91,46 +91,50 @@ internal class SnapshotCommitter(
             if (isCancelled()) return SnapshotCommitOutcome.Cancelled
 
             var warnings = emptyList<SnapshotWarning>()
-            commitSnapshot(
-                writeMetadata = {
-                    checkCancelled()
-                    stage(SnapshotCommitStage.METADATA) {
-                        val code = tasks.meta.start()
-                        if (failed() || code != CompressErrorCode.OK) {
-                            throw IOException("metadata task failed (code=$code)")
-                        }
-                        afterMetadata()
-                    }
-                },
-                validate = {
-                    checkCancelled()
-                    warnings = stage(SnapshotCommitStage.VALIDATE) { validate(tasks) }
-                },
-                publish = {
-                    checkCancelled()
-                    stage(SnapshotCommitStage.PUBLISH) {
-                        if (!target.prepare() || !fs.move(tasks.dir, tasks.finalDir)) {
-                            throw IOException(tasks.finalDir)
-                        }
-                        moved = true
-                        target.onMoved()
-                        val pending = Paths.get(tasks.finalDir, MetaInfoHelper.PENDING_META_INFO_FILE_NAME).toString()
-                        val manifest = Paths.get(tasks.finalDir, MetaInfoHelper.META_INFO_FILE_NAME).toString()
-                        if (!fs.move(pending, manifest)) throw IOException(manifest)
-                        if (!target.afterManifest()) throw IOException(tasks.finalDir)
-                    }
-                    published = true
-                },
-                afterCommit = {
-                    if (runUninstall) {
-                        warnings = warnings + afterSnapshotPublished(
-                            tasks.uninstall?.let { task ->
-                                { task.start() == CompressErrorCode.OK }
+            try {
+                commitSnapshot(
+                    writeMetadata = {
+                        checkCancelled()
+                        stage(SnapshotCommitStage.METADATA) {
+                            val code = tasks.meta.start()
+                            if (failed() || code != CompressErrorCode.OK) {
+                                throw IOException("metadata task failed (code=$code)")
                             }
-                        )
-                    }
-                },
-            )
+                            afterMetadata()
+                        }
+                    },
+                    validate = {
+                        checkCancelled()
+                        warnings = stage(SnapshotCommitStage.VALIDATE) { validate(tasks) }
+                    },
+                    publish = {
+                        checkCancelled()
+                        stage(SnapshotCommitStage.PUBLISH) {
+                            if (!target.prepare() || !fs.move(tasks.dir, tasks.finalDir)) {
+                                throw IOException(tasks.finalDir)
+                            }
+                            moved = true
+                            target.onMoved()
+                            val pending = Paths.get(tasks.finalDir, MetaInfoHelper.PENDING_META_INFO_FILE_NAME).toString()
+                            val manifest = Paths.get(tasks.finalDir, MetaInfoHelper.META_INFO_FILE_NAME).toString()
+                            if (!fs.move(pending, manifest)) throw IOException(manifest)
+                            if (!target.afterManifest()) throw IOException(tasks.finalDir)
+                        }
+                        published = true
+                    },
+                    afterCommit = {
+                        if (runUninstall) {
+                            warnings = warnings + afterSnapshotPublished(
+                                tasks.uninstall?.let { task ->
+                                    { task.start() == CompressErrorCode.OK }
+                                }
+                            )
+                        }
+                    },
+                )
+            } catch (_: CancelledBeforePublish) {
+                return SnapshotCommitOutcome.Cancelled
+            }
             return SnapshotCommitOutcome.Published(warnings)
         } finally {
             if (!published) {
@@ -160,8 +164,10 @@ internal class SnapshotCommitter(
     }
 
     private fun checkCancelled() {
-        if (isCancelled()) throw SnapshotCommitException(SnapshotCommitStage.CANCELLED)
+        if (isCancelled()) throw CancelledBeforePublish()
     }
+
+    private class CancelledBeforePublish : Exception()
 
     private inline fun <T> stage(stage: SnapshotCommitStage, block: () -> T): T = try {
         block()

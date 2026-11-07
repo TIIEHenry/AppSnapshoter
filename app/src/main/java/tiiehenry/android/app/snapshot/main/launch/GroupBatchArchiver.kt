@@ -7,8 +7,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.bumptech.glide.Glide
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
@@ -32,6 +36,7 @@ import tiiehenry.android.app.snapshot.main.launch.makearchive.SnapshotCreator
 import tiiehenry.android.app.snapshot.main.launch.makearchive.SuccessSnapshotInfo
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.GroupItemsProgressDialog
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
+import tiiehenry.android.app.snapshot.utils.InstallState
 
 class GroupBatchArchiver(
     private val context: Context,
@@ -41,19 +46,25 @@ class GroupBatchArchiver(
 ) {
 
     fun archiveAllApps(group: SnapGroup) {
-        val members = group.apps
-        val installedApps = members.filter { AppStatusHelper.isAppInstalled(it) }.filter {
-            val appConfig = AppConfigManager.getInstance().getConfig(
-                it.appInfo.packageName,
-                it.appInfo.userId
-            )
-            resolveSnapshotConfig(group.config, appConfig).action.isAutoSnapshot
+        coroutineScope.launch {
+            val members = group.apps
+            withContext(Dispatchers.IO) { AppStatusHelper.refreshRuntimes(members) }
+            val installedApps = members.filter { it.runtime.installState == InstallState.INSTALLED }.filter {
+                val appConfig = AppConfigManager.getInstance().getConfig(
+                    it.appInfo.packageName,
+                    it.appInfo.userId
+                )
+                resolveSnapshotConfig(group.config, appConfig).action.isAutoSnapshot
+            }
+            if (installedApps.isEmpty()) {
+                Toast.makeText(context, R.string.group_batch_no_installed_apps, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            confirmArchive(group, members, installedApps)
         }
-        if (installedApps.isEmpty()) {
-            Toast.makeText(context, R.string.group_batch_no_installed_apps, Toast.LENGTH_SHORT).show()
-            return
-        }
+    }
 
+    private fun confirmArchive(group: SnapGroup, members: List<ArchivedApp>, installedApps: List<ArchivedApp>) {
         MaterialAlertDialogBuilder(context)
             .setTitle(R.string.group_batch_menu_archive)
             .setMessage(
@@ -200,7 +211,7 @@ class GroupBatchArchiver(
                     ItemErrorAppBinding.inflate(LayoutInflater.from(context), parent, false)
                 }
                 val (snapedApp, exception) = items[position]
-                itemBinding.appIcon.setImageBitmap(snapedApp.appInfo.icon)
+                loadAppIcon(itemBinding.appIcon, snapedApp)
                 itemBinding.appLabel.text = snapedApp.appInfo.label
                 itemBinding.packageName.text = snapedApp.appInfo.packageName
                 itemBinding.errorIcon.setOnClickListener {
@@ -242,7 +253,7 @@ class GroupBatchArchiver(
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val itemBinding = ItemSuccessAppBinding.inflate(LayoutInflater.from(context), parent, false)
                 val info = items[position]
-                itemBinding.appIcon.setImageBitmap(info.archivedApp.appInfo.icon)
+                loadAppIcon(itemBinding.appIcon, info.archivedApp)
                 itemBinding.appLabel.text = info.archivedApp.appInfo.label
                 itemBinding.packageName.text = info.archivedApp.appInfo.packageName
                 val timeStr = formatDuration(info.timeMillis)
@@ -283,17 +294,33 @@ class GroupBatchArchiver(
     }
 
     fun showGroupStatistics(group: SnapGroup) {
-        val apps = group.apps
-        val totalApps = apps.size
-        val installedApps = apps.count { AppStatusHelper.isAppInstalled(it) }
-        val archivedApps = apps.count { it.archives.isNotEmpty() }
-        val totalArchives = apps.sumOf { it.archives.size }
+        coroutineScope.launch {
+            val apps = group.apps
+            val totalSize = try {
+                withContext(Dispatchers.IO) { AppStatusHelper.refreshRuntimes(apps); groupStoredSize(apps) }
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: e.javaClass.simpleName, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val installedApps = apps.count { it.runtime.installState == InstallState.INSTALLED }
+            showGroupStatistics(group, apps, installedApps, totalSize)
+        }
+    }
+
+    /** 共享 APK 的描述文件经 Root 服务读取，只在 IO 线程调用。 */
+    private fun groupStoredSize(apps: List<ArchivedApp>): Long {
         val fs = SnapshotApp.getInstance().fileSystem
-        val totalSize = apps.sumOf { app ->
+        return apps.sumOf { app ->
             MetaInfoHelper.storedSize(app.archives.values.toList()) {
                 MetaInfoHelper.readSharedApkDataItem(fs, it.metaInfo, app.packageDir)
             }
         }
+    }
+
+    private fun showGroupStatistics(group: SnapGroup, apps: List<ArchivedApp>, installedApps: Int, totalSize: Long) {
+        val totalApps = apps.size
+        val archivedApps = apps.count { it.archives.isNotEmpty() }
+        val totalArchives = apps.sumOf { it.archives.size }
         val avgArchives = if (archivedApps > 0) totalArchives.toDouble() / archivedApps else 0.0
         val message = buildString {
             appendLine(context.getString(R.string.group_stats_total_apps, totalApps))
@@ -307,6 +334,10 @@ class GroupBatchArchiver(
             .setTitle(context.getString(R.string.group_stats_title, group.name))
             .setMessage(message)
             .setPositiveButton(R.string.confirm, null).show()
+    }
+
+    private fun loadAppIcon(view: android.widget.ImageView, app: ArchivedApp) {
+        Glide.with(context).load(app.appInfo).error(android.R.drawable.sym_def_app_icon).into(view)
     }
 
     private fun formatDuration(ms: Long): String {

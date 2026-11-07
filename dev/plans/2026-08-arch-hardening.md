@@ -150,7 +150,7 @@ interface ITaskHandler {
 - [ ] `AppInfo`（app 模块）去 `fs`/`appManager` 构造参数，退化为纯数据；调用点改经 repository/helper 注入
 - [ ] `SnapGroup.loadApps` 目录扫描/图标落盘迁至 `AppDataRepository`（或专职 loader）；`apps` 集合改返回不可变快照（快照部分已由架构审查 r04-5 落地，2026-11-07；扫描迁移未做）
 - [x] `ArchivedApp.archives` 同样快照化（架构审查 r04-5，2026-11-07）
-- [ ] `IServiceClient` 迁出 `:api` 至 `:provider`；`api` 仅留 `IServiceRemoteObserver`
+- [x] `IServiceClient` 迁出 `:api` 至 `:provider`；`api` 仅留 `IServiceRemoteObserver`（架构审查 r01-3、r02-6，2026-11-07：合并成 `provider` 的 `RootServiceBinding`，`IServiceRemoteObserver` 也删除，连接状态改由 `Providers` 提供）
 - [ ] 顺带：`FileSystemImpl.createTempFile` 去 `/tmp` fallback；`SnapshotCreator` 压缩任务改 `Dispatchers.IO`；`SnapshotRootService.Impl` Handler 移入构造函数
 
 ### Phase F: 数据项表驱动（P3，不排期）

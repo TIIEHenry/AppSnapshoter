@@ -32,8 +32,8 @@ sequenceDiagram
     App->>Provider: 创建 ProvidersImpl
     App->>App: RootSession 后台线程判断 isRoot
     App->>Provider: 主线程 bindRootService()
-    Provider->>SRS: RootService.bind() → SnapShotRootServiceClient
-    Provider->>FSR: RootService.bind() → FileSystemManager
+    Provider->>SRS: RootService.bind() → RootServiceBinding<ISnapShotRootService>
+    Provider->>FSR: RootService.bind() → RootServiceBinding<FileSystemManager>
     SRS->>SRS: onBind() → 初始化 4 个 Handler
     FSR->>FSR: onBind() → FileSystemManager.getService()
     SRS-->>Provider: 服务就绪
@@ -44,10 +44,10 @@ sequenceDiagram
 1. MMKV 初始化
 2. `AppShell.initMainShell` 设置 libsu 默认 shell（`su`、`FLAG_MOUNT_MASTER`、`nsenter` 进入全局挂载命名空间）。后面的 `isRoot` 判断和 libsu 启动 Root 服务进程都用这个 builder，所以它必须在第 4 步之前
 3. 创建 `ProvidersImpl` 实例，读出上次进程遗留的挂起记录（`AppSuspendTracker.pendingEntries()`）
-4. 构造 `RootSession` 并 `checkInBackground()`：在后台线程确认 `Shell.getShell().isRoot` 为真后，把 `bindRootService()` 投递回主线程（`fetchRemote` 要求主线程），同时绑定两个 Root 服务。`onCreate` 不再等 su 授权，冷启动的外部绑定不被这一步挡住
+4. 构造 `RootSession` 并 `checkInBackground()`：在后台线程确认 `Shell.getShell().isRoot` 为真后，把 `bindRootService()` 投递回主线程，同时发起两个 Root 服务的绑定（`RootService.bind` 本身总是被投递到主线程执行，见「连接生命周期」）。`onCreate` 不再等 su 授权，冷启动的外部绑定不被这一步挡住
 5. 连接成功后 `RootSession` 在后台执行一次性任务：占住全局批处理锁，解冻第 3 步读出的遗留挂起。连不上、锁被占或任务抛错时不算完成
 
-root 判断的结果不缓存。启动时被拒绝后，`MainActivity` 检查弹窗的重试调 `rootSession.check()`（同样在 IO 线程），这时才补绑定、补跑第 5 步，不需要重启进程。同一进程里绑定只由 `RootSession` 请求一次；之后服务断开，仍由 `MainActivity` 校验失败时调 `bindRootService()` 或 `FileSystemProviderImpl` 的懒重连处理。`RootSessionTest` 覆盖这些分支和 `onCreate` 的顺序。对应需求：AS-31。
+root 判断的结果不缓存。启动时被拒绝后，`MainActivity` 检查弹窗的重试调 `rootSession.check()`（同样在 IO 线程），这时才补绑定、补跑第 5 步，不需要重启进程。同一进程里绑定只由 `RootSession` 请求一次；之后服务断开，由下一次调用时的懒重连处理，`MainActivity` 校验失败时调的 `bindRootService()` 在绑定进行中不会重来。`RootSessionTest` 覆盖这些分支和 `onCreate` 的顺序。对应需求：AS-31。
 
 ## 双 Root 服务设计
 
@@ -87,34 +87,46 @@ Root 侧 Handler 报错只抛 Binder 能编组的异常（`IllegalStateException
 ```
 App 进程（客户端）
 ─────────────────
-ProvidersImpl                    ← 实现 Providers 接口，服务入口
-  ├─ SnapShotRootServiceClient   ← 继承 api 里的 IServiceClient
+ProvidersImpl                    ← 实现 Providers 接口，服务入口，合并两个连接的状态
+  ├─ RootServiceBinding<ISnapShotRootService>   ← 主服务连接
+  ├─ RootServiceBinding<FileSystemManager>      ← 文件服务连接（同一个类，见「连接生命周期」）
   ├─ AppManagerImpl              ← 实现 IPackageManager + IPermissionManager
-  │     经 SnapShotRootServiceClient.awaitService 取服务（未连接先重绑，见「连接生命周期」），取不到抛 IllegalStateException；多数方法经 safeCall 把异常换成默认值（改状态的方法为 false），方法返回的 false 原样传出；
+  │     经主服务连接的 await() 取服务（未连接先重绑），取不到抛 IllegalStateException；多数方法经 safeCall 把异常换成默认值（改状态的方法为 false），方法返回的 false 原样传出；
   │     isInstalled、getInstalledPackages、getPermissions、getPackageSsaidAsUser 不经 safeCall，失败时抛 IllegalStateException，返回空才表示「没有」
   │     （Handler 端也抛 IllegalStateException 而非 RemoteException，后者在服务端抛出时调用方只读到空回复）
-  ├─ FileSystemProviderImpl      ← 绑定 FileSystemManagerRootService
-  │     └─ FileSystemImpl        ← 实现 IFileSystem
+  ├─ FileSystemProviderImpl      ← 发起文件服务绑定，provide() 等两个连接
+  │     └─ FileSystemImpl        ← 实现 IFileSystem，每次调用经两个连接的 await() 取服务
   │           ├─ 普通操作 → libsu-nio FileSystemManager
-  │           ├─ 特权操作 → SnapShotRootServiceClient (AIDL)
+  │           ├─ 特权操作 → ISnapShotRootService (AIDL)
   │           └─ 压缩 → FileCompressor
   └─ FileCompressor              ← 实现 IFileCompressor.Stub
         ├─ ZstdCompressor / ZstdDecompressor
         └─ TarCompressor / TarDecompressor
 ```
 
-`IServiceClient` 放在 `api` 模块，这是 `api`「只放接口和数据类」规则的已知例外，计划迁到 `provider`（[r01-3](../../dev/reviews/2026-11-06-architecture/r01-module-boundaries.md)）。`fetchRemote` 只能在主线程调用，返回 `CompletableFuture`。`waitFetch` 只能在工作线程调用，最多等待 `BIND_TIMEOUT`（15 秒）。每次新的绑定或 `unbindService` 都会增加 `bindGeneration`；晚到的连接、断开和 binder death 若代际不一致就丢弃，避免旧连接覆盖新客户端。`waitFetch` 超时后若缓存里的 binder 仍可用，仍返回该客户端。
+绑定客户端只有 `provider/.../service/RootServiceBinding.kt` 一个类，两个服务各用一个实例，由 `RootServiceBindings` 接上 libsu（`RootService.bind` / `unbind` 投递到主线程，连接回调在一个共用的后台线程 `root-service-callbacks` 上）。`api` 里不再有绑定实现，原来的 `IServiceClient`、`IServiceRemoteObserver`、`AppManagerProvider` 已删除（[r01-3](../../dev/reviews/2026-11-06-architecture/r01-module-boundaries.md)）。
 
 ## 连接生命周期
 
-本节是 Root 服务断开与重绑行为的唯一归属，其他文档只链接这里。两个服务各自绑定，死亡后的处理不同：
+本节是 Root 服务断开与重绑行为的唯一归属，其他文档只链接这里。两个服务的连接都是一个 `RootServiceBinding`，规则相同：
 
-| 服务 | 绑定 | 死亡后 | 何时重绑 |
-|------|------|--------|----------|
-| `SnapshotRootService` | `ProvidersImpl.bindRootService()` 调 `SnapShotRootServiceClient.fetchRemote` | `IServiceClient` 的 DeathRecipient 或断开回调把 `client` 置空，不主动重连 | 下一次经 `IAppManager`（含 `IPackageManager`、`IPermissionManager`）调用、经 `Providers.fileSystem` 取文件系统或调用 `FileSystemImpl` 的特权方法时，`SnapShotRootServiceClient.awaitService` 在主线程重新 `fetchRemote`，调用线程最多等 10 秒让绑定发起，再加 `waitFetch`（15 秒） |
-| `FileSystemManagerRootService` | `FileSystemProviderImpl.onInstall()` | 自己挂的 DeathRecipient 清掉 binder 和 `FileSystemManager`，并在主线程 `unbind` | 下一次 `awaitManager` 时重新 `onInstall()`，最多等 10 秒 |
+| 环节 | 行为 |
+|------|------|
+| 发起绑定 | `ProvidersImpl.bindRootService()`（任意线程）或任一次 `await()` 发现未连接时。每次绑定是一次尝试，带递增的代际号，`bind` 被投递到主线程执行 |
+| 绑定进行中再请求 | 加入当前这次尝试，不递增代际号、不解绑重来。同一服务同一时刻最多一次未完成的绑定 |
+| 等待 | `await()` 在工作线程等到这次尝试连上或到期；在主线程上发起绑定后立即抛 `IllegalStateException`，不阻塞界面。已连接时任何线程都直接返回 |
+| 超时 | 一次尝试从发起起 15 秒（`RootServiceBinding.BIND_TIMEOUT_MILLIS`）没连上就作废：等待方抛错，并解绑这次尝试；下一次调用重新绑定。没有人等待的尝试（只在主线程请求过）到期后，下一次请求先作废它再重绑 |
+| 连接成功 | `asInterface` 与 `linkToDeath` 都成功、binder 仍存活、且这次尝试仍是当前尝试，才发布服务；作废尝试晚到的回调只记日志 |
+| 断开 | DeathRecipient、`onServiceDisconnected`、`onBindingDied`、`onNullBinding`，或 `await()` 时发现 binder 已死（`isBinderAlive`，不 ping），都丢弃这次连接并在主线程解绑，不主动重连。被替换的旧连接晚到的断开不影响新连接 |
+| 何时重绑 | 下一次调用：经 `IAppManager`（含 `IPackageManager`、`IPermissionManager`）、经 `Providers.fileSystem` 取文件系统、调用 `FileSystemImpl` 的任一方法，或 `waitForConnection()` |
 
-主服务的两条客户端路径（`AppManagerImpl` 与 `FileSystemImpl`）连接语义相同，都经 `SnapShotRootServiceClient.awaitService`：binder 活着就直接返回（只看 `isBinderAlive`，不额外 ping）；否则把一次 `fetchRemote` 投到主线程，并发调用方共用这一次投递，再在调用线程等待。主线程上调用时同样投递重绑，但立即抛 `IllegalStateException`，不阻塞界面；所以 `IAppManager` 现在也会重绑，调用方仍须在工作线程才能拿到重连后的结果。重绑失败或超时抛 `IllegalStateException`，`AppManagerImpl` 多数方法再经 `safeCall` 换成默认值，`isInstalled`、`getInstalledPackages`、`getPermissions`、`getPackageUid`、`getPackageSsaidAsUser` 原样抛出（`isInstalled` 见 AS-34）。等待逻辑在 `service/RootServiceAwait.kt`，`RootServiceAwaitTest` 覆盖。`IServiceClient.addConnectionObserver` 在仓库里没有调用方，已显示的列表不会因重连自动刷新。对应需求：AS-36。来由见 [r02-5](../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md)。
+等待者超时不替换共享的 future，而是作废整次尝试并解绑，所以不会出现「连接已成功、等待者却等着另一个 future 到超时」的情况（`IServiceClient` 曾有这个竞态）。
+
+主服务的两条客户端路径（`AppManagerImpl` 与 `FileSystemImpl`）都经同一个主服务连接，文件服务只被 `FileSystemImpl` 使用。重绑失败或超时抛 `IllegalStateException`，`AppManagerImpl` 多数方法再经 `safeCall` 换成默认值，`isInstalled`、`getInstalledPackages`、`getPermissions`、`getPackageUid`、`getPackageSsaidAsUser` 原样抛出（`isInstalled` 见 AS-34）。`RootServiceBindingTest` 用注入的绑定、解绑和主线程覆盖上表各行。对应需求：AS-36、AS-37。来由见 [r02-5](../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md)、[r02-6](../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md)。
+
+### 连接状态
+
+`Providers.isRootServiceConnected()` 返回两个服务的 binder 是否都存活，任意线程可调，不发起绑定。`Providers.addRootConnectionListener(RootConnectionListener)` 注册的监听在这个值变化时于主线程回调（两个服务先后连上只回调一次 `true`，任一断开回调 `false`），回调里不得阻塞，要取服务就切到工作线程。目前 app 层没有注册监听，已显示的列表不会因重连自动刷新。对应需求：AS-37.3。
 
 ## 接口设计
 
@@ -151,9 +163,9 @@ ProvidersImpl                    ← 实现 Providers 接口，服务入口
 
 - Root 进程崩溃不影响 UI 进程
 - AIDL 只暴露已声明的操作。`Impl.onTransact` 对每个 AIDL 方法校验 `Binder.getCallingUid()` 等于本应用 uid（Root 进程上下文的 `applicationInfo.uid`），否则抛 `SecurityException`；libsu 自己不校验绑定方
-- `callTarCli` 先经 `TarArgvValidator` 校验 argv，只接受两种形状：打包 `tar -cpf - [-C <绝对路径>] [--exclude=<模式>] [-X <绝对路径>] [--add-file=<名字>] [-- <名字>...]`，解包 `tar -xpf - -C <绝对路径>`（`-C` 必填，目录须过 `ExtraItemTargets.checkExtractionTarget`）。归档只能是 `-`；模式簇只能由 `c`/`x`、`p`、`f` 组成且 `f` 在末尾；`--` 之前不收裸操作数；其余选项（含 `-I`、`--use-compress-program`、`--to-command`、`--checkpoint-action`、`-F`/`--info-script`、`--rsh-command`、`-T`）一律拒绝。`stdOut`、`stdErr` 必须是本应用缓存目录内的 FIFO 或尚不存在的路径，`pipeFile` 必须是缓存目录内的 FIFO 或普通文件；路径规范化后判断归属，路径本身是符号链接也拒绝（`TarIoPaths`）。被拒时返回 `FileSystemHandler.TAR_REJECTED`（-2），tar 无法启动返回 -1，被 `stopTar(stdOut)` 结束或在启动前已被要求结束时返回 `TAR_STOPPED`（-3）。校验与打开之间仍有竞态窗口，缓存目录归 app uid 所有
+- `callTarCli` 先经 `TarArgvValidator` 校验 argv，只接受两种形状：打包 `tar -cpf - [-C <绝对路径>] [--exclude=<模式>] [-X <绝对路径>] [--add-file=<名字>] [-- <名字>...]`，解包 `tar -xpf - -C <绝对路径>`（`-C` 必填，目录须过 `ExtraItemTargets.checkExtractionTarget`）。归档只能是 `-`；模式簇只能由 `c`/`x`、`p`、`f` 组成且 `f` 在末尾；`--` 之前不收裸操作数；其余选项（含 `-I`、`--use-compress-program`、`--to-command`、`--checkpoint-action`、`-F`/`--info-script`、`--rsh-command`、`-T`）一律拒绝。`stdOut`、`stdErr` 必须是本应用缓存目录内的 FIFO 或尚不存在的路径，`pipeFile` 必须是缓存目录内的 FIFO 或普通文件；路径规范化后判断归属，路径本身是符号链接也拒绝（`TarIoPaths`）。打包形状再经 `TarArgvValidator.createMembers` 把每个成员按它前面最后一个 `-C` 拼成绝对路径（成员名含 `.`、`..` 分量或以 `/` 结尾、相对成员前没有 `-C` 都拒绝），由 `RootArchiveSources` 判断：原路径和 tar 实际打开的路径（成员 `.` 解析整条路径，具名成员只解析父目录）都要落在下一条的解压并集内，或是 `/data/app`、`/mnt/expand/<uuid>/app`、`/system`、`/system_ext`、`/product`、`/vendor`、`/odm`、`/oem` 下的 `.apk` 文件（AS-06.7）；`-X` 文件只用来读排除模式，不在这层校验之内。被拒时返回 `FileSystemHandler.TAR_REJECTED`（-2），tar 无法启动返回 -1，被 `stopTar(stdOut)` 结束或在启动前已被要求结束时返回 `TAR_STOPPED`（-3）。校验与打开之间仍有竞态窗口，缓存目录归 app uid 所有
 - 恢复解包的 argv（`extractTarArgv`）同样经 `TarArgvValidator`
-- 解压入口 `extractTar`、`extractTarFromFd`（以及 `callTarCli` 收到的解包形状）在建目录前后各用 `RootExtractTargets` 判断一次目标：原路径和 `canonicalPath` 解析符号链接后的路径都要落在额外项目允许域对所有用户和包取的并集内，即任一用户的共享存储（不含根和 `Android`、`Android/data|obb|media` 四个容器本身）或 `/data/user/{u}/<x>/…`、`/data/user_de/{u}/<x>/…`（别名 `/sdcard`、`/storage/self/primary`、`/data/media/{u}`、`/data/data`），路径含 `.` 或 `..` 分量一律拒绝。Root 侧不知道正在恢复的包和分组用户，按包的判断由 app 侧的 `ExtraItemTargets.check` 做，见 [额外项目的路径允许域](../decisions/extra-item-restore-target.md)。解压后把临时目录换到目标位置用的 `move` 不在这层校验之内
+- 解压入口 `extractTar`、`extractTarFromFd`（以及 `callTarCli` 收到的解包形状）在建目录前后各用 `RootExtractTargets` 判断一次目标：原路径和 `canonicalPath` 解析符号链接后的路径都要落在额外项目允许域对所有用户和包取的并集内，即任一用户的共享存储（不含根和 `Android`、`Android/data|obb|media` 四个容器本身）或 `/data/user/{u}/<x>/…`、`/data/user_de/{u}/<x>/…`（别名 `/sdcard`、`/storage/self/primary`、`/data/media/{u}`、`/data/data`），路径含 `.` 或 `..` 分量一律拒绝。Root 侧不知道正在恢复的包和分组用户，按包的判断由 app 侧的 `ExtraItemTargets.check` 做，见 [额外项目的路径允许域](../decisions/extra-item-restore-target.md)。`extractTarFromFd` 返回 `TarExtractResult`：目标被拒是 `ERR_ARGV_REJECTED`，tar 失败是 `ERR_TAR_FAILED` 并带 stderr 摘要（AS-25.4）。解压后把临时目录或暂存文件换到目标位置（以及把原目标挪到备份位置）经 `moveExtracted`：源和目标都经 `RootExtractTargets.requireEntry` 判断，原路径和解析父目录符号链接后的路径都要落在同一个并集内，末端是符号链接时按链接本身改名（AS-06.8）。其他调用方的 `IFileSystem.move` 仍走 libsu-nio 文件系统，不经这层校验
 - 压缩和解压的字节流用 `ParcelFileDescriptor` 传递。仍有方法接收路径，见 [安全](cross-cutting/security.md)
 - Handler 模式隔离各领域，互不影响
 
@@ -161,7 +173,7 @@ ProvidersImpl                    ← 实现 Providers 接口，服务入口
 
 | 模块 | 职责 |
 |------|------|
-| [`api`](../modules/api/INDEX.md) | 契约，以及待迁出的 `IServiceClient` 绑定客户端 |
+| [`api`](../modules/api/INDEX.md) | 契约：进程内接口、`Providers` 与连接状态监听接口 |
 | [`provider`](../modules/provider/INDEX.md) | 双 Root 服务实现，以及 app 进程里的客户端与压缩器 |
 | [`hiddenapi`](../modules/hiddenapi/INDEX.md) | 隐藏 API 访问 |
 | [`systemapi`](../modules/systemapi/INDEX.md) | 系统类桩（SSAID SettingsState 等） |

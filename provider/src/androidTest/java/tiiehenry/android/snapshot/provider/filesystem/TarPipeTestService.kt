@@ -40,7 +40,7 @@ class TarPipeTestService : Service() {
                     notification.recycle()
                 }
             }
-            val success = FileSystemHandler(applicationContext).extractTarFromFd(input, target.path)
+            val success = FileSystemHandler(applicationContext).extractTarFromFd(input, target.path).isOk
             reply.writeNoException()
             reply.writeInt(if (success) 1 else 0)
             reply.writeInt(if (!inputFd.valid()) 1 else 0)

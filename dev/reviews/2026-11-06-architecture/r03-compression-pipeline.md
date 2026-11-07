@@ -57,6 +57,8 @@
 
 **落地**（agent:task-contract-fixer，2026-11-07）：存档一侧接上了。`GroupBatchArchiver` 的 `isCancelled`、`isForceCancelled` 两个 `AtomicBoolean` 换成一个 `TaskSession`；`SnapshotCreator` 收 `session`，把 `session::startAttached` 交给 `SnapshotCommitter` 运行载荷任务，强制取消时当前压缩任务的 `cancel()` 被调用，provider 关 FIFO 并经 `stopTar` 结束 Root 侧 tar（见 r03-5 落地）。被中断的任务返回 `ERR_CANCELLED`，提交器在已强制取消时按 `Cancelled` 结束：未发布目录与暂存的共享 APK 清理，该应用不进成功或失败名单，`SnapshotCreator` 的压缩回调对 `ERR_CANCELLED` 不报错；写清单到发布之间到达的强制取消仍由提交器报「已取消」；发布之后不再检查（AS-14）。需求 AS-25.1，验收 `ArchiveForceCancelTest`（阻塞的假载荷任务被强制取消后 2 秒内返回 `Cancelled`，清单任务未运行，目录不留）、`CancelFlagSourceGuardTest`（app 主源码里名字含 cancel 的原子标志只在 `TaskSession` 与 `LocalTaskRun`）。`ArchiveMaker` 手写的两个 handler 改为 `LocalTaskRun`，见 r03-3 落地。未做真机验收：批量存档大应用时强制取消 2 秒内停止、Root 下没有残留 tar。
 
+**落地**（agent:appinfo-fixer，2026-11-07）：强制取消的结果统一。`SnapshotCommitter` 在写清单、校验、发布三步之前检查取消时，不再抛 `SnapshotCommitException(CANCELLED)`，改抛私有的 `CancelledBeforePublish`，由 `commit` 接住返回 `SnapshotCommitOutcome.Cancelled`；`finally` 里照旧删待发布目录、回收本次移入 `apks/` 的新共享 APK。于是快照目录改名之前任何阶段（摘要、压缩、写清单、校验）到达的强制取消都按未创建处理，`SnapshotCreator` 对 `Cancelled` 不回调成功或失败，批量存档不计入任何名单；目录和清单改名之后不再检查，仍按 AS-14 算成功。`SnapshotCommitStage.CANCELLED` 和 `snapshotCommitFailureMessage` 里对应的分支删除。实例备份不传 `isCancelled`，不受影响。需求 AS-25.1 改写；测试 `SnapshotCommitterTest`「写清单后、校验后取消按未创建结束并回收新 APK」（替换原来断言 `CANCELLED` 阶段的用例）、「写清单任务结束时取消」，`ArchiveForceCancelTest`「写清单时强制取消与压缩时一样按未创建」。真机待验：批量存档时在某个应用压缩刚结束的瞬间点强制取消，该应用不出现在失败列表、包目录不留 `.snapshot-*.pending`。
+
 ## r03-3 任务契约的语义仍只靠约定：`start()` 阻塞且内部 `runBlocking`，终态经回调包装器间接写入，调用方用三种信号判断成败
 
 状态：成立。
@@ -120,6 +122,8 @@
 
 **落地**（agent:task-contract-fixer，2026-11-07）：随 D2 部分落地。压缩侧 -1 不再与退出码混用：`callTarCli` 的 -1、-2、-3 与非零退出码分别映射为 `ERR_TAR_FAILED`（「tar could not run」）、`ERR_ARGV_REJECTED`、「tar 被停止」和 `ERR_TAR_FAILED`（带退出码）；tar 自己失败时错误文本附 stderr 前 512 个字符（读到多少带多少）。md5 为 null 时报 `ERR_IO`「MD5 calculation failed」，不再进入 `onDone`。解压侧未改：`extractTarFromFd` 仍只回布尔，失败统一是 `ERR_TAR_FAILED`「Tar extraction failed」，stderr 只在 Root 日志里；`FileSystemHandler` 其余失败路径的日志未逐条补。需求 AS-25.3，验收 `TaskRunTest` 的两条 `tarCompressFailure` 用例。
 
+**落地**（agent:tar-fixer，2026-11-07）：解压一侧补齐（旧计划 I3 的单元层面）。`api` 新增 Parcelable `TarExtractResult(code, message)`；`ISnapShotRootService.extractTarFromFd` 与 `IFileSystem.extractTarFromFd` 改为返回它。Root 侧 `extractTarCommand` 读出 tar 的 stderr 后经 `tarExtractResult` 映射：非零退出是 `ERR_TAR_FAILED`「tar exited with code N: <stderr 前 512 字符>」，JNI 的 -1（没能启动、被信号结束或输出改名失败）是 `ERR_TAR_FAILED`「tar could not run or was killed」；目标不在允许域（`RootExtractTargets`、`extractTarArgv` 抛 `IllegalArgumentException`）是 `ERR_ARGV_REJECTED`；建目录、读尾部填充等其他异常是 `ERR_IO`。两个解压器经 `requireExtracted` 抛出同码同文的 `CompressFailure`，`TaskRun` 交给 `onError`，取消仍优先。`extractTar(tarFifo, …)` 现网无调用，仍回布尔。需求 AS-25.4，验收 `TarExtractResultsTest`（8 条：退出码与 stderr 摘要、512 字符截断、-1、目标被拒、三种结果经 `TaskRun` 原样到 `onError`、成功不失败、取消优先）。未做真机：人为让恢复时 tar 失败（例如目标分区写满），确认提示里有 stderr。
+
 ## r03-5 压缩侧 tar 由 root 进程的 `ProcessBuilder` 启动，绕开了 JNI fork 路径的保证，也没有超时或从 app 侧结束 tar 的通道
 
 状态：成立。
@@ -146,6 +150,13 @@
 - 验收：仪器化测试发起一次大目录压缩，中途取消，断言 `start()` 在 2 秒内返回，且 root 进程下没有残留的 `libtar-cli.so` 子进程。
 
 **落地**（agent:task-contract-fixer，2026-11-07）：只做了最小一步和退出码对齐。令牌用压缩侧 stdout 的 FIFO 路径（每个任务唯一，app 调 `createTarArchive` 前就知道，不必改 `callTarCli` 签名）；Root 侧 `TarProcesses` 按它登记 `Process`，新增的 `ISnapShotRootService.stopTar(stdOut)` 先 `destroy`，2 秒后在守护线程上 `destroyForcibly`，调用本身立即返回；stop 早于启动到达时记下（最多 64 条），随后的 `callTarCli` 不再等待 tar 而返回 `TAR_STOPPED`（-3）。app 侧 `IFileSystem.stopTar` 转发；`relayTarFifo` 在取消和读端（stdout 消费或 stderr 读取）失败时都关 FIFO 并调用它，所以 tar 阻塞在读源、不再写输出时，`start()` 也会在有限时间内返回。退出码：`requireTarSucceeded` 把 -2 映射为 `ERR_ARGV_REJECTED`、-1 与非零退出码为 `ERR_TAR_FAILED`、-3 为「tar 被停止」，后者不当作失败原因，取消时一律 `ERR_CANCELLED`。需求 AS-25.2，验收 `TarProcessesTest`（真实子进程：stop 结束不写输出的进程、忽略 SIGTERM 的进程在宽限期后被杀、早到的 stop 拒绝启动、正常结束不算被停止）、`TaskContractInvariantTest`（真实 FIFO：取消运行中的任务 2 秒内 `ERR_CANCELLED` 且调用了 stop，读端失败时不写输出的 tar 被 stop）。未做：收敛启动路径（JNI 直接用 fd、删 `ProcessBuilder`、去掉多余的 `bindExecutable`），压缩侧仍没有 `PR_SET_PDEATHSIG`；方案里的仪器化验收（大目录压缩中途取消、2 秒内返回、Root 下无残留 `libtar-cli.so`）未做。
+
+**落地**（agent:tar-fixer，2026-11-07）：压缩侧补上父进程死亡信号，启动路径仍未收敛。
+
+- 做法：`ProcessBuilder` 在 fork 与 exec 之间不能执行代码，所以把检查放进 tar 自己。`FileSystemHandler.callTarCli` 在环境变量 `SNAPSHOT_TAR_PARENT`（`TarCliLaunch.kt` 的 `TAR_PARENT_ENV`）里写上 Root 进程 pid；`io-tar/src/main/jni/tar-cli.c` 加一个 `__attribute__((constructor))`，在 GNU tar 的 `main` 之前读出并 `unsetenv`，`prctl(PR_SET_PDEATHSIG, SIGTERM)`，再比较 `getppid()`，与记下的 pid 不同（父进程已死，被 init 或 Magisk、KernelSU 的 subreaper 收养）或变量不是正整数时 `_exit(127)`。解压路径不设这个变量，行为不变。父进程死亡信号在 fork 它的线程退出时发出；`callTarCli` 在同一个 Binder 线程上 `waitFor()` 到 tar 结束，这个线程不会先退出。需求 AS-25.5。
+- 测试：`TarCliParentDeathTest`（4 条，用本机 `cc` 把 `tar-cli.c` 和一个替身 `main` 编成可执行文件：带变量启动后用 SIGKILL 杀掉父 shell，子进程 3 秒内退出；不带变量时子进程存活，作为对照；以测试 JVM 为父进程正常运行且看不到变量；变量是 `1`、`0`、`-5`、`abc`、`12x`、空串时以 127 退出且 `main` 没有运行）。没有 `cc` 或不是 Linux 时跳过。`:app:assembleDebug` 用 NDK 25.2.9519653 编译通过。
+- 未做：JNI 直接用调用方给的 fd 启动 tar、删掉 `ProcessBuilder` 与多余的 `bindExecutable`。原因：`TarProcesses` 的 stop 令牌和 SIGTERM/SIGKILL 宽限都建立在 `java.lang.Process` 上，JNI 的 `runTar` 在同一次调用里阻塞 `waitpid`、不交出 pid，换路径要新增「启动返回 pid、单独等待、按 pid 结束」三个 native 入口，并重写 `TarProcessesTest` 的真实进程用例和退出码映射（JNI 被信号结束是 -1，`ProcessBuilder` 是 `128+信号号`）。本轮父进程死亡信号已经由 `tar-cli.c` 补上，剩下的差异是两套启动实现和被信号结束时的退出码不同，收益不抵改动量，留到 r03-1 的匿名管道替代方案一起评估。
+- 未做真机：杀掉 Root 服务进程（`kill -9` 其 pid）时正在压缩的 `libtar-cli.so` 随之退出、压缩任务以失败返回。
 
 ## r03-6 未提交的 `stageTarCli` 从 CMake 中间目录把 tar 可执行文件拷进源码树，但任务图不依赖 CMake 构建，干净构建会打出缺失或过期的 `libtar-cli.so`
 

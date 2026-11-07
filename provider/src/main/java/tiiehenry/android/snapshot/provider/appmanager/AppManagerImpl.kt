@@ -20,17 +20,17 @@ import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
 import tiiehenry.android.snapshot.provider.appmanager.util.PathHelper
 import tiiehenry.android.snapshot.provider.service.ISnapShotRootService
 import tiiehenry.android.snapshot.provider.service.handler.APP_OP_MODE_UNREAD
-import tiiehenry.android.snapshot.provider.service.SnapShotRootServiceClient
+import tiiehenry.android.snapshot.provider.service.RootServiceBinding
 import java.lang.reflect.Field
 
 internal class AppManagerImpl(
     private val context: Context,
-    private val rootServiceClient: SnapShotRootServiceClient
+    private val rootServiceBinding: RootServiceBinding<ISnapShotRootService>
 ) : IAppManager {
 
     private val packageManager: PackageManager = context.packageManager
 
-    private fun rootService(): ISnapShotRootService = rootServiceClient.awaitService(context)
+    private fun rootService(): ISnapShotRootService = rootServiceBinding.await()
 
     private inline fun <T> safeCall(method: String, default: T, block: ISnapShotRootService.() -> T): T {
         return try {

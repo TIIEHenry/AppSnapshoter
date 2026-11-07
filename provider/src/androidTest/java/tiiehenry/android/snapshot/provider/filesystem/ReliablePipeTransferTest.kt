@@ -55,7 +55,7 @@ class ReliablePipeTransferTest {
                             consume = { input ->
                                 inputFd = input.fileDescriptor
                                 reading.countDown()
-                                if (!FileSystemHandler(context).extractTarFromFd(input, target.path)) {
+                                if (!FileSystemHandler(context).extractTarFromFd(input, target.path).isOk) {
                                     throw IOException("tar rejected incomplete input")
                                 }
                             }
@@ -137,7 +137,7 @@ class ReliablePipeTransferTest {
                         },
                         consume = { input ->
                             inputFd = input.fileDescriptor
-                            check(FileSystemHandler(context).extractTarFromFd(input, restored.path))
+                            check(FileSystemHandler(context).extractTarFromFd(input, restored.path).isOk)
                         }
                     )
                 }

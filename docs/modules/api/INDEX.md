@@ -3,7 +3,7 @@ title: "api 模块"
 type: module
 status: active
 updated: 2026-11-07
-summary: "进程内接口、压缩器 AIDL 类型和数据类；IServiceClient 是待迁出的例外"
+summary: "进程内接口、压缩器 AIDL 类型和数据类，不含实现"
 ---
 
 # api 模块
@@ -14,7 +14,7 @@ summary: "进程内接口、压缩器 AIDL 类型和数据类；IServiceClient �
 
 ## 概述
 
-契约层，定义 app 侧使用的进程内接口、压缩器 AIDL 类型和数据类。主服务的 `ISnapShotRootService.aidl` 不在这里，在 `provider`；只被它使用的线格式 Parcelable（`RemoteAppInfo`、`AppDetail`、`AppStorage`、`AppStorageDetail`）也在 `provider` 的 `service/bean/`，和 `StatFsResult` 放在一起。`:app` 也要用的 `AppPermission` 留在这里。规则是只放接口和数据类、不写实现；`IServiceClient` 是已知例外，见下文「设计约束」。
+契约层，定义 app 侧使用的进程内接口、压缩器 AIDL 类型和数据类。主服务的 `ISnapShotRootService.aidl` 不在这里，在 `provider`；只被它使用的线格式 Parcelable（`RemoteAppInfo`、`AppDetail`、`AppStorage`、`AppStorageDetail`）也在 `provider` 的 `service/bean/`，和 `StatFsResult` 放在一起。`:app` 也要用的 `AppPermission` 留在这里。规则是只放接口和数据类、不写实现。
 
 ## AIDL 接口
 
@@ -35,10 +35,8 @@ summary: "进程内接口、压缩器 AIDL 类型和数据类；IServiceClient �
 | `IFileSystem.java` | 文件系统操作（类型、列表、大小计算、tar、压缩） |
 | `IProvider.java` | 泛型 Provider 接口（install + provide） |
 | `FileSystemProvider.java` | IFileSystem 的抽象 Provider |
-| `AppManagerProvider.java` | IAppManager 的抽象 Provider |
-| `Providers.java` | 集中 Provider 管理，处理 Root 服务绑定 |
-| `IServiceClient.java` | 绑定客户端基类（不是纯接口）：单线程执行绑定，处理连接、断开和 binder death。`onConnected` 与 `linkToDeath` 都成功且代际未变后才在锁内发布 `client`；`waitFetch` 只返回当前代际的活跃 `client`，`onFetched` 之后再核一次 |
-| `IServiceRemoteObserver.java` | 远程服务观察者 |
+| `Providers.java` | 集中 Provider 管理：发起 Root 服务绑定、取各接口、等待连接，以及 `isRootServiceConnected` 和连接监听的注册 |
+| `RootConnectionListener.java` | 连接状态监听：两个 Root 服务是否都已连上的值变化时在主线程回调 |
 
 ## 数据类
 
@@ -53,10 +51,11 @@ summary: "进程内接口、压缩器 AIDL 类型和数据类；IServiceClient �
 ## 设计约束
 
 - `IPackageManager`、`IPermissionManager`、`IFileSystem` 和 AIDL 只放接口与数据类，不写 Root 业务实现。
-- `IServiceClient` 包含绑定实现并依赖 Android framework，是「不写实现」的已知例外。它唯一的子类在 `provider`，计划迁过去（[r01-3](../../../dev/reviews/2026-11-06-architecture/r01-module-boundaries.md)）；在此之前不要再往本模块加实现。`Providers` 是接口。
+- Root 服务的绑定实现在 `provider` 的 `RootServiceBinding`（原 `IServiceClient` 于 [r01-3](../../../dev/reviews/2026-11-06-architecture/r01-module-boundaries.md) 迁出并合并），本模块不放实现。`Providers` 是接口，连接规则见 [Root 服务架构 · 连接生命周期](../../architecture/root-service.md#连接生命周期)。
 - 会改系统状态的调用返回 `boolean`，失败不再用 `void` 吞掉。目前包括 `forceStopPackage`、`suspendPackage`、`unsuspendPackage`、`setAppPermission`、`setAppPermissions`、`setOpsMode`、`resetAppOps`、`setPackageSsaidAsUser`。
 - `getPermissions`、`getPackageSsaidAsUser` 读不到时抛异常，不返回空列表或 null 冒充「没有」；返回空才表示确实没有。
-- `IFileSystem.extractTarFromFd(ParcelFileDescriptor, String)` 从已经打开的描述符解压 tar。调用方保留自己的那份描述符。
+- `IFileSystem.extractTarFromFd(ParcelFileDescriptor, String)` 从已经打开的描述符解压 tar。调用方保留自己的那份描述符。返回 `fs.TarExtractResult`（Parcelable，`CompressErrorCode` 加原因；声明在 `src/main/aidl/.../fs/TarExtractResult.aidl`，Root AIDL 也直接返回它）：tar 失败是 `ERR_TAR_FAILED` 并带 stderr 摘要，目标不在允许域是 `ERR_ARGV_REJECTED`。
+- `IFileSystem.moveExtracted(source, target)` 只用于发布解压结果：Root 侧要求两条路径都在解压允许域内才改名。其他改名用 `move`。
 - 任务契约写在 `ITaskHandler.aidl` 的注释里：`int start()` 同步阻塞到终态并返回 `CompressErrorCode`，至多执行一次；返回时恰好已有一次终态回调（`onDone`，或带同一错误码的 `onError`），之后不再有 `onProgress`；`cancel()` 线程安全，正在运行的 `start()` 返回 `ERR_CANCELLED`。没有 `state()`，调用方只看返回值。
 - `IFileSystem.stopTar(stdOut)` 结束以该 stdout 启动的 Root 侧 tar（tar 阻塞在读源、不再写输出时也能结束）；在 tar 启动之前调用则拒绝那次启动。
 - `IFileSystem.listDir` 在路径不存在、不是目录或远端失败时也返回空表；要据列表删除或注销东西的调用方用 `listDirOrNull`，它只在可读的空目录返回空表，读不到返回 null。

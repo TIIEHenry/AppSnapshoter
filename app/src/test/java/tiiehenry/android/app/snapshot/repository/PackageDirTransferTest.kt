@@ -415,8 +415,10 @@ private class MemoryFs : IFileSystem {
     override fun mkfifo(path: String, mode: Int) = false
     override fun isFifo(path: String) = false
     override fun extractTar(tarFifo: String, targetDir: String) = false
-    override fun extractTarFromFd(input: android.os.ParcelFileDescriptor, targetDir: String) = false
+    override fun extractTarFromFd(input: android.os.ParcelFileDescriptor, targetDir: String) =
+        tiiehenry.android.snapshot.fs.TarExtractResult(tiiehenry.android.snapshot.fs.CompressErrorCode.ERR_IO, "stub")
     override fun cleanDir(path: String) = false
+    override fun moveExtracted(sourcePath: String, targetPath: String) = false
 
     override fun move(sourcePath: String, targetPath: String): Boolean {
         events += "move:$sourcePath->$targetPath"

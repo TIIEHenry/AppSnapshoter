@@ -416,6 +416,8 @@ class AppDataRepository private constructor() {
                                 packageName = packageName,
                                 versionName = packageInfo?.versionName,
                                 versionCode = packageInfo?.longVersionCode ?: 0L,
+                                label = runCatching { appManager.loadLabel(packageName, user.id) }.getOrNull(),
+                                systemApp = AppInfo.isSystemFlag(packageInfo?.applicationInfo),
                             )
                         },
                         onUserFailure = { userId, error ->
@@ -435,7 +437,10 @@ class AppDataRepository private constructor() {
                                 userId = user.id,
                                 versionName = row.versionName,
                                 versionCode = row.versionCode,
-                            )
+                            ).apply {
+                                row.label?.let(::presetLabel)
+                                isSystemApp = row.systemApp
+                            }
                         }
                     }
                     appsList.postValue(appsMap)

@@ -109,7 +109,7 @@ SnapshotApp.onCreate()
 | 成功/失败列表 | `GroupBatchArchiver` 内 dialog + adapter | 提取或镜像 |
 | 快照选取（新/旧） | `TimelineRepository.resolveArchive()` + `RestoreStrategy` | 抽取 `ArchiveResolver`；Group 扩展 `LAST_RESTORED` |
 | 挂起恢复 | `ArchiveRestorer.restoreArchiveSuspend()` | 批量循环调用（与 Timeline 相同） |
-| 安装状态判断 | `AppStatusHelper.isAppInstalled()` | 范围过滤 |
+| 安装状态判断 | `ArchivedApp.runtime.installState`（弹框前在 IO 线程 `AppStatusHelper.refreshRuntimes`，AS-34.4） | 范围过滤 |
 | 策略对话框布局 | `dialog_restore_strategy.xml` | 参考样式，新建 **范围 + 策略** 组合对话框 |
 | 防重复提交 | `TimelineViewModel.isBatchRunning` | **上移至** `SnapshotViewModel.isBatchRunning`，存档 / 时间线 Tab 共用 |
 | 批量执行模板 | `TimelineBatchOperator.batchRestore` | `GroupBatchRestorer` 逐项对照（见 [附录 §A.1](07-appendix.md#a1-与-timelinebatchoperator-的对照)） |

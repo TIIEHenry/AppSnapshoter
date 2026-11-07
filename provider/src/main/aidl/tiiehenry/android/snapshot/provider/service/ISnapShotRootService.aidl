@@ -1,6 +1,7 @@
 package tiiehenry.android.snapshot.provider.service;
 
 import tiiehenry.android.snapshot.app.AppPermission;
+import tiiehenry.android.snapshot.fs.TarExtractResult;
 import tiiehenry.android.snapshot.provider.service.bean.AppStorage;
 import tiiehenry.android.snapshot.provider.service.bean.RemoteAppInfo;
 import tiiehenry.android.snapshot.provider.service.bean.StatFsResult;
@@ -92,5 +93,8 @@ interface ISnapShotRootService {
     ParcelFileDescriptor openFile(String path, int mode);
     String md5(String file);
     boolean extractTar(String tarFifo, String targetDir);
-    boolean extractTarFromFd(in ParcelFileDescriptor input, String targetDir);
+    // CompressErrorCode plus reason; a tar failure carries the head of its stderr.
+    TarExtractResult extractTarFromFd(in ParcelFileDescriptor input, String targetDir);
+    // rename(2) when both paths and their resolved parents are in the extraction domain; target must not exist.
+    boolean moveExtracted(String source, String target);
 }

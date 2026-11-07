@@ -7,6 +7,7 @@ import tiiehenry.android.app.snapshot.archive.PackageDirLayout
 import tiiehenry.android.app.snapshot.archive.SnapshotManifests
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
+import tiiehenry.android.app.snapshot.utils.AppStatusHelper
 import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
@@ -165,14 +166,18 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
         return parsed
     }
 
-    val isRunning: Boolean
-        get() {
-            val info = if (this::appInfo.isInitialized) appInfo else return false
-            return info.appManager.isPackageRunning(
-                info.packageName,
-                info.userId
-            )
-        }
+    /** Last published [AppRuntimeState]; reading it never calls the Root service. */
+    @Volatile
+    var runtime: AppRuntimeState = AppRuntimeState.UNRESOLVED
+        private set
+
+    /** Queries the Root service and publishes the result. Blocks on IPC: call off the main thread. */
+    fun refreshRuntime(): AppRuntimeState = AppStatusHelper.resolveRuntime(this).also { runtime = it }
+
+    /** JVM 测试用：直接发布一份运行状态。 */
+    internal fun replaceRuntime(state: AppRuntimeState) {
+        runtime = state
+    }
 
     companion object {
         /**

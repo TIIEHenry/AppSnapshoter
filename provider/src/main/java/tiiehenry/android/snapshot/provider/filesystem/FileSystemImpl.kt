@@ -12,6 +12,7 @@ import tiiehenry.android.snapshot.file.IFileCompressor
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.CompressErrorCode
 import tiiehenry.android.snapshot.fs.IFileType
+import tiiehenry.android.snapshot.fs.TarExtractResult
 import tiiehenry.android.snapshot.provider.service.ISnapShotRootService
 import tiiehenry.android.snapshot.provider.service.handler.FileSystemHandler
 import java.io.File
@@ -362,8 +363,16 @@ internal class FileSystemImpl(
         }
     }
 
-    override fun extractTarFromFd(input: ParcelFileDescriptor, targetDir: String): Boolean =
+    override fun extractTarFromFd(input: ParcelFileDescriptor, targetDir: String): TarExtractResult =
         getRootService().extractTarFromFd(input, targetDir)
+            ?: TarExtractResult(CompressErrorCode.ERR_IO, "Root service returned no extraction result")
+
+    override fun moveExtracted(sourcePath: String, targetPath: String): Boolean = try {
+        getRootService().moveExtracted(sourcePath, targetPath)
+    } catch (e: Exception) {
+        Log.e("FileSystemProvider", "Failed to move extracted '$sourcePath' to '$targetPath'", e)
+        false
+    }
 
     override fun move(sourcePath: String, targetPath: String): Boolean {
         return try {

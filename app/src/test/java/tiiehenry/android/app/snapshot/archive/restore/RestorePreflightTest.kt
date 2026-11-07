@@ -8,7 +8,7 @@ import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPackageInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPermission
 
-/** 验收：AS-01.1、AS-01.2、AS-03.2、AS-06.1、AS-08.2。预检失败时抛出 ArchiveValidationException，计划阶段不改写目标数据。 */
+/** 验收：AS-01.1、AS-01.2、AS-02.4、AS-03.2、AS-06.1、AS-08.2。预检失败时抛出 ArchiveValidationException，计划阶段不改写目标数据。 */
 class RestorePreflightTest {
     private fun data(name: String) = MetaDataItem("zstd", name, "$name.tar.zst", 20, 10, "digest", 0, 0, 3)
     private fun meta(vararg names: String) = MetaInfo().apply {
@@ -21,9 +21,10 @@ class RestorePreflightTest {
         descriptors: Map<String, MetaDataItem>,
         selected: Set<String>? = null,
         installApk: Boolean = false,
+        allowLegacyApk: Boolean = false,
         verify: (MetaDataItem, String) -> Boolean = { _, _ -> true }
     ) = RestorePreflight.prepare(meta, "/group/pkg/snapshot", "/group/pkg", selected, installApk,
-        { name, dir -> descriptors["$dir/$name"] ?: error("missing") }, verify)
+        { name, dir -> descriptors["$dir/$name"] ?: error("missing") }, verify, allowLegacyApk = allowLegacyApk)
 
     @Test fun `missing declared descriptor blocks restore rather than producing an empty success`() {
         assertThrows(ArchiveValidationException::class.java) { plan(meta("user.json"), emptyMap()) }
@@ -179,6 +180,38 @@ class RestorePreflightTest {
         val prepared = plan(metadata, mapOf("/group/pkg/apks/7/123-aa.json" to data("123-aa")),
             selected = setOf("apk"), installApk = true)
         assertEquals("apk", prepared.dataItems.single().name)
+    }
+
+    /** 验收：AS-02.4。 */
+    @Test fun `restore of an APK-less digest snapshot falls back to the legacy size APK of its version`() {
+        val metadata = meta().apply { packageInfo.apkDigest = "AA" }
+        val legacy = data("123")
+        val prepared = plan(metadata, mapOf("/group/pkg/apks/7/123.json" to legacy), installApk = true, allowLegacyApk = true)
+        assertSame(legacy, prepared.dataItems.single())
+        assertEquals("apk", legacy.name)
+        assertEquals("123.tar.zst", legacy.file)
+        assertThrows(ArchiveValidationException::class.java) {
+            plan(metadata, mapOf("/group/pkg/apks/7/123.json" to data("123")), installApk = true, allowLegacyApk = true,
+                verify = { _, _ -> false })
+        }
+        assertThrows(ArchiveValidationException::class.java) {
+            plan(metadata, mapOf("/group/pkg/apks/8/123.json" to data("123")), installApk = true, allowLegacyApk = true)
+        }
+        assertThrows(ArchiveValidationException::class.java) {
+            plan(metadata, mapOf("/group/pkg/apks/7/124.json" to data("124")), installApk = true, allowLegacyApk = true)
+        }
+    }
+
+    /** 验收：AS-02.4。 */
+    @Test fun `digest-keyed APK wins over the legacy one when both exist`() {
+        val metadata = meta().apply { packageInfo.apkDigest = "AA" }
+        val keyed = data("123-aa")
+        val prepared = plan(
+            metadata,
+            mapOf("/group/pkg/apks/7/123-aa.json" to keyed, "/group/pkg/apks/7/123.json" to data("123")),
+            installApk = true, allowLegacyApk = true,
+        )
+        assertSame(keyed, prepared.dataItems.single())
     }
 
     private val permissionsPath = "/group/pkg/snapshot/permissions.json"

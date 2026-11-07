@@ -197,6 +197,7 @@ data class SnapGroup(
                         newAppInfo.archiveIconFile = iconFile
                         GroupLog.d(TAG, "Setting archiveIconFile for $pkgName: $iconFile")
                         app.appInfo = newAppInfo
+                        app.refreshRuntime()
                         loaded.add(app)
                     } catch (e: Exception) {
                         e.printStackTrace()

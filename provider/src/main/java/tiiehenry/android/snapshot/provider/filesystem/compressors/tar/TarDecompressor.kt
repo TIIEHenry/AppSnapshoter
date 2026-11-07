@@ -15,6 +15,7 @@ import tiiehenry.android.snapshot.provider.filesystem.TaskEvents
 import tiiehenry.android.snapshot.provider.filesystem.compressTask
 import tiiehenry.android.snapshot.provider.filesystem.extractScratch
 import tiiehenry.android.snapshot.provider.filesystem.publishExtractedDirectory
+import tiiehenry.android.snapshot.provider.filesystem.requireExtracted
 import tiiehenry.android.snapshot.provider.filesystem.shouldCommitExtract
 import tiiehenry.android.snapshot.task.ITaskHandler
 import java.util.UUID
@@ -85,7 +86,7 @@ internal object TarDecompressor {
                     targetDir,
                     scratch.backup,
                     fileSystem::exists,
-                    fileSystem::move,
+                    fileSystem::moveExtracted,
                     fileSystem::delete
                 )
             ) {
@@ -107,10 +108,10 @@ internal object TarDecompressor {
         cancellation: TaskCancellation
     ) {
         Log.i(TAG, "Starting tar extract to $targetDir")
-        val success = fileSystem.extractTarFromFd(tarInput, targetDir)
+        val result = fileSystem.extractTarFromFd(tarInput, targetDir)
         if (cancellation.cancelled.get()) {
             throw CancellationException(CANCELLED)
         }
-        if (!success) throw CompressFailure(CompressErrorCode.ERR_TAR_FAILED, "Tar extraction failed")
+        requireExtracted(result)
     }
 }

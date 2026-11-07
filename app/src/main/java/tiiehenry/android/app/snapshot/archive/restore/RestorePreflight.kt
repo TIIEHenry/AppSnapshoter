@@ -65,6 +65,9 @@ internal object RestorePreflight {
      *   A manifest without a permissions state then restores with a warning instead of failing.
      * @param targetUserId the user restored into. Selected extra item targets must lie in the
      *   [ExtraItemTargets] domain of this user and of the package named by [packageDir].
+     * @param allowLegacyApk a digest manifest whose `{size}-{digest}` descriptor cannot be read
+     *   may use `{size}` of the same version. Only a restore that verifies the extracted APKs
+     *   against the digest may set it; the commit check of a new snapshot must not.
      */
     fun prepare(
         metaInfo: MetaInfo,
@@ -77,6 +80,7 @@ internal object RestorePreflight {
         checkPermissions: Boolean = false,
         readPermissions: (String) -> List<MetaPermission>? = { null },
         targetUserId: Int = metaInfo.userId,
+        allowLegacyApk: Boolean = false,
     ): PreparedRestore {
         fun read(name: String, dir: String): MetaDataItem = try {
             childPath(dir, name)
@@ -136,7 +140,16 @@ internal object RestorePreflight {
         if (checkApk) {
             val packageInfo = metaInfo.packageInfo ?: throw ArchiveValidationException(archiveDir)
             val apkDir = SharedApks.dir(packageDir, packageInfo.versionCode)
-            val apk = read(SharedApks.descriptorName(packageInfo), apkDir)
+            val apk = try {
+                read(SharedApks.descriptorName(packageInfo), apkDir)
+            } catch (e: ArchiveValidationException) {
+                if (!allowLegacyApk || packageInfo.apkDigest.isNullOrBlank()) throw e
+                try {
+                    read(SharedApks.legacyDescriptorName(packageInfo), apkDir)
+                } catch (_: ArchiveValidationException) {
+                    throw e
+                }
+            }
             apk.name = CompressItems.COMPRESS_ITEM_APK
             verify(apk, apkDir)
             if (needInstallApk) items.add(0, apk)

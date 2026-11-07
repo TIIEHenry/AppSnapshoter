@@ -14,6 +14,7 @@ import tiiehenry.android.snapshot.provider.filesystem.ReliablePipeTransfer
 import tiiehenry.android.snapshot.provider.filesystem.compressTask
 import tiiehenry.android.snapshot.provider.filesystem.extractScratch
 import tiiehenry.android.snapshot.provider.filesystem.publishExtractedDirectory
+import tiiehenry.android.snapshot.provider.filesystem.requireExtracted
 import tiiehenry.android.snapshot.provider.filesystem.shouldCommitExtract
 import tiiehenry.android.snapshot.task.ITaskHandler
 import java.io.IOException
@@ -77,9 +78,7 @@ internal object ZstdDecompressor {
                                     }
                                 },
                                 consume = { tarInput ->
-                                    if (!fileSystem.extractTarFromFd(tarInput, scratch.temp)) {
-                                        throw CompressFailure(CompressErrorCode.ERR_TAR_FAILED, "Tar extraction failed")
-                                    }
+                                    requireExtracted(fileSystem.extractTarFromFd(tarInput, scratch.temp))
                                 }
                             )
                         }
@@ -94,7 +93,7 @@ internal object ZstdDecompressor {
                     targetDir,
                     scratch.backup,
                     fileSystem::exists,
-                    fileSystem::move,
+                    fileSystem::moveExtracted,
                     fileSystem::delete
                 )
             ) {

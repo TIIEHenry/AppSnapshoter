@@ -14,7 +14,9 @@ import java.security.MessageDigest
  *
  * Manifests that record [MetaPackageInfo.getApkDigest] use `{size}-{digest}`. Manifests
  * without it resolve to the bare `{size}`; new snapshots never write, reuse or delete that
- * name because its content was never identified.
+ * name because its content was never identified. A restore that has to install the APK of a
+ * digest manifest whose `{size}-{digest}` is missing may still read `{size}` of the same
+ * version, and installs it only when the extracted files match the digest (AS-02.4).
  */
 object SharedApks {
     const val DIR_NAME = PackageDirLayout.APKS_DIR
@@ -31,6 +33,36 @@ object SharedApks {
 
     /** True for the descriptor and payload of [stem]; other stems of the same size do not match. */
     fun belongsTo(fileName: String, stem: String): Boolean = fileName.substringBefore(".") == stem
+
+    /** The `{size}` descriptor of the same version, written before APKs were keyed by content. */
+    fun legacyDescriptorName(packageInfo: MetaPackageInfo): String =
+        "${packageInfo.size}${MetaInfoHelper.DATA_ITEM_FILE_EXTENSION}"
+
+    /**
+     * The digest that APKs extracted from [payloadFile] must match before they are installed:
+     * the manifest's digest when the payload is not its own `{size}-{digest}`, so its content
+     * was never checked against this snapshot; null when no check is needed or possible.
+     */
+    fun digestToVerifyBeforeInstall(packageInfo: MetaPackageInfo, payloadFile: String): String? {
+        val digest = packageInfo.apkDigest?.takeIf { it.isNotBlank() } ?: return null
+        return if (belongsTo(payloadFile, stem(packageInfo))) null else digest.lowercase()
+    }
+
+    /**
+     * Extracted APK paths in the order [contentDigest] saw the installed files: the base APK,
+     * then splits by split name (`split_{name}.apk`), as `ApplicationInfo.splitSourceDirs` lists them.
+     */
+    val installedDigestOrder: Comparator<String> = compareBy<String>(
+        { Paths.get(it).fileName.toString() != "base.apk" },
+        { Paths.get(it).fileName.toString().removePrefix("split_").removeSuffix(".apk") },
+        { it },
+    )
+
+    /** [contentDigest] of extracted APKs in [installedDigestOrder]; null when any file cannot be hashed. */
+    fun extractedDigest(paths: List<String>, md5: (String) -> String?): String? =
+        contentDigest(paths.sortedWith(installedDigestOrder).map { path ->
+            try { md5(path) } catch (_: Exception) { null }
+        })
 
     /**
      * Identity of the installed APK set, in install order (base first, then splits).

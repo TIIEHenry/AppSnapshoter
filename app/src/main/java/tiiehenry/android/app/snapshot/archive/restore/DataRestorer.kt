@@ -187,7 +187,7 @@ object DataRestorer {
                 replaceRestoredFile(
                     restoredFile, targetPath,
                     Paths.get(parentDir, ".snapshot-original-${UUID.randomUUID()}").toString(),
-                    fs::exists, fs::move, fs::delete
+                    fs::exists, fs::moveExtracted, fs::delete
                 )
             }
         } finally {

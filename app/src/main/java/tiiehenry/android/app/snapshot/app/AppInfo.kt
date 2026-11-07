@@ -7,11 +7,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.ParcelFileDescriptor
 import android.util.Log
-import androidx.appcompat.content.res.AppCompatResources
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.utils.ApksUtil
 import tiiehenry.android.app.snapshot.utils.InstallState
-import tiiehenry.android.app.snapshot.utils.drawableToBitmap
 import tiiehenry.android.app.snapshot.utils.installStateOf
 import tiiehenry.android.snapshot.app.AppPermission
 import tiiehenry.android.snapshot.app.IAppManager
@@ -42,21 +40,15 @@ data class AppInfo(
                 packageInfo.longVersionCode
             ).apply {
                 this.packageInfo = packageInfo
+                isSystemApp = isSystemFlag(packageInfo.applicationInfo)
             }
         }
+
+        internal fun isSystemFlag(info: ApplicationInfo?): Boolean =
+            info != null && (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
     }
 
     var archiveIconFile: String? = null
-    val icon: Bitmap by lazy {
-        loadIconOrNull() ?: drawableToBitmap(
-            AppCompatResources.getDrawable(
-                SnapshotApp.getContext(),
-                android.R.drawable.sym_def_app_icon
-            )!!
-        )!!.also {
-            Log.w("AppInfo", "Using default icon for $packageName")
-        }
-    }
 
 
     /** 系统图标，取不到再用分组目录里的图标；都没有时返回 null，不回退默认图标。 */
@@ -74,18 +66,26 @@ data class AppInfo(
     @Volatile
     private var resolvedLabel: String? = null
 
-    /** 查不到安装状态或系统名称时不缓存回退值，Root 服务重连后下次读取取回系统名称。 */
+    /** 不发 IPC：[refreshLabel] 在后台查到的名称，查到之前是存档里的名称或包名。 */
     val label: String
-        get() = resolvedLabel ?: resolveLabel()
+        get() = resolvedLabel ?: archiveLabel ?: packageName
 
-    private fun resolveLabel(): String {
-        val state = installStateOf { appManager.isInstalled(packageName, userId) }
+    /**
+     * 查系统名称并发布给 [label]；会发 IPC，只在后台线程调用。查不到安装状态或系统名称时不发布回退值，
+     * Root 服务重连后下次刷新取回系统名称（AS-34.3）。
+     */
+    fun refreshLabel(state: InstallState = installStateOf { appManager.isInstalled(packageName, userId) }): String {
         val system = if (state == InstallState.INSTALLED) {
             runCatching { appManager.loadLabel(packageName, userId) }.getOrNull()
         } else null
         val label = system ?: archiveLabel ?: packageName
         if (system != null || state == InstallState.NOT_INSTALLED) resolvedLabel = label
         return label
+    }
+
+    /** 已查到的系统名称，例如已安装应用目录扫描时随包信息一起取得的。 */
+    internal fun presetLabel(label: String) {
+        resolvedLabel = label
     }
 
     fun loadArchiveIcon(fs: IFileSystem, path: String): Bitmap? {
@@ -130,10 +130,10 @@ data class AppInfo(
         return appManager.getPermissions(packageName, userId) ?: emptyList()
     }
 
-    val isSystemApp: Boolean by lazy {
-        val appInfo = getApplicationInfo(appManager)
-        appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-    }
+    /** 由构造方在取得包信息时一并设好，读取不发 IPC。 */
+    @Volatile
+    var isSystemApp: Boolean = false
+        internal set
 
     /**
      * 检查应用是否是Xposed模块

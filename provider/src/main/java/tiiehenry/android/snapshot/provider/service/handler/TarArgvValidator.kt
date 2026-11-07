@@ -8,6 +8,9 @@ import tiiehenry.android.snapshot.provider.filesystem.ExtraItemTargets
  * - create: `tar -cpf - [-C <abs>] [--exclude=<pattern>] [-X <abs>] [--add-file=<name>] [-- <name>...]`
  * - extract: `tar -xpf - -C <abs>`, the directory inside [ExtraItemTargets.checkExtractionTarget]
  *
+ * [require] checks the shape only; the root side checks what a create argv reads through
+ * [createMembers] and [RootArchiveSources].
+ *
  * GNU tar can run programs (`-I`, `--use-compress-program`, `--to-command`,
  * `--checkpoint-action=exec`, `-F`/`--info-script`, `--rsh-command`, and a
  * `host:path` archive), so everything outside this list is rejected rather
@@ -56,6 +59,45 @@ internal object TarArgvValidator {
     fun extractTarget(argv: Array<String>): String? =
         argv.getOrNull(4)?.takeIf { argv.size == 5 && 'x' in argv[1] && argv[3] == "-C" }
 
+    /**
+     * What tar opens for each member of an argv that already passed [require] in create mode;
+     * empty in extract mode. A relative member is taken against the last `-C` before it.
+     *
+     * @throws IllegalArgumentException for a relative member without `-C`, a `.`/`..` component
+     *   other than the whole name `.`, or a trailing `/` (which makes tar follow a final symlink).
+     */
+    fun createMembers(argv: Array<String>): List<TarCreateMember> {
+        if ('c' !in argv[1]) return emptyList()
+        val members = mutableListOf<TarCreateMember>()
+        var directory: String? = null
+        var namesOnly = false
+        var index = 3
+        while (index < argv.size) {
+            val arg = argv[index]
+            when {
+                namesOnly -> members += createMember(directory, arg)
+                arg == "-C" -> directory = argv[++index]
+                arg == "-X" -> index++
+                arg.startsWith(ADD_FILE) -> members += createMember(directory, arg.removePrefix(ADD_FILE))
+                arg == "--" -> namesOnly = true
+            }
+            index++
+        }
+        return members
+    }
+
+    private fun createMember(directory: String?, name: String): TarCreateMember {
+        if (name == ".") {
+            requireNotNull(directory) { "tar member . needs a -C directory" }
+            return TarCreateMember(directory, followsLast = true)
+        }
+        require(!name.endsWith("/")) { "tar member must not end with /: $name" }
+        require(name.split('/').none { it == "." || it == ".." }) { "tar member has a . or .. component: $name" }
+        if (name.startsWith("/")) return TarCreateMember(name, followsLast = false)
+        requireNotNull(directory) { "tar member $name needs a -C directory" }
+        return TarCreateMember(directory.trimEnd('/') + "/" + name, followsLast = false)
+    }
+
     /** One short cluster: exactly one of c/x, optional p, and f last so the next element is the archive. */
     private fun modeOf(cluster: String): Mode {
         val letters = cluster.removePrefix("-")
@@ -72,3 +114,10 @@ internal object TarArgvValidator {
         require(value != null && value.startsWith("/")) { "tar $option needs an absolute path: $value" }
     }
 }
+
+/**
+ * @param path absolute path tar opens for the member.
+ * @param followsLast tar enters [path] through `chdir` (member `.`), so a symlink at the last
+ *   component is followed; a named member is archived as the link itself.
+ */
+internal data class TarCreateMember(val path: String, val followsLast: Boolean)

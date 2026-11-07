@@ -3,6 +3,13 @@ package tiiehenry.android.snapshot.provider.filesystem
 import java.io.File
 
 /**
+ * Pid of the process that starts `libtar-cli.so` with `ProcessBuilder`. `tar-cli.c` reads it
+ * before `main`, sets `PR_SET_PDEATHSIG`, and exits when that process is already gone. The name
+ * must match `PARENT_ENV` in `io-tar/src/main/jni/tar-cli.c`.
+ */
+internal const val TAR_PARENT_ENV = "SNAPSHOT_TAR_PARENT"
+
+/**
  * argv[0] from the existing tar builders is the word `tar`. The executable
  * path replaces it; every later argument, including `-C` and `--add-file=`,
  * stays in order.

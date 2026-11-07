@@ -18,6 +18,7 @@ import android.os.UserManagerHidden
 import com.topjohnwu.superuser.ipc.RootService
 import nota.android.hiddenapi.castTo
 import tiiehenry.android.snapshot.app.AppPermission
+import tiiehenry.android.snapshot.fs.TarExtractResult
 import tiiehenry.android.snapshot.provider.root.PackageNames
 import tiiehenry.android.snapshot.provider.service.bean.AppStorage
 import tiiehenry.android.snapshot.provider.service.bean.RemoteAppInfo
@@ -248,7 +249,10 @@ class SnapshotRootService : RootService() {
         override fun extractTar(tarFifo: String, targetDir: String): Boolean =
             fileSystem.extractTar(tarFifo, targetDir)
 
-        override fun extractTarFromFd(input: ParcelFileDescriptor, targetDir: String): Boolean =
+        override fun extractTarFromFd(input: ParcelFileDescriptor, targetDir: String): TarExtractResult =
             fileSystem.extractTarFromFd(input, targetDir)
+
+        override fun moveExtracted(source: String, target: String): Boolean =
+            fileSystem.moveExtracted(source, target)
     }
 }

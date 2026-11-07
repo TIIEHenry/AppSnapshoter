@@ -2,6 +2,8 @@ package tiiehenry.android.app.snapshot.utils
 
 import android.util.Log
 import tiiehenry.android.app.snapshot.SnapshotApp
+import tiiehenry.android.app.snapshot.app.AppInfo
+import tiiehenry.android.app.snapshot.group.AppRuntimeState
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.main.launch.group.item.PackageStatus
 import tiiehenry.android.snapshot.app.IAppManager
@@ -15,29 +17,38 @@ object AppStatusHelper {
     private const val TAG = "AppStatusHelper"
 
     /**
-     * 获取应用包状态
-     * @param item 应用快照项
-     * @return 应用状态
+     * 经 Root 服务查安装状态、已安装版本、运行状态，并在查到时刷新 [AppInfo.label] 的系统名称。
+     * 会发 IPC，只在后台线程调用；界面读 [ArchivedApp.runtime]。
      */
-    fun getPackageStatus(item: ArchivedApp): PackageStatus {
-        val appManager = item.appInfo.appManager
-        val packageName = item.appInfo.packageName
-        val userId = item.appInfo.userId
+    fun resolveRuntime(item: ArchivedApp): AppRuntimeState {
+        if (!item.hasAppInfo()) return AppRuntimeState(InstallState.NOT_INSTALLED)
+        val info = item.appInfo
+        val state = installState(info.appManager, info.packageName, info.userId)
+        info.refreshLabel(state)
+        if (state != InstallState.INSTALLED) return AppRuntimeState(state)
+        val version = runCatching {
+            info.appManager.getPackageInfo(info.packageName, 0, info.userId)?.longVersionCode
+        }.getOrNull()
+        val running = runCatching { info.appManager.isPackageRunning(info.packageName, info.userId) }
+            .getOrDefault(false)
+        return AppRuntimeState(state, version, running)
+    }
 
-        when (installState(item)) {
-            InstallState.NOT_INSTALLED -> return PackageStatus.NOT_INSTALLED
-            InstallState.UNKNOWN -> return PackageStatus.UNKNOWN
-            InstallState.INSTALLED -> Unit
-        }
+    /** [ArchivedApp.refreshRuntime] for each app in turn; call off the main thread. */
+    fun refreshRuntimes(apps: Collection<ArchivedApp>): List<AppRuntimeState> = apps.map { it.refreshRuntime() }
 
-        val latestArchiveVersion = item.latestArchive?.metaInfo?.packageInfo?.versionCode
-            ?: return PackageStatus.INSTALLED
-        val installedVersion = try {
-            appManager.getPackageInfo(packageName, 0, userId)?.longVersionCode
-        } catch (e: Exception) {
-            null
+    /** 格子角标，只读已发布的 [ArchivedApp.runtime] 和最新存档，不发 IPC。 */
+    fun packageStatusOf(item: ArchivedApp): PackageStatus {
+        val runtime = item.runtime
+        return when (runtime.installState) {
+            InstallState.NOT_INSTALLED -> PackageStatus.NOT_INSTALLED
+            InstallState.UNKNOWN -> PackageStatus.UNKNOWN
+            InstallState.INSTALLED -> resolvePackageStatus(
+                true,
+                runtime.installedVersionCode,
+                item.latestArchive?.metaInfo?.packageInfo?.versionCode,
+            )
         }
-        return resolvePackageStatus(true, installedVersion, latestArchiveVersion)
     }
 
     /** 只有存档版本严格高于已安装版本才可更新；读不到已安装版本时不提示。 */
@@ -52,31 +63,9 @@ object AppStatusHelper {
         else -> PackageStatus.INSTALLED
     }
 
-    /** 查不到（Root 服务未连接、调用失败）时为 [InstallState.UNKNOWN]。主线程上未连接会立即得到 UNKNOWN。 */
-    fun installState(item: ArchivedApp): InstallState =
-        installState(item.appInfo.appManager, item.appInfo.packageName, item.appInfo.userId)
-
+    /** 查不到（Root 服务未连接、调用失败）时为 [InstallState.UNKNOWN]。会发 IPC，只在后台线程调用。 */
     fun installState(appManager: IAppManager, packageName: String, userId: Int): InstallState =
         installStateOf { appManager.isInstalled(packageName, userId) }
-
-    /** 只有确认已安装才为 true；状态未知也是 false，需要区分时用 [installState]。 */
-    fun isAppInstalled(item: ArchivedApp): Boolean = installState(item) == InstallState.INSTALLED
-
-    /**
-     * 检查应用是否正在运行
-     * @param item 应用快照项
-     * @return 是否正在运行
-     */
-    fun isAppRunning(item: ArchivedApp): Boolean {
-        return try {
-            item.appInfo.appManager.isPackageRunning(
-                item.appInfo.packageName,
-                item.appInfo.userId
-            )
-        } catch (e: Exception) {
-            false
-        }
-    }
 
     /**
      * 启动应用

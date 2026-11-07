@@ -92,8 +92,9 @@ data class AppCellSnapshot(
 
 internal fun appCellFingerprint(snapshot: AppCellSnapshot): String =
     "${snapshot.packageName}:${snapshot.archiveCount}:${snapshot.latestName}:${snapshot.makeTime}:" +
-        "${snapshot.locked}:${snapshot.running}:${snapshot.packageStatus.name}"
+        "${snapshot.locked}:${snapshot.running}:${snapshot.packageStatus.name}:${snapshot.label}"
 
+/** 只读已发布的 [ArchivedApp.runtime]、存档表和本地配置，不发 IPC，主线程可调用。 */
 internal fun captureAppCellSnapshot(item: ArchivedApp): AppCellSnapshot {
     val packageName = GroupMembershipResolver.packageNameOf(item)
     val archives = item.archives
@@ -101,7 +102,7 @@ internal fun captureAppCellSnapshot(item: ArchivedApp): AppCellSnapshot {
     val count = archives.size
     val lockName = if (item.hasAppInfo()) item.appInfo.packageName else packageName
     val packageStatus = if (item.hasAppInfo()) {
-        AppStatusHelper.getPackageStatus(item)
+        AppStatusHelper.packageStatusOf(item)
     } else {
         PackageStatus.NOT_INSTALLED
     }
@@ -113,7 +114,7 @@ internal fun captureAppCellSnapshot(item: ArchivedApp): AppCellSnapshot {
         latestName = latest?.name.orEmpty(),
         makeTime = latest?.metaInfo?.makeTime ?: 0L,
         locked = item.group.config.isLocked(lockName),
-        running = item.isRunning,
+        running = item.runtime.running,
         packageStatus = packageStatus,
         label = if (item.hasAppInfo()) item.appInfo.label else packageName,
     )

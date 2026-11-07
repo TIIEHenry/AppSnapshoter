@@ -491,6 +491,7 @@
     <string name="archive_name_placeholder">Archive name</string>
     <string name="error_unknown">Unknown error</string>
     <string name="archive_validation_failed">Archive is incomplete or failed verification: %1$s</string>
+    <string name="archive_legacy_apk_mismatch">The older APK of this version does not match the content recorded in this snapshot; not installed</string>
     <string name="archive_stop_failed">Could not stop %1$s. Restore cancelled.</string>
     <string name="snapshot_metadata_failed">Could not save snapshot metadata</string>
     <string name="snapshot_payload_failed">Snapshot data failed verification</string>

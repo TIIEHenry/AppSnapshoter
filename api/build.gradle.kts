@@ -24,11 +24,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
-
-    testOptions {
-        // IServiceClient logs through android.util.Log.
-        unitTests.isReturnDefaultValues = true
-    }
 }
 
 kotlin {

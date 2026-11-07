@@ -21,6 +21,9 @@ import tiiehenry.android.snapshot.provider.root.RootCommand
 import tiiehenry.android.snapshot.provider.root.SecurityContexts
 import tiiehenry.android.snapshot.provider.root.ShellArgs
 import tiiehenry.android.snapshot.provider.service.bean.StatFsResult
+import tiiehenry.android.snapshot.fs.CompressErrorCode
+import tiiehenry.android.snapshot.fs.TarExtractResult
+import tiiehenry.android.snapshot.provider.filesystem.TAR_PARENT_ENV
 import tiiehenry.android.snapshot.provider.filesystem.resolveExtractedTarCli
 import tiiehenry.android.snapshot.provider.filesystem.tarCliCommand
 import java.io.File
@@ -40,6 +43,7 @@ internal class FileSystemHandler(private val context: Context) {
     private val linkSafe = LinkSafeFiles(AndroidLinkOps())
     private val tarIoPaths by lazy { TarIoPaths(context.cacheDir, ::lstatKind) }
     private val extractTargets = RootExtractTargets()
+    private val archiveSources = RootArchiveSources()
 
     // ==================== 通用工具方法 ====================
 
@@ -122,6 +126,7 @@ internal class FileSystemHandler(private val context: Context) {
         try {
             TarArgvValidator.require(argv)
             TarArgvValidator.extractTarget(argv)?.let(extractTargets::require)
+            TarArgvValidator.createMembers(argv).forEach(archiveSources::require)
             tarIoPaths.requireOutput(stdOut)
             tarIoPaths.requireOutput(stdErr)
             if (!pipeFile.isNullOrEmpty()) tarIoPaths.requireInput(pipeFile)
@@ -141,6 +146,7 @@ internal class FileSystemHandler(private val context: Context) {
                 .redirectInput(tarInputRedirect(pipeFile))
                 .redirectOutput(ProcessBuilder.Redirect.to(File(stdOut)))
                 .redirectError(ProcessBuilder.Redirect.to(File(stdErr)))
+                .also { it.environment()[TAR_PARENT_ENV] = Os.getpid().toString() }
                 .start()
             closeAnchor(outAnchor)
             closeAnchor(errAnchor)
@@ -368,19 +374,18 @@ internal class FileSystemHandler(private val context: Context) {
         if (resolveTarCli() == null) return false
         return extractTarCommand(targetDir) { stdout, stderr, arguments ->
             TarJNI.callCli(tarFile, stdout, stderr, arguments)
-        }
+        }.isOk
     }
 
-    fun extractTarFromFd(input: ParcelFileDescriptor, targetDir: String): Boolean = runCatching {
+    fun extractTarFromFd(input: ParcelFileDescriptor, targetDir: String): TarExtractResult = try {
         if (resolveTarCli() == null) {
             input.close()
-            return@runCatching false
-        }
-        input.use { descriptor ->
-            val success = extractTarCommand(targetDir) { stdout, stderr, arguments ->
+            TarExtractResult(CompressErrorCode.ERR_TAR_FAILED, "tar could not run: libtar-cli.so is not an extracted executable")
+        } else input.use { descriptor ->
+            val result = extractTarCommand(targetDir) { stdout, stderr, arguments ->
                 TarJNI.callCliWithInputFd(descriptor.fd, stdout, stderr, arguments)
             }
-            if (success) {
+            if (result.isOk) {
                 // tar stops at the end marker, which may precede the last tar
                 // padding bytes. Drain to EOF so the zstd producer can finish
                 // and validate its frame checksum without racing a closed reader.
@@ -390,16 +395,17 @@ internal class FileSystemHandler(private val context: Context) {
                     descriptor.checkError()
                 }
             }
-            success
+            result
         }
-    }.onFailure {
-        LogHelper.e("FileSystemHandler", "extractTarFromFd", "Failed tar stream: ${it.message}")
-    }.getOrDefault(false)
+    } catch (e: Exception) {
+        LogHelper.e("FileSystemHandler", "extractTarFromFd", "Failed tar stream: ${e.message}")
+        TarExtractResult(CompressErrorCode.ERR_IO, "tar stream failed: ${e.message ?: e.javaClass.simpleName}")
+    }
 
     private fun extractTarCommand(
         targetDir: String,
         execute: (String, String, Array<String>) -> Int
-    ): Boolean = runCatching {
+    ): TarExtractResult = try {
         val target = File(targetDir)
         extractTargets.require(targetDir)
         check(target.isDirectory || target.mkdirs()) { "Cannot create extraction directory: $targetDir" }
@@ -409,17 +415,47 @@ internal class FileSystemHandler(private val context: Context) {
         try {
             val arguments = extractTarArgv(targetDir)
             val exitCode = execute(stdout.absolutePath, stderr.absolutePath, arguments)
+            val stderrText = if (exitCode != 0) runCatching { stderr.readText() }.getOrDefault("") else ""
             if (exitCode != 0) {
-                LogHelper.e("FileSystemHandler", "extractTar", "tar exit $exitCode: ${stderr.readText()}")
+                LogHelper.e("FileSystemHandler", "extractTar", "tar exit $exitCode: $stderrText")
             }
-            exitCode == 0
+            tarExtractResult(exitCode, stderrText)
         } finally {
             stdout.delete()
             stderr.delete()
         }
-    }.onFailure {
-        LogHelper.e("FileSystemHandler", "extractTar", "Failed to extract tar: ${it.message}")
-    }.getOrDefault(false)
+    } catch (e: IllegalArgumentException) {
+        LogHelper.e("FileSystemHandler", "extractTar", "Rejected: ${e.message}")
+        extractRejected(e.message)
+    } catch (e: Exception) {
+        LogHelper.e("FileSystemHandler", "extractTar", "Failed to extract tar: ${e.message}")
+        TarExtractResult(CompressErrorCode.ERR_IO, "Failed to extract tar: ${e.message ?: e.javaClass.simpleName}")
+    }
+
+    /** Rename for publishing extracted output; both paths must stay in the extraction domain. */
+    fun moveExtracted(source: String, target: String): Boolean = try {
+        extractTargets.requireEntry(source)
+        extractTargets.requireEntry(target)
+        when {
+            lstatKind(source) == TarIoKind.MISSING -> {
+                LogHelper.e("FileSystemHandler", "moveExtracted", "Source path does not exist: $source")
+                false
+            }
+            lstatKind(target) != TarIoKind.MISSING -> {
+                LogHelper.e("FileSystemHandler", "moveExtracted", "Target path already exists: $target")
+                false
+            }
+            else -> {
+                File(target).parentFile?.mkdirs()
+                extractTargets.requireEntry(target)
+                Os.rename(source, target)
+                true
+            }
+        }
+    } catch (e: Exception) {
+        LogHelper.e("FileSystemHandler", "moveExtracted", "Refused or failed to move $source to $target: ${e.message}")
+        false
+    }
 }
 
 internal fun extractTarArgv(targetDir: String): Array<String> =

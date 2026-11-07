@@ -13,9 +13,3 @@
 # ========================
 -keep class tiiehenry.android.snapshot.app.UserInfoHide { *; }
 -keep class tiiehenry.android.snapshot.app.AppPermission { *; }
-
-# ========================
-# IServiceClient — base class for root service binding,
-# field accessed cross-module from provider
-# ========================
--keep class tiiehenry.android.snapshot.app.IServiceClient { *; }

@@ -64,8 +64,14 @@
 
 - 判断函数放在 `provider/.../filesystem/ExtraItemTargets.kt`，不在 `app`，因为 Root 进程的解压入口也要用它；`app` 依赖 `provider`。`check(path, userId, packageName, archiveDir)` 返回 `null` 或拒绝原因。和上文的差别：路径里有 `.` 或 `..` 分量直接拒绝，不先 `normalize`，因为内核先跟随符号链接再处理 `..`，按字面折叠可能放行另一个文件；共享存储在 `/data/media` 上大小写不敏感，`Android` 容器、包名和存档目录祖先都按大小写不敏感比较。`/sdcard` 按分组用户归一，`/storage/self/primary` 与 `/data/data` 只在 u=0 时有效。
 - 三处接入：`RestorePreflight.prepare` 新增 `targetUserId`（`ArchiveRestorer` 传目标应用的用户，其余调用默认用 meta 的用户），对选中的额外项目判断，越界抛带 `extraItemName` 的 `ArchiveValidationException`，在 md5 校验之前；`prepareExtraItemCompression` 新增 `requireAllowedPath`，`ArchiveMaker` 把越界转成带文案的 `ArchiveFailedException`；`ExtraItemEditBottomSheet` 在打开已有项、从选择器选回路径和 `confirmEdit` 三个时刻判断，`confirmEdit` 越界不保存。恢复进度的额外项目行显示 `名称（额外）→ 路径`。
-- Root 侧（上文「拒绝的方案」最后一条的后续）：Root 不知道分组用户和被恢复的包，所以用 `checkExtractionTarget` 取并集：任一用户的共享存储（不含根与四个容器本身）或 `/data/user/{u}/<x>/…`、`/data/user_de/{u}/<x>/…`；数据项解压用的同级临时目录 `/data/user/{u}/.{pkg}.extract-…` 也落在这里。`TarArgvValidator` 要求解包形状必须带 `-C` 且目录在并集内；`FileSystemHandler` 的 `extractTar`、`extractTarFromFd` 与 `callTarCli` 的解包形状再经 `RootExtractTargets`，原路径和 `canonicalPath` 都要通过，建目录前后各判断一次。这一层挡得住 `/data/system`、`/data/adb`、`/data/local/tmp`，挡不住写进别的包的私有目录；解压后的 `move` 也不在校验之内。
+- Root 侧（上文「拒绝的方案」最后一条的后续）：Root 不知道分组用户和被恢复的包，所以用 `checkExtractionTarget` 取并集：任一用户的共享存储（不含根与四个容器本身）或 `/data/user/{u}/<x>/…`、`/data/user_de/{u}/<x>/…`；数据项解压用的同级临时目录 `/data/user/{u}/.{pkg}.extract-…` 也落在这里。`TarArgvValidator` 要求解包形状必须带 `-C` 且目录在并集内；`FileSystemHandler` 的 `extractTar`、`extractTarFromFd` 与 `callTarCli` 的解包形状再经 `RootExtractTargets`，原路径和 `canonicalPath` 都要通过，建目录前后各判断一次。这一层挡得住 `/data/system`、`/data/adb`、`/data/local/tmp`，挡不住写进别的包的私有目录；解压后的 `move` 也不在校验之内（已由下一条实施记录补上）。
 - 测试：`ExtraItemTargetsTest`、`RootExtractTargetsTest`、`TarArgvValidatorTest`（解包形状）、`RestorePreflightTest`、`ExtraItemSnapshotGateTest`、`FilePickerPathsTest`。真机三项未做。
+
+实施记录（agent:tar-fixer，2026-11-07）：上一条记录留下的两个缺口补上，规则仍是同一个并集。
+
+- 解压后的改名：`IFileSystem.moveExtracted` 转到 Root 侧 `FileSystemHandler.moveExtracted`，源和目标都经 `RootExtractTargets.requireEntry`，原路径和「父目录解析符号链接、末端保持原样」的路径都要过 `checkExtractionTarget`，因为 `rename` 不跟随末端符号链接；建目标父目录之后再判断一次。两个解压器的 `publishExtractedDirectory` 与额外项目单文件恢复的 `replaceRestoredFile` 改用它（AS-06.8）。其他调用方的 `IFileSystem.move`（提交快照、清单改名、实例槽位）不变。
+- 打包入口：`callTarCli` 的打包形状按 `TarArgvValidator.createMembers` 得到每个成员的绝对路径，经 `RootArchiveSources` 判断，范围是这个并集加已安装 APK（AS-06.7）。现网打包源只有 `ArchiveMaker` 的三类：数据项目录（`/data/user`、`/data/user_de`、`/data/media/{u}/Android/data|obb|media` 下的包目录）、额外项目（已过按包的 `check`，是并集的子集）、已安装 APK（`/data/app/…/*.apk`，系统应用在 `/system`、`/product` 等分区下）；快照存放根不是任何打包或改名的源。
+- 测试：`RootArchiveSourcesTest`、`RootExtractTargetsTest`（改名部分）。真机未做：系统应用、二级用户、外置存储上的应用各存档和恢复一次，确认不误拒。
 
 ## 现行入口
 

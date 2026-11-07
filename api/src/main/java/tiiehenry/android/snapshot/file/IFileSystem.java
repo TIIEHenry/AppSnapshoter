@@ -4,6 +4,8 @@ import android.os.ParcelFileDescriptor;
 
 import java.util.List;
 
+import tiiehenry.android.snapshot.fs.TarExtractResult;
+
 public interface IFileSystem {
     /**
      * @param path
@@ -90,13 +92,22 @@ public interface IFileSystem {
 
     boolean extractTar(String tarFifo, String targetDir);
 
-    /** Extract a tar stream from an already-open descriptor; the caller retains its copy. */
-    boolean extractTarFromFd(ParcelFileDescriptor input, String targetDir);
+    /**
+     * Extract a tar stream from an already-open descriptor; the caller retains its copy.
+     * The root side refuses a target outside the extraction domain with ERR_ARGV_REJECTED.
+     */
+    TarExtractResult extractTarFromFd(ParcelFileDescriptor input, String targetDir);
 
     boolean cleanDir(String path);
 
     // 移动/重命名操作
     boolean move(String sourcePath, String targetPath);
+
+    /**
+     * {@link #move} for publishing extracted output: the root side refuses unless both paths,
+     * as given and with their parent directories' symlinks resolved, lie in the extraction domain.
+     */
+    boolean moveExtracted(String sourcePath, String targetPath);
 
     // 递归复制
     boolean copyRecursively(String source, String target, boolean overwrite);

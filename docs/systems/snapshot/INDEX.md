@@ -94,7 +94,7 @@ sequenceDiagram
 - 没有 `apkDigest` 的旧清单恢复时只找 `{size}`。新代码不复用、不覆盖这个名字。摘要算不出时，勾了 APK 的快照失败；不勾 APK 的快照清单不写 `apkDigest`，退回引用 `{size}`。
 - 删除存档后，回收前重新列出包目录并读取全部清单（含 pending）；任一清单缺失、读不到或解析失败都保留 APK。包目录用 `IFileSystem.listDirOrNull` 列出，返回 null（列目录失败）时保留；刚列出的条目读成不存在也算读不到。没有 `apkDigest` 的清单在回收时同时算作引用同版本的 `{size}` 和所有 `{size}-*`。清空全部存档时 `apks/` 最后删，且只在其他目录全部删除成功、重新列出的包目录仍含 `apks` 并只剩保留项时才删。
 
-**多设备共享目录要一起升级**：共享目录（如 Syncthing）的所有设备要同时升级到带 `apkDigest` 的版本。旧版本锁定或改名新快照时会整份重写 `meta-info.json`，抹掉 `apkDigest`、`ssaidState`、`permissionsState`；旧版本恢复新快照时只认 `{size}`，可能预检失败或装上内容不同的 APK。升级后、第一次勾 APK 的快照之前，仅数据快照找不到 `{size}-{摘要}`，应用卸载后不能独立重装（见 [r10-2、r10-4](../../../dev/reviews/2026-11-06-architecture/r10-fix-archive.md)）。
+**多设备共享目录要一起升级**：共享目录（如 Syncthing）的所有设备要同时升级到带 `apkDigest` 的版本。旧版本锁定或改名新快照时会整份重写 `meta-info.json`，抹掉 `apkDigest`、`ssaidState`、`permissionsState`；旧版本恢复新快照时只认 `{size}`，可能预检失败或装上内容不同的 APK。升级后、第一次勾 APK 的快照之前，仅数据快照找不到 `{size}-{摘要}`；应用卸载后恢复时退回同版本的旧包 `{size}`，解压后内容摘要与清单相同才安装（AS-02.4），旧包内容不同或已被回收时仍不能独立重装（见 [r10-2、r10-4](../../../dev/reviews/2026-11-06-architecture/r10-fix-archive.md)）。
 
 从带 `formatVersion` 的版本起（AS-29），锁定切换只改清单里的 `locked`，其余字段原样保留；清单的 `formatVersion` 高于本机版本时，本机只读不写，锁定会提示升级。所以之后的版本再往清单里加字段，落后一个版本的设备不会再抹掉它们，但它锁不了新格式的快照。比这个版本更早的设备不认识 `formatVersion`，仍会整份重写，上面「一起升级」的要求不变。规则和取舍见 [快照清单的格式版本与原子更新](../../decisions/snapshot-manifest-format-version.md)。
 

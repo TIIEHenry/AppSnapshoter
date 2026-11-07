@@ -187,7 +187,7 @@ onRefresh(group)
 | 因素 | 说明 |
 |------|------|
 | `isAutoSnapshot` 过滤 | `GroupBatchArchiver` 仅归档 `actionConfig.isAutoSnapshot == true` 的应用；默认 `true` |
-| `AppStatusHelper.isAppInstalled` | 依赖 `ArchivedApp.appInfo.userId`；`loadApps` 使用分组 `userId`，正常场景正确 |
+| `AppStatusHelper.resolveRuntime`（原 `isAppInstalled`） | 依赖 `ArchivedApp.appInfo.userId`；`loadApps` 使用分组 `userId`，正常场景正确 |
 | `loadApps` 包名过滤 | 跳过不以 `.` 开头的目录名 |
 | 图标 `userId` | `addAppsToGroup` 保存图标时 `userId = 0`（见 [多用户适配](multi-user-adaptation.md)），不影响应用列表 |
 
