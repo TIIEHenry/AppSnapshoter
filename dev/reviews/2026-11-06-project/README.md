@@ -136,3 +136,46 @@
 - 需求 AS-34；测试 `InstallStateTest`（3 个用例）、`MetadataReadsPropagateTest` 新增 `isInstalled` 的源码扫描。真机待复验：`kill -9` 掉 `:root:0` 后回到存档页，格子显示灰色问号而不是红色感叹号，单击提示无法确认、不恢复，几秒内自动恢复成绿色勾号和系统名称；点分组刷新也能恢复。
 
 **落地：长按菜单被裁（agent:device-defect-fixer，2026-11-07）**：原因是 `PopupWindow` 的高度为 `WRAP_CONTENT` 时 `showAsDropDown` 不知道菜单多高，不会向上翻；布局里给 `RecyclerView` 写的 `android:maxHeight` 也不生效。`ArchiveItemPopupMenu` 现在在显示前按锚点在可见区域里的上下空间测量内容高度，交给纯函数 `placePopup`：下方放得下就向下，否则朝空间较大的一侧；那一侧也放不下时给快照列表设固定高度（不低于 56dp），列表在菜单里滚动。向上时给 `showAsDropDown` 传负的 `yoff` 并设定菜单高度；快照列表异步重载完再 `reposition`（`PopupWindow.update`）。需求 AS-35；测试 `PopupPlacementTest`（4 个用例）。真机待复验：`dvgroup` 在列表末尾时长按，菜单向上弹出，最早的快照能点到；快照很多时列表可滚动。
+
+### 第二轮（d1318b1）
+
+（作者：agent:device-verifier，2026-11-07）
+
+被测构建是提交 `d1318b1` 的调试包，签名和 versionCode（6）与已装版本一致，用 `adb install -r` 覆盖安装；安装前把本应用私有数据分 CE、DE 两包备份到 `/tmp/verify-apk/r2/`，MMKV 哈希在安装前后一致。测试应用这次装了两个版本：v1（8 KB），以及带 150 MB 资源的 v2（用来测 APK 摘要缓存）；内部数据含大文件（50 MB 到 1200 MB），`cache` 和 DE 侧都放了文件。每个大步骤前都检查了 logcat，15:08 以后没有出现真实触摸事件（非 `deviceId=-1`）。
+
+| 项 | 结果 | 依据 |
+|---|---|---|
+| 杀 Root 后锁定、解锁 | 通过 | 每次操作前都 `kill -9` 掉 `:root:0`，都没有崩溃；清单仍含 `apkDigest`、`ssaidState`、`permissionsState` 和 `formatVersion: 1`，目录里没有 `.tmp`、`.bak` |
+| 杀 Root 后时间线删除 | 通过，有新缺陷 | 删除没有崩溃，共享 APK 也正确回收；但删错了快照，见缺陷 2 |
+| 杀 Root 后时间线导出两次到同一目录（AS-12） | 通过，有疑似缺陷 | 两次都成功，第二次覆盖了改坏的 `data.json`，载荷 md5 与原快照一致；导出内容没有 `apks/`，见缺陷 7 |
+| 恢复中强制取消（AS-07） | 部分通过 | 改写阶段强制取消后立即结束，结果为失败，详情写「已替换：data；未替换：user, user_de」，与磁盘一致，之后再次恢复成功；预检阶段取消约 2.9 秒才停（缺陷 6）；恢复中切深色模式两次里崩溃一次（缺陷 4） |
+| 额外项目允许域（AS-06） | 通过 | 配置页 `/data/system` 不能保存，提示「不在允许范围」；把清单里的目标改成 `/data/local/tmp/as06` 后恢复，失败并提示，路径没有被创建，应用数据不变；共享存储上的正常额外项目能恢复 |
+| 包名一致性（AS-08） | AS-08.1 通过 | 日志 `Archive 20261107_170000_002 package=com.example.verify.other differs from directory …, skipped`，菜单里没有这份快照；被跳过后界面上选不到它，AS-08.2 无法从界面触发 |
+| MCP（AS-21） | 通过 | 开启后显示「正在监听 127.0.0.1:47331」；`adb forward` 后建空连接保持 15 秒再断开，应用进程不变，没有崩溃日志。关闭后令牌哈希已变，清理时按备份还原了 `external_instance_access` 两个 MMKV 文件 |
+| SSAID（r02-1、AS-03） | 部分通过，有新缺陷 | 测试应用不跑代码，所以在快照副本的清单里填了 `ssaid`。恢复后 `settings_ssaid.xml` 的 mtime 在恢复完成前就更新了，`ssaid_handler` 线程只有 1 个；但写出的文件属主和权限不对，见缺陷 5 |
+| AS-33 cache 属组 | 通过 | 原地恢复和卸载后恢复（新 uid 10384）后，CE、DE 的 `cache`、`code_cache` 都是 `uid:20000+appId`，带 setgid，缓存文件属组也对；连故意改坏的属组也被修正 |
+| AS-34 安装状态未知 | 部分通过 | 断开期间重绑格子会显示灰色问号；单击时等到 Root 重连查到已安装，就去启动应用；Root 持续 25 秒连不上时，提示「Root 服务未连接，无法确认应用是否已安装，未执行恢复」；短暂断开后 1 秒内自动变回绿勾。点分组刷新能否恢复没能单独验证：那次 Root 卡在缺陷 1 里 |
+| AS-35 长按菜单向上 | 通过 | `dvgroup` 在屏幕底部时长按，菜单向上弹出，五份快照都能点到 |
+| 锁定后清单字段 | 通过 | 同第一行 |
+| APK 摘要缓存 | 通过 | 150 MB APK 首次快照的 md5 用了 458 ms；之后的快照从读缓存到开始压缩只隔 6 ms。第二次快照仍有一次约 465 ms 的 md5，那是复用已有 APK 载荷前的校验（`payloadReusable`） |
+| 快照中强制取消（AS-25） | 部分通过 | 批量存档在压缩阶段强制取消，约 0.2 秒结束（`stopTar` 在 41 ms 内），没有残留 `libtar-cli.so` 和 `.snapshot-*.pending`；压缩完成后正在算 md5 时取消，约 3 秒才停（缺陷 6）；取消后提示仍是「全部归档完成」（缺陷 8） |
+| 压缩中杀 Root | 通过 | 任务报 `ArchiveFailedException` 并结束，测试应用已解除挂起，没有残留 tar 进程和 `.pending`，进度框可以关闭，Root 自动重启 |
+| AS-36 只经安装状态查询重绑 | 通过 | 杀 Root 后只切 Tab，日志一次 `bindService start`、`doBind`，一次 `onServiceConnected` |
+| 保留策略、时间线删除回收共享 APK | 通过 | 时间线删掉最后一份引用 `apks/2` 的快照后，`apks/2` 被删；保留策略删掉 v1 快照后，`apks/1` 被删（这次保留策略是在缺陷 3 的串组下跑的） |
+| 冷启动不在主线程等 `getShell` | 通过 | `SnapShotApp: isRoot true` 打在 tid 26243、26285，主线程是 19351；`am start -W` TotalTime 775 ms |
+| 卸载测试应用后应用页进度条 | 通过 | 卸载后约 2 秒内进度条消失，列表正常 |
+| 首次拒绝 root | 未做 | 要改 KernelSU 授权，会影响用户 |
+
+发现的缺陷（未建编号，交给汇总的人分配）：
+
+1. **Root 进程在启动握手阶段被杀后，应用再也不会重连。** libsu 刚拉起 `:root:0`、还没回连时把它杀掉一次，之后 `doBind` 不再拉起新进程，每 15 秒报 `Service not connected after timeout`，后来连 `doBind` 都不再调用；点分组刷新也没用，只能强停应用。复现：杀掉 `:root:0`，轮询到新进程出现立即 `kill -9` 一次，然后切 Tab 触发查询。界面一直显示问号，单击只提示不恢复，所以不会误操作数据。
+2. **时间线批量删除按内存里的旧锁状态判断，删掉了磁盘上已锁定的快照。** 在存档页长按菜单里把 A 锁上、B 解锁，再去时间线批量删除：A（磁盘上 `locked:true`）被删，B（`locked:false`）被当成锁定跳过。`deleteEntryArchives` 只看 `metaInfo.isLocked`，锁定切换只改了菜单那一份 `ArchiveItem`，时间线用的是 `groupList` 里另一份旧对象，`ArchiveManager.deleteArchive` 也不重读清单。
+3. **长按菜单的「快照」用错分组（偶发）。** 15:55:49 日志 `createSnapshot … dir=…/AppSnapshotVerify/group/… group=deb8110`：目录是 dvgroup 的，分组却是用户的 `snaptest`，于是按 `snaptest` 的保留策略（最多 1 个版本）删掉了 dvgroup 里的 v1 快照 `123046_242`。用户目录经全量 `stat` 对比没有变化。重启应用后按同样的步骤（时间线删除、杀 Root 切 Tab、导出后回存档页）试了三次都没复现。`ViewHolder.group` 每次执行时读 `adapter.group`，外层卡片复用时会改指向，怀疑和这个有关。
+4. **恢复进行中切深色模式，偶发崩溃。** 栈为 `IllegalArgumentException: You cannot start a load for a destroyed activity`，在 `GroupItemAdapter.loadAppIcon(GroupItemAdapter.kt:165)` 处 `Glide.with`。恢复因此中断：`data` 已替换，`user`、`user_de` 没恢复。中断后 `/data/user/0/.tiiehenry.snapshot.verify.dummy.extract-<uuid>`（324 MB）留在系统数据目录里，重启应用和再次恢复都不会清理。两次里出现一次；没崩的那次恢复做完了，但 Activity 重建后批量进度框和结果框都没了。单纯切深色模式不崩。
+5. **SSAID 写回后 `settings_ssaid.xml` 变成 `root:root 0644`。** 同目录系统写的文件都是 `1000:1000 0600`。另外 `<settings version>` 从系统原来的 `-1` 变成 `121`，`tag="null"` 被去掉；其余 76 条内容不变。这样 SSAID 和派生用的 `userkey` 对能读这个 SELinux 类型的进程都可读，`system_server` 也不能原地改写它。复现：恢复一份 `ssaidState: saved` 的快照，然后 `ls -lnZ /data/system/users/0/settings_ssaid.xml`。验收后已用备份把原文件逐字节还原（`0600 1000:1000`）。
+6. **整文件 md5 不响应取消。** 恢复预检时取消，当前的 md5（1.2 GB 约 3.8 秒）做完后还会开始下一次 md5，约 2.9 秒才停；快照压缩完成后对载荷算 md5 时取消，也要约 3 秒。
+7. **时间线导出不复制共享 APK。** 导出目录里只有快照目录，没有 `apks/`；清单里有 `apk.json`，导出的快照拿到别处会缺 APK 描述项。
+8. **批量存档取消后提示「全部归档完成」。** 结果框标题是「已完成」，提示是「全部归档完成」（成功 0、失败 0），而批量恢复取消后显示的是「已中止」。
+9. **删除分组（仅删配置）后，分组 MMKV 文件残留。** `files/mmkv/specialCharacter/<md5("group:<id>")>` 和 `.crc` 还在，里面有 rootPath 和恢复记录。
+
+清理：dvgroup 在应用里用「仅删除组」删除（弹窗写的是 `dvgroup[aa7746d]`）；测试应用已卸载；`/sdcard/AppSnapshotVerify`、`Android/snapshot/app_configs/tiiehenry.snapshot.verify.dummy@0`、解压暂存目录、`/data/local/tmp/dv-*` 都已删除；应用停止时按备份还原了 `external_instance_access` 两个 MMKV 文件，并删除了 dvgroup 的 MMKV 文件；`settings_ssaid.xml` 已还原；深色模式回到原来的 `no`。核对：`AsyncStudio` 下全部文件的路径、大小和 mtime 与测试前一致；`snaptest` 的 JSON 和 MMKV 哈希不变；`app_configs` 只有目录 mtime 变化；Alook 快照 `20261107_123403_428` 保留未动。调试版 AppSnapShotor 保留安装，重启后正常连上 Root。
