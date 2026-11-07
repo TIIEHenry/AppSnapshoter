@@ -79,7 +79,6 @@ dependencies {
 
     // Provider implementations
     implementation(project(":provider"))
-    implementation(project(":hiddenapi"))
 
     // AndroidX
     implementation(libs.androidx.core.ktx)

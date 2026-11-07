@@ -9,8 +9,15 @@ import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.make.ArchiveMaker
-import tiiehenry.android.app.snapshot.archive.make.StagedSharedApk
-import tiiehenry.android.app.snapshot.archive.make.commitSnapshot
+import tiiehenry.android.app.snapshot.archive.make.SnapshotWarning
+import tiiehenry.android.app.snapshot.archive.make.SnapshotCommitException
+import tiiehenry.android.app.snapshot.archive.make.SnapshotCommitOutcome
+import tiiehenry.android.app.snapshot.archive.make.SnapshotCommitter
+import tiiehenry.android.app.snapshot.archive.make.SnapshotPrepareException
+import tiiehenry.android.app.snapshot.archive.make.SnapshotPublishTarget
+import tiiehenry.android.app.snapshot.archive.make.snapshotWarnings
+import tiiehenry.android.app.snapshot.archive.make.snapshotWarningsText
+import tiiehenry.android.app.snapshot.archive.make.withWarningLines
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
 import tiiehenry.android.app.snapshot.archive.restore.ArchiveRestorer
 import tiiehenry.android.app.snapshot.archive.restore.RestorePreflight
@@ -25,7 +32,6 @@ import tiiehenry.android.app.snapshot.repository.AppDataRepository
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
 import tiiehenry.android.app.snapshot.utils.releaseSuspensionThenEndOp
 import tiiehenry.android.snapshot.file.ICompressCallback
-import tiiehenry.android.snapshot.fs.CompressState
 import tiiehenry.android.snapshot.fs.IFileType
 import tiiehenry.android.snapshot.task.ITaskHandler
 import java.nio.file.Paths
@@ -51,24 +57,32 @@ class InstanceStore(
 
     fun list() = catalog.list()
 
-    suspend fun create(name: String, account: String, note: String, externalId: String = ""): String = guarded {
+    suspend fun create(
+        name: String,
+        account: String,
+        note: String,
+        externalId: String = "",
+    ): InstanceBackupResult = guarded {
         val info = requireInfo(name, account, note, exceptId = null, externalId = externalId)
-        backup(existing = null, info = info)
-        context.getString(R.string.instance_created, info.name)
+        val warnings = backup(existing = null, info = info)
+        backupResult(context.getString(R.string.instance_created, info.name), warnings)
     }
 
     /**
      * @param expectedExternalId 非空时要求实例仍绑定在该调用方名下。检查放在
      * packageOpGuard 内，避免校验后被另一个调用方重新绑定。
      */
-    suspend fun update(id: String, expectedExternalId: String? = null): String = guarded {
+    suspend fun update(id: String, expectedExternalId: String? = null): InstanceBackupResult = guarded {
         val current = requireOwned(id, expectedExternalId)
-        backup(
+        val warnings = backup(
             existing = current,
             info = InstanceInfo(current.name, current.account, current.note, current.externalId),
         )
-        context.getString(R.string.instance_updated, current.name)
+        backupResult(context.getString(R.string.instance_updated, current.name), warnings)
     }
+
+    private fun backupResult(message: String, warnings: List<SnapshotWarning>) =
+        InstanceBackupResult(withWarningLines(message, snapshotWarningsText(context, warnings)), warnings)
 
     /** 只改名称、账号、备注；绑定以锁内读到的为准，只经 [bind] / [unbind] 改写。 */
     suspend fun edit(
@@ -168,7 +182,8 @@ class InstanceStore(
         context.getString(R.string.instance_deleted)
     }
 
-    private suspend fun backup(existing: AppInstance?, info: InstanceInfo): AppInstance {
+    /** 返回待提交清单里记下的读取告警（SSAID、权限）。 */
+    private suspend fun backup(existing: AppInstance?, info: InstanceInfo): List<SnapshotWarning> {
         requireInstalled()
         AppStatusHelper.preparePackageForSnapshot(packageName, userId)
         status(context.getString(R.string.instance_progress_save))
@@ -187,17 +202,12 @@ class InstanceStore(
         if (fs.exists(committingDir) && !fs.delete(committingDir)) {
             throw InstanceException(context.getString(R.string.instance_save_failed))
         }
-        var pendingDir: String? = null
-        var stagedApk: StagedSharedApk? = null
-        var ownsCommittingDir = false
-        var published = false
-        var failure: Throwable? = null
-        try {
-            val relative = InstancePaths.ROOT_DIR + "/" + id + InstancePaths.COMMITTING_SUFFIX
-            val failed = AtomicBoolean(false)
-            val error = AtomicReference<String?>(null)
-            val appConfig = AppConfigManager.getInstance().getConfig(packageName, userId)
-            val tasks = ArchiveMaker.makeSnapshot(
+        val relative = InstancePaths.ROOT_DIR + "/" + id + InstancePaths.COMMITTING_SUFFIX
+        val failed = AtomicBoolean(false)
+        val error = AtomicReference<String?>(null)
+        val appConfig = AppConfigManager.getInstance().getConfig(packageName, userId)
+        val tasks = try {
+            ArchiveMaker.makeSnapshot(
                 fs,
                 appManager,
                 archivedApp,
@@ -206,112 +216,58 @@ class InstanceStore(
                 archivedApp.group.config,
                 appConfig,
                 archiveName = relative,
-            ) ?: throw InstanceException(context.getString(R.string.instance_save_failed))
-            pendingDir = tasks.dir
-            stagedApk = tasks.stagedApk
-            if (tasks.finalDir != committingDir) {
-                throw InstanceException(context.getString(R.string.instance_save_failed))
-            }
-            val meta = runTasks(tasks.tasks, failed, error)
-            commitSnapshot(
-                writeMetadata = {
-                    meta.start()
-                    if (failed.get() || meta.state() != CompressState.COMPRESS_STATE_COMPLETE) {
-                        throw InstanceException(error.get() ?: context.getString(R.string.instance_save_failed))
-                    }
-                    catalog.writeCommitted(tasks.dir, instance)
-                },
-                validate = {
-                    val pendingManifest = Paths.get(tasks.dir, MetaInfoHelper.PENDING_META_INFO_FILE_NAME).toString()
-                    val metadata = MetaInfoHelper.read(fs, pendingManifest)
-                        ?: throw InstanceException(context.getString(R.string.instance_save_failed))
-                    RestorePreflight.prepare(
-                        metadata, tasks.dir, archivedApp.packageDir, null,
-                        metadata.dataItems.orEmpty().contains("${CompressItems.COMPRESS_ITEM_APK}.json"),
-                        readItem = { name, dir -> MetaInfoHelper.readDataItem(fs, name, dir) },
-                        verifyFile = { data, dir ->
-                            val path = RestorePreflight.childPath(dir, data.file)
-                            fs.fileType(path) == IFileType.TYPE_FILE &&
-                                fs.length(path) == data.targetSize &&
-                                fs.md5(path).equals(data.md5, ignoreCase = true)
-                        }
-                    )
-                },
-                publish = {
+            )
+        } catch (e: SnapshotPrepareException) {
+            throw InstanceException(e.message ?: context.getString(R.string.instance_save_failed))
+        }
+        if (tasks.finalDir != committingDir) {
+            runCatching { fs.delete(tasks.dir) }
+            throw InstanceException(context.getString(R.string.instance_save_failed))
+        }
+        var ownsCommittingDir = false
+        val committer = SnapshotCommitter(
+            fs,
+            archivedApp.packageDir,
+            failed = failed::get,
+            beforeTask = { _, _, name -> withContext(Dispatchers.Main) { dialog.setCurrentItem(name) } },
+        )
+        val outcome = try {
+            // 不执行快照配置里的「备份后卸载」。那是普通存档的任务，实例备份不执行它。
+            committer.commit(
+                tasks,
+                target = SnapshotPublishTarget(
                     // The payload was staged beside the package's normal archives,
                     // so instances/ may not exist until this first publication.
-                    val instanceRoot = catalog.rootPath()
-                    if (!(fs.mkdirs(instanceRoot) || fs.fileType(instanceRoot) == IFileType.TYPE_DIR) ||
-                        !fs.move(tasks.dir, tasks.finalDir)) {
-                        throw InstanceException(context.getString(R.string.instance_save_failed))
-                    }
-                    pendingDir = null
-                    ownsCommittingDir = true
-                    val pendingManifest = Paths.get(tasks.finalDir, MetaInfoHelper.PENDING_META_INFO_FILE_NAME).toString()
-                    val manifest = Paths.get(tasks.finalDir, MetaInfoHelper.META_INFO_FILE_NAME).toString()
-                    if (!fs.move(pendingManifest, manifest) || !catalog.publishCommit(id)) {
-                        throw InstanceException(context.getString(R.string.instance_save_failed))
-                    }
-                    published = true
-                },
-                afterCommit = {},
-            )
-        } catch (e: Throwable) {
-            failure = e
-            throw e
-        } finally {
-            pendingDir?.let { pending -> runCatching { fs.delete(pending) } }
-            // Cleanup must never replace the real failure with a filesystem one.
-            // A leftover recovery directory is retried by the next guarded reconcile.
-            val reconcileResult = runCatching {
-                if (!published && ownsCommittingDir) {
+                    prepare = {
+                        val instanceRoot = catalog.rootPath()
+                        fs.mkdirs(instanceRoot) || fs.fileType(instanceRoot) == IFileType.TYPE_DIR
+                    },
+                    onMoved = { ownsCommittingDir = true },
+                    afterManifest = { catalog.publishCommit(id) },
+                    deleteMovedOnFailure = false,
+                ),
+                afterMetadata = { catalog.writeCommitted(tasks.dir, instance) },
+                // Cleanup must never replace the real failure with a filesystem one.
+                // A leftover recovery directory is retried by the next guarded reconcile.
+                beforeApkDiscard = {
                     // The caller is told this backup failed, so neither this reconcile
                     // nor a later one may publish it. A new id has no older copy to keep.
-                    if (!catalog.discardCommit(id)) return@runCatching ReconcileResult.Failed
-                    if (existing == null) catalog.deleteSlot(id)
-                }
-                if (published || ownsCommittingDir || fs.exists(catalog.previousPath(id))) {
-                    catalog.reconcileDetailed(id)
-                } else {
-                    ReconcileResult.Done
-                }
-            }.getOrDefault(ReconcileResult.Failed)
-            if (!published) {
-                ArchiveManager.discardUnpublishedSharedApk(fs, archivedApp.packageDir, stagedApk)
-            }
-            if (failure == null && published && reconcileResult == ReconcileResult.Failed) {
-                throw InstanceException(context.getString(R.string.instance_save_failed))
-            }
-        }
-        return instance
-    }
-
-    private suspend fun runTasks(
-        tasks: LinkedHashMap<String, ITaskHandler>,
-        failed: AtomicBoolean,
-        error: AtomicReference<String?>,
-    ): ITaskHandler {
-        val pending = LinkedHashMap(tasks)
-        val meta = pending.remove("meta-info")
-            ?: throw InstanceException(context.getString(R.string.instance_save_failed))
-        // 不启动快照配置里的「备份后卸载」。那是普通存档的任务，实例备份不执行它。
-        pending.remove("uninstall-app")
-        for ((name, task) in pending) {
-            if (failed.get()) {
-                throw InstanceException(error.get() ?: context.getString(R.string.instance_save_failed))
-            }
-            withContext(Dispatchers.Main) {
-                dialog.setCurrentItem(name)
-            }
-            task.start()
-            if (failed.get() || task.state() != CompressState.COMPRESS_STATE_COMPLETE) {
-                throw InstanceException(error.get() ?: context.getString(R.string.instance_save_failed))
-            }
-        }
-        if (failed.get()) {
+                    if (!ownsCommittingDir || catalog.discardCommit(id)) {
+                        if (ownsCommittingDir && existing == null) catalog.deleteSlot(id)
+                        if (ownsCommittingDir || fs.exists(catalog.previousPath(id))) {
+                            catalog.reconcileDetailed(id)
+                        }
+                    }
+                },
+            )
+        } catch (e: SnapshotCommitException) {
             throw InstanceException(error.get() ?: context.getString(R.string.instance_save_failed))
         }
-        return meta
+        val reconcileResult = runCatching { catalog.reconcileDetailed(id) }.getOrDefault(ReconcileResult.Failed)
+        if (reconcileResult == ReconcileResult.Failed) {
+            throw InstanceException(context.getString(R.string.instance_save_failed))
+        }
+        return (outcome as SnapshotCommitOutcome.Published).warnings
     }
 
     private fun compressCallback(
@@ -337,7 +293,7 @@ class InstanceStore(
 
             override fun onDone(originSize: Long, targetSize: Long, md5: String) {}
 
-            override fun onError(msg: String?) {
+            override fun onError(code: Int, msg: String?) {
                 failed.set(true)
                 error.compareAndSet(null, msg ?: context.getString(R.string.instance_save_failed))
             }

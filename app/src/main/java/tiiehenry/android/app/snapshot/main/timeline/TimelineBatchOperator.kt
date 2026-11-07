@@ -16,6 +16,7 @@ import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.make.TaskSession
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
+import tiiehenry.android.app.snapshot.archive.manage.SharedApkReclaim
 import tiiehenry.android.app.snapshot.archive.manage.succeeded
 import tiiehenry.android.app.snapshot.archive.restore.ArchiveRestorer
 import tiiehenry.android.app.snapshot.databinding.ItemErrorAppBinding
@@ -196,14 +197,18 @@ class TimelineBatchOperator(
                     loadingDialog.setPackageName(entry.key.packageName)
                 }
 
+                val reclaim = SharedApkReclaim(archivedApp.packageDir)
                 val outcome = deleteEntryArchives(
                     archives,
                     isCancelled = { session.isCancelled },
                     isLocked = { it.metaInfo.isLocked },
                     // Batch delete already holds the global package op.
-                    delete = { ArchiveManager.deleteArchive(archivedApp, it, packageOpHeld = true).succeeded },
+                    delete = {
+                        ArchiveManager.deleteArchive(archivedApp, it, packageOpHeld = true, reclaim = reclaim).succeeded
+                    },
                     deleteFailed = { IllegalStateException(context.getString(R.string.group_delete_failed)) },
                 )
+                ArchiveManager.reclaimSharedApks(reclaim)
                 result.skippedLocked += outcome.skippedLocked
                 val failure = outcome.failure
                 if (failure != null) {

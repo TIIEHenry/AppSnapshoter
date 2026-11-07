@@ -128,6 +128,7 @@
     <!-- Group batch operations -->
     <string name="batch_operation_in_progress">A batch task is already in progress</string>
     <string name="package_operation_busy">This app is busy with another operation. Try again later.</string>
+    <string name="package_operation_busy_any">A backup, restore or archive operation is in progress. Try again later.</string>
     <string name="group_batch_menu_title">Batch actions</string>
     <string name="group_batch_menu_archive">Archive all</string>
     <string name="group_batch_menu_restore">Batch restore…</string>
@@ -230,6 +231,7 @@
     <string name="archive_locked_no_auto_cleanup">Archive locked; it will not be auto-cleaned</string>
     <string name="archive_unlocked">Archive unlocked</string>
     <string name="archive_lock_save_failed">Failed to save lock state</string>
+    <string name="archive_manifest_newer_format">This snapshot was made by a newer version of the app. Update the app to change it.</string>
     <string name="archive_advanced_restore_not_configured">Advanced restore is not configured</string>
     <string name="archive_no_restorable_data">No restorable data items</string>
     <string name="archive_select_data_to_restore">Select data to restore</string>
@@ -258,6 +260,8 @@
     <string name="group_delete_archive_success">Archive deleted</string>
     <string name="group_delete_app_success">App deleted</string>
     <string name="group_cannot_launch_app">Cannot launch app</string>
+    <string name="group_install_state_unknown">Root service not connected; cannot tell whether the app is installed. Nothing was restored.</string>
+    <string name="group_install_state_unknown_no_snapshot">Root service not connected; cannot tell whether the app is installed</string>
     <string name="group_add_title">Add group</string>
     <string name="group_set_add_title">Add group set</string>
     <string name="group_set_settings_title">Group set settings</string>
@@ -326,6 +330,7 @@
     <string name="group_batch_archive_stopping">Stopping</string>
     <string name="group_batch_archive_complete">Archive all complete</string>
     <string name="group_batch_archive_cancelled">Archiving cancelled</string>
+    <string name="group_batch_archive_warning_summary">%d with warnings, see successes</string>
     <string name="group_batch_no_installed_apps">No installed apps to archive</string>
     <string name="snapshot_create_failed_title">Snapshot failed (%d)</string>
     <string name="snapshot_single_success">Snapshot created</string>
@@ -489,6 +494,10 @@
     <string name="archive_stop_failed">Could not stop %1$s. Restore cancelled.</string>
     <string name="snapshot_metadata_failed">Could not save snapshot metadata</string>
     <string name="snapshot_payload_failed">Snapshot data failed verification</string>
+    <string name="snapshot_exclusive_conflict">%1$s belongs to another exclusive group; no archive folder was created in this group</string>
+    <string name="snapshot_app_info_unavailable">Could not read app info of %1$s</string>
+    <string name="snapshot_extra_item_name_invalid">Extra item name is repeated, reuses a built-in item or is invalid: %1$s</string>
+    <string name="snapshot_prepare_failed">Could not prepare the snapshot: %1$s</string>
     <string name="snapshot_saved_with_warnings">Snapshot of %1$s saved, but:\n%2$s</string>
     <string name="snapshot_warning_ssaid_read_failed">Could not read the SSAID. This snapshot has none, so the app\'s device ID may change after restore</string>
     <string name="snapshot_warning_permissions_read_failed">Could not read permissions. This snapshot has none</string>

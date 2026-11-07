@@ -69,13 +69,13 @@ object AddAppsResultUi {
     private fun batchNotice(result: AddAppsResult, includeAlreadyHere: Boolean): Notice? {
         val values = result.items.values
         val corrupt = values.any { it is AddAppItemResult.CorruptMultiOwner }
-        val busy = values.any { it is AddAppItemResult.Busy }
+        val busy = values.filterIsInstance<AddAppItemResult.Busy>().firstOrNull()
         val error = values.filterIsInstance<AddAppItemResult.Error>().firstOrNull()
         val alreadyAll = includeAlreadyHere && result.items.isNotEmpty() &&
             values.all { it is AddAppItemResult.AlreadyHere }
         return when {
             corrupt -> Notice.Corrupt
-            busy -> Notice.Busy
+            busy != null -> Notice.Busy(busy.reason)
             error != null -> Notice.Failed(error.message)
             alreadyAll -> Notice.AlreadyHere
             else -> null
@@ -87,8 +87,8 @@ object AddAppsResultUi {
             Notice.Corrupt -> Toast.makeText(
                 context, R.string.group_membership_corrupt, Toast.LENGTH_LONG
             ).show()
-            Notice.Busy -> Toast.makeText(
-                context, R.string.batch_operation_in_progress, Toast.LENGTH_SHORT
+            is Notice.Busy -> Toast.makeText(
+                context, notice.reason.messageRes, Toast.LENGTH_SHORT
             ).show()
             is Notice.Failed -> Toast.makeText(
                 context,
@@ -165,7 +165,7 @@ object AddAppsResultUi {
     private fun toastMoveFailure(context: Context, pkg: String, result: MoveAppResult) {
         when (result) {
             is MoveAppResult.Busy -> Toast.makeText(
-                context, R.string.batch_operation_in_progress, Toast.LENGTH_SHORT
+                context, result.reason.messageRes, Toast.LENGTH_SHORT
             ).show()
             is MoveAppResult.Locked -> Toast.makeText(
                 context,
@@ -196,7 +196,7 @@ object AddAppsResultUi {
 
     internal sealed class Notice {
         data object Corrupt : Notice()
-        data object Busy : Notice()
+        data class Busy(val reason: BusyReason) : Notice()
         data class Failed(val message: String) : Notice()
         data object AlreadyHere : Notice()
     }

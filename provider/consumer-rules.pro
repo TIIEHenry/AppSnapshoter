@@ -3,7 +3,7 @@
 # ========================
 -keep class tiiehenry.android.snapshot.provider.service.ISnapShotRootService { *; }
 -keep class tiiehenry.android.snapshot.provider.service.ISnapShotRootService$Stub { *; }
--keep class tiiehenry.android.snapshot.provider.service.bean.StatFsResult { *; }
+-keep class tiiehenry.android.snapshot.provider.service.bean.** { *; }
 
 # ========================
 # Root service classes — bound via Intent, must not be renamed

@@ -11,7 +11,6 @@ import androidx.viewbinding.ViewBinding
 import android.widget.ImageButton
 import android.widget.ImageView
 import com.google.android.material.tabs.TabLayout
-import tiiehenry.android.app.snapshot.SingletonViewModelFactory
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.app.AppInfo
@@ -27,9 +26,7 @@ abstract class BaseAppsFragment<VB : ViewBinding> : Fragment(), AppsListComponen
     protected var _binding: VB? = null
     protected val binding get() = _binding!!
     protected val viewModel: AppsViewModel by activityViewModels()
-    protected val snapshotViewModel: SnapshotViewModel by activityViewModels {
-        SingletonViewModelFactory(SnapshotApp.getViewModel())
-    }
+    protected val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
     protected val appManager: IAppManager get() = SnapshotApp.getInstance().appManager
 
     /**

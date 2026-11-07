@@ -28,7 +28,6 @@ internal class FileSystemProviderImpl(
     private var binder: IBinder? = null
     private var manager: FileSystemManager? = null
     private var deathRecipient: IBinder.DeathRecipient? = null
-    private var rootBinding: CompletableFuture<Unit>? = null
 
     // Previously created domain objects may retain this wrapper. Resolve each
     // service lazily so they also recover after the underlying Binder dies.
@@ -89,32 +88,7 @@ internal class FileSystemProviderImpl(
         main.post { runCatching { RootService.unbind(source) } }
     }
 
-    private fun awaitRootService(): ISnapShotRootService {
-        if (!serviceClient.isConnected) {
-            val started = synchronized(lock) {
-                rootBinding ?: CompletableFuture<Unit>().also { pending ->
-                    rootBinding = pending
-                    main.post {
-                        try {
-                            if (!serviceClient.isConnected) serviceClient.fetchRemote(context)
-                            pending.complete(Unit)
-                        } catch (error: Exception) {
-                            pending.completeExceptionally(error)
-                        }
-                    }
-                }
-            }
-            check(Looper.myLooper() != Looper.getMainLooper()) { "Root service reconnecting" }
-            try {
-                started.get(10, TimeUnit.SECONDS)
-                serviceClient.waitFetch(context)
-            } finally {
-                synchronized(lock) { if (rootBinding === started) rootBinding = null }
-            }
-        }
-        check(serviceClient.isConnected) { "Root service not connected" }
-        return checkNotNull(serviceClient.client) { "Root service not connected" }
-    }
+    private fun awaitRootService(): ISnapShotRootService = serviceClient.awaitService(context)
 
     private fun awaitManager(): FileSystemManager {
         synchronized(lock) {

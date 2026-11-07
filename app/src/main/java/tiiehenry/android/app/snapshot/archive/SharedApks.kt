@@ -3,7 +3,6 @@ package tiiehenry.android.app.snapshot.archive
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPackageInfo
-import tiiehenry.android.app.snapshot.instance.InstancePaths
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
 import java.nio.file.Paths
@@ -18,9 +17,9 @@ import java.security.MessageDigest
  * name because its content was never identified.
  */
 object SharedApks {
-    const val DIR_NAME = "apks"
+    const val DIR_NAME = PackageDirLayout.APKS_DIR
 
-    fun dir(packageDir: String, versionCode: Long): String = "$packageDir/$DIR_NAME/$versionCode"
+    fun dir(packageDir: String, versionCode: Long): String = PackageDirLayout.apkVersionDir(packageDir, versionCode)
 
     fun stem(size: Long, apkDigest: String?): String =
         if (apkDigest.isNullOrBlank()) size.toString() else "$size-${apkDigest.lowercase()}"
@@ -43,6 +42,31 @@ object SharedApks {
         digest.update(fileMd5s.joinToString("\n") { it!!.lowercase() }.toByteArray())
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
+
+    /**
+     * [contentDigest] of the installed APKs, reading each file's md5 from [cache] when its path,
+     * length and mtime are unchanged. [fileKey] returns null when length or mtime cannot be read;
+     * that file is then hashed and not cached. [checkCancelled] runs before every file that has
+     * to be hashed and throws to stop.
+     */
+    fun installedDigest(
+        paths: List<String>,
+        fileKey: (String) -> String?,
+        md5: (String) -> String?,
+        cache: ApkDigestCache,
+        checkCancelled: () -> Unit = {},
+    ): String? = contentDigest(paths.map { path ->
+        val key = try { fileKey(path) } catch (_: Exception) { null }
+        key?.let(cache::get)?.takeIf { it.isNotBlank() } ?: run {
+            checkCancelled()
+            val value = try { md5(path) } catch (_: Exception) { null }
+            if (key != null && !value.isNullOrBlank()) cache.put(key, value)
+            value
+        }
+    })
+
+    fun apkFileKey(path: String, length: Long, lastModified: Long): String? =
+        if (length <= 0 || lastModified <= 0) null else "$path|$length|$lastModified"
 
     /** A stored payload is reused only when its descriptor still describes it byte for byte. */
     fun payloadReusable(
@@ -80,28 +104,57 @@ internal fun sharedApkReferencedOnDisk(
     versionCode: Long,
     stem: String,
 ): Boolean {
+    val key = SharedApkKey(versionCode, stem, 0L)
+    return key in sharedApksReferencedOnDisk(entries, manifestOf, listOf(key))
+}
+
+/** One shared APK: `apks/{versionCode}/{stem}`; [size] is what instances reference it by. */
+data class SharedApkKey(val versionCode: Long, val stem: String, val size: Long)
+
+/**
+ * [sharedApkReferencedOnDisk] for several APKs with one listing and at most one read per
+ * manifest. Returns the keys that stay referenced; all of them when the listing fails or an
+ * entry is unreadable.
+ */
+internal fun sharedApksReferencedOnDisk(
+    entries: () -> List<String>?,
+    manifestOf: (String) -> SnapshotManifest,
+    keys: Collection<SharedApkKey>,
+): Set<SharedApkKey> {
+    val all = keys.toSet()
     val names = try {
         entries()
     } catch (_: Exception) {
-        return true
-    } ?: return true
-    return names.any { name ->
-        if (name == SharedApks.DIR_NAME || name == InstancePaths.ROOT_DIR) return@any false
+        return all
+    } ?: return all
+    val referenced = mutableSetOf<SharedApkKey>()
+    for (name in names) {
+        if (referenced.size == all.size) break
+        if (PackageDirLayout.isReserved(name)) continue
         val manifest = try {
             manifestOf(name)
         } catch (_: Exception) {
             SnapshotManifest.Unreadable
         }
         when (manifest) {
-            SnapshotManifest.NotSnapshot -> false
-            SnapshotManifest.Unreadable -> true
+            SnapshotManifest.NotSnapshot -> Unit
+            SnapshotManifest.Unreadable -> return all
             is SnapshotManifest.Read -> {
-                val pkg = manifest.meta.packageInfo ?: return@any true
-                pkg.versionCode == versionCode && (SharedApks.stem(pkg) == stem ||
-                    (pkg.apkDigest.isNullOrBlank() && stem.startsWith("${pkg.size}-")))
+                val pkg = manifest.meta.packageInfo ?: return all
+                all.filterTo(referenced) { key ->
+                    pkg.versionCode == key.versionCode && (SharedApks.stem(pkg) == key.stem ||
+                        (pkg.apkDigest.isNullOrBlank() && key.stem.startsWith("${pkg.size}-")))
+                }
             }
         }
     }
+    return referenced
+}
+
+/** Installed-APK md5 by [SharedApks.apkFileKey]. */
+interface ApkDigestCache {
+    fun get(key: String): String?
+    fun put(key: String, md5: String)
 }
 
 /**

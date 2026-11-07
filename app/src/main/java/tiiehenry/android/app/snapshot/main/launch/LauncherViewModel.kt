@@ -206,13 +206,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun SnapGroup.toSearchable(): ArchiveSearchFilter.SearchableGroup {
-        val apps = synchronized(apps) {
-            this.apps.map { app ->
-                ArchiveSearchFilter.SearchableApp(
-                    packageName = app.appInfo.packageName,
-                    label = app.appInfo.label,
-                )
-            }
+        val apps = this.apps.map { app ->
+            ArchiveSearchFilter.SearchableApp(
+                packageName = app.appInfo.packageName,
+                label = app.appInfo.label,
+            )
         }
         return ArchiveSearchFilter.SearchableGroup(
             id = id,

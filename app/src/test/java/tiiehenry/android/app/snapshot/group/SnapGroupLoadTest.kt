@@ -31,7 +31,7 @@ class SnapGroupLoadTest {
         val group = SnapGroup("g").detach(groupPath)
         val stale = ArchivedApp(group, "$groupPath/com.old", "$groupPath/com.old.png")
         stale.archivesComplete = true
-        group.apps.add(stale)
+        group.replaceApps(listOf(stale))
         val intruder = ArchivedApp(group, "$groupPath/com.example", "$groupPath/com.example.png")
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -40,7 +40,7 @@ class SnapGroupLoadTest {
         fs.onListDir = { path ->
             if (path == groupPath) {
                 if (groupLists.incrementAndGet() == 1) {
-                    group.apps.add(intruder)
+                    group.replaceApps(group.apps + intruder)
                     entered.countDown()
                     if (!release.await(3, TimeUnit.SECONDS)) {
                         throw IllegalStateException("reload listDir was not released")
@@ -53,8 +53,8 @@ class SnapGroupLoadTest {
         }
         val reloadFailure = AtomicReference<Throwable>()
         val loadFailure = AtomicReference<Throwable>()
-        val reloaded = AtomicReference<MutableList<ArchivedApp>>()
-        val loaded = AtomicReference<MutableList<ArchivedApp>>()
+        val reloaded = AtomicReference<List<ArchivedApp>>()
+        val loaded = AtomicReference<List<ArchivedApp>>()
         val loader = thread(start = true, isDaemon = true, name = "reload") {
             try {
                 reloaded.set(group.loadApps(unusedContext, fs, BatchTestStubAppManager, true))
@@ -277,7 +277,7 @@ class SnapGroupLoadTest {
             pkg,
             group.detachedUserId ?: 0,
         )
-        group.apps.add(app)
+        group.replaceApps(group.apps + app)
         return app
     }
 }

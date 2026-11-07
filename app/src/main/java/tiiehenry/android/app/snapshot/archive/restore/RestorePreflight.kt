@@ -7,6 +7,8 @@ import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPermission
 import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.group.ArchivedApp
+import tiiehenry.android.snapshot.file.IFileSystem
+import tiiehenry.android.snapshot.fs.IFileType
 import tiiehenry.android.snapshot.provider.filesystem.ExtraItemTargets
 import java.nio.file.Paths
 
@@ -172,6 +174,14 @@ internal object RestorePreflight {
         readPermissions(path)
     } catch (e: Exception) {
         throw ArchiveValidationException(path, e)
+    }
+
+    /** `verifyFile` for [prepare]: the payload is a regular file of the recorded size and md5. */
+    fun verifyOnDisk(fs: IFileSystem): (MetaDataItem, String) -> Boolean = { item, dir ->
+        val path = childPath(dir, item.file)
+        fs.fileType(path) == IFileType.TYPE_FILE &&
+            fs.length(path) == item.targetSize &&
+            fs.md5(path).equals(item.md5, ignoreCase = true)
     }
 
     /** Metadata can name only files inside the declared archive directory. */

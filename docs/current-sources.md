@@ -15,6 +15,6 @@
 | 模块说明 | 各模块 `README.md` | `docs/modules/*/INDEX.md` 是明细，不是第二套入口 |
 | 进程拓扑、Root 通道、Root 连接与重连 | [Root 服务架构](architecture/root-service.md)，连接与重连看其中「连接生命周期」 | [架构总览](architecture/overview.md) 的分层图只是概览；[安全策略](architecture/cross-cutting/security.md) 只链接重连行为，不另写 |
 | 安全不变量与对外控制面 | [安全策略](architecture/cross-cutting/security.md) | `DESIGN.md`「Root 操作安全隔离」写的是设计目标，不是现状依据 |
-| 存储布局与配置持久化 | [存储策略](architecture/cross-cutting/storage.md)；MMKV 与 JSON 怎么分工见 [配置持久化分工](decisions/config-persistence-split.md) | 2026-11-07 之前 `DESIGN.md` 的「MMKV 作为唯一配置持久化」已被该决策推翻 |
+| 存储布局与配置持久化 | [存储策略](architecture/cross-cutting/storage.md)；MMKV 与 JSON 怎么分工见 [配置持久化分工](decisions/config-persistence-split.md)；已提交清单怎样改写、`formatVersion` 的含义见 [快照清单的格式版本与原子更新](decisions/snapshot-manifest-format-version.md) | 2026-11-07 之前 `DESIGN.md` 的「MMKV 作为唯一配置持久化」已被该决策推翻 |
 | 压缩管线与 tar 启动方式 | [压缩管线](architecture/compression-pipeline.md)；压缩器为什么留在 app 进程且仍用 AIDL 类型见 [进程内压缩沿用 AIDL 类型](decisions/in-process-compressor-aidl-types.md) | [io-tar 模块页](modules/io-tar/INDEX.md) 只描述 `TarJNI` 的解压路径，不代表压缩侧 |
 | 旧架构长文的去向 | [架构总览](architecture/overview.md) | [STRUCTURE.md](STRUCTURE.md) |

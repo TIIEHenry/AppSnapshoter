@@ -8,6 +8,7 @@ import android.os.RemoteException
 import com.android.providers.settings.SettingsState
 import com.android.providers.settings.SettingsStateApi26
 import com.android.providers.settings.SettingsStateApi31
+import snapshot.provider.appmanager.BuildConfig
 import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
 import java.io.File
 
@@ -114,7 +115,8 @@ private fun openSystemState(userId: Int, lock: Any): SettingsState {
             file,
             key,
             SettingsState.MAX_BYTES_PER_APP_PACKAGE_UNLIMITED,
-            ssaidLooper
+            ssaidLooper,
+            BuildConfig.DEBUG
         )
     } else {
         SettingsStateApi26(
@@ -122,7 +124,8 @@ private fun openSystemState(userId: Int, lock: Any): SettingsState {
             file,
             key,
             SettingsState.MAX_BYTES_PER_APP_PACKAGE_UNLIMITED,
-            ssaidLooper
+            ssaidLooper,
+            BuildConfig.DEBUG
         )
     }
 }

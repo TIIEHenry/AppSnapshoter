@@ -46,7 +46,7 @@ class GroupActionsController(
         // 有查询时不写 MMKV、不改 displayCollapsed。
         binding.groupTitle.setOnClickListener {
             if (groupsAdapter.isBatchRunning) return@setOnClickListener
-            if (synchronized(group.apps) { group.apps.isEmpty() }) return@setOnClickListener
+            if (group.apps.isEmpty()) return@setOnClickListener
             if (groupsAdapter.searchQuery.isNotBlank()) return@setOnClickListener
             group.isCollapsed = !group.isCollapsed
             groupViewHolder.updateCollapseState(group.isCollapsed)
@@ -72,6 +72,7 @@ class GroupActionsController(
         // 刷新按钮
         binding.btnRefresh.setOnClickListener {
             if (groupsAdapter.isBatchRunning) return@setOnClickListener
+            groupViewHolder.refreshItemStatuses()
             snapshotViewModel.refreshGroup(group.id)
         }
         binding.btnRefresh.setOnLongClickListener {

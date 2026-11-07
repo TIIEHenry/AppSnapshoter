@@ -3,13 +3,15 @@ package tiiehenry.android.app.snapshot.group
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
+import tiiehenry.android.app.snapshot.archive.PackageDirLayout
+import tiiehenry.android.app.snapshot.archive.SnapshotManifests
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
-import tiiehenry.android.app.snapshot.instance.InstancePaths
 import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
 import java.nio.file.Paths
+import java.util.Collections
 import kotlin.io.path.absolutePathString
 
 data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFile: String) {
@@ -18,59 +20,74 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
 
     fun hasAppInfo(): Boolean = this::appInfo.isInitialized
 
-    val archives: LinkedHashMap<String, ArchiveItem> = LinkedHashMap()
+    @Volatile
+    private var archivesSnapshot: Map<String, ArchiveItem> = emptyMap()
 
+    /**
+     * 已发布的存档快照（按目录列出顺序），发布后不再修改；[loadArchives] 读完一轮后整体替换引用。
+     * 读者直接遍历，不加锁，也不会看到重载中途的半空表。
+     */
+    val archives: Map<String, ArchiveItem> get() = archivesSnapshot
+
+    /** 串行化 [loadArchives] 与 [replaceArchives]；[completeArchiveNames] 只在锁内读写。读者不取。 */
+    private val loadLock = Any()
     private val completeArchiveNames = mutableSetOf<String>()
 
     /** False until every archive name from the last directory listing was read or intentionally skipped. */
+    @Volatile
     var archivesComplete: Boolean = false
         internal set
 
     val latestArchive: ArchiveItem?
-        get() = synchronized(archives) {
-            archives.values.maxByOrNull { it.metaInfo.makeTime }
+        get() = archivesSnapshot.values.maxByOrNull { it.metaInfo.makeTime }
+
+    private fun publishArchives(next: LinkedHashMap<String, ArchiveItem>) {
+        archivesSnapshot = Collections.unmodifiableMap(next)
+    }
+
+    /** JVM 测试用：直接发布一份存档表。 */
+    internal fun replaceArchives(next: Map<String, ArchiveItem>) {
+        synchronized(loadLock) {
+            completeArchiveNames.retainAll(next.keys)
+            publishArchives(LinkedHashMap(next))
         }
+    }
 
     fun loadArchives(
         fs: IFileSystem,
         appManager: IAppManager,
         reload: Boolean
-    ): LinkedHashMap<String, ArchiveItem> {
+    ): Map<String, ArchiveItem> = synchronized(loadLock) {
         val archiveNames = try {
-            fs.listDir(packageDir).filter {
-                it != "apks" && it != InstancePaths.ROOT_DIR
-            }
+            fs.listDir(packageDir).filterNot(PackageDirLayout::isReserved)
         } catch (e: Exception) {
             archivesComplete = false
             throw e
         }
+        val archives = if (reload) LinkedHashMap() else LinkedHashMap(archivesSnapshot)
         if (reload) {
-            synchronized(archives) {
-                archives.clear()
-                completeArchiveNames.clear()
-            }
+            completeArchiveNames.clear()
         }
         GroupLog.i("SnapedApp", "Loading archives: $archiveNames")
         var failed = false
         for (archiveName in archiveNames) {
-            val alreadyComplete = synchronized(archives) {
-                !reload && archiveName in completeArchiveNames
-            }
-            if (alreadyComplete) continue
+            if (!reload && archiveName in completeArchiveNames) continue
             val archiveDir = Paths.get(packageDir, archiveName).absolutePathString()
             try {
                 if (fs.fileType(archiveDir) == IFileType.TYPE_FILE) {
                     continue
                 }
-                val jsonFile = Paths.get(archiveDir, MetaInfoHelper.META_INFO_FILE_NAME)
-                    .absolutePathString()
-                if (fs.fileType(jsonFile) != IFileType.TYPE_FILE) {
-                    GroupLog.e("SnapedApp", "Invalid meta info file: $jsonFile")
+                val jsonFile = committedManifestPath(fs, archiveDir)
+                if (jsonFile == null) {
+                    GroupLog.e("SnapedApp", "No committed meta info in $archiveDir")
                     continue
                 }
                 val metaInfo = metaReader(fs, jsonFile)
                 if (metaInfo == null) {
                     GroupLog.e("SnapedApp", "Failed to parse meta info: $jsonFile")
+                    failed = true
+                    archives.remove(archiveName)
+                    completeArchiveNames.remove(archiveName)
                     continue
                 }
                 if (!manifestMatchesPackageDir(metaInfo, packageDir)) {
@@ -80,10 +97,8 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
                             "differs from directory ${packageNameOfDir(packageDir)}, skipped"
                     )
                     failed = true
-                    synchronized(archives) {
-                        archives.remove(archiveName)
-                        completeArchiveNames.remove(archiveName)
-                    }
+                    archives.remove(archiveName)
+                    completeArchiveNames.remove(archiveName)
                     continue
                 }
                 if (metaInfo.userId != group.userId) {
@@ -113,26 +128,23 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
                     dataItems,
                     extraItems
                 )
-                synchronized(archives) {
-                    archives[archiveName] = archiveItem
-                    completeArchiveNames.add(archiveName)
-                }
+                archives[archiveName] = archiveItem
+                completeArchiveNames.add(archiveName)
             } catch (e: Exception) {
                 e.printStackTrace()
                 failed = true
-                synchronized(archives) {
-                    archives.remove(archiveName)
-                    completeArchiveNames.remove(archiveName)
-                }
+                archives.remove(archiveName)
+                completeArchiveNames.remove(archiveName)
             }
         }
+        publishArchives(archives)
         archivesComplete = !failed
         if (!this::appInfo.isInitialized) {
             latestArchive?.let {
                 appInfo = it.appInfo
             }
         }
-        return archives
+        archivesSnapshot
     }
 
     private fun readExtraItems(
@@ -168,6 +180,15 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
          * shared storage and can be rewritten by a sync peer or another app.
          */
         fun packageNameOfDir(packageDir: String): String = Paths.get(packageDir).fileName.toString()
+
+        /**
+         * `meta-info.json`, or the backup [SnapshotManifests] leaves when a manifest update was
+         * interrupted between its two renames; read-only here, the sweep puts it back.
+         */
+        internal fun committedManifestPath(fs: IFileSystem, archiveDir: String): String? =
+            listOf(MetaInfoHelper.META_INFO_FILE_NAME, SnapshotManifests.BACKUP_NAME)
+                .map { Paths.get(archiveDir, it).absolutePathString() }
+                .firstOrNull { fs.fileType(it) == IFileType.TYPE_FILE }
 
         fun manifestMatchesPackageDir(metaInfo: MetaInfo, packageDir: String): Boolean =
             metaInfo.packageInfo?.packageName == packageNameOfDir(packageDir)

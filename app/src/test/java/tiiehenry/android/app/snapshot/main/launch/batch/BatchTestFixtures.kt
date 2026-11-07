@@ -36,6 +36,7 @@ internal object BatchTestStubFileSystem : IFileSystem {
     override fun createTempFile(prefix: String, suffix: String) = ""
     override fun createTarArchive(sourceDir: String, targetFile: String, excludes: MutableList<String>, excludeFiles: MutableList<String>, stdErr: String, stdOut: String) {}
     override fun createTarArchiveForMultiple(files: MutableList<String>, targetFile: String, stdErr: String, stdOut: String) {}
+    override fun stopTar(stdOut: String) {}
     override fun getCompressor(): IFileCompressor? = null
     override fun mkfifo(path: String, mode: Int) = false
     override fun isFifo(path: String) = false

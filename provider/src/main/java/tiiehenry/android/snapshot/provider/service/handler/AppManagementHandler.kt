@@ -31,10 +31,10 @@ internal class AppManagementHandler(
     private val processManager = ProcessManager(mActivityManagerHidden)
     private val appLauncher = AppLauncher()
 
-    fun getInstalledAppInfos(): List<tiiehenry.android.snapshot.app.AppInfo> =
+    fun getInstalledAppInfos(): List<tiiehenry.android.snapshot.provider.service.bean.RemoteAppInfo> =
         packageManagerDelegate.getInstalledAppInfos()
 
-    fun getInstalledAppStorages(): List<tiiehenry.android.snapshot.app.AppStorage> =
+    fun getInstalledAppStorages(): List<tiiehenry.android.snapshot.provider.service.bean.AppStorage> =
         packageManagerDelegate.getInstalledAppStorages()
 
     fun getInstalledPackageNames(flags: Int, userId: Int): List<String> =

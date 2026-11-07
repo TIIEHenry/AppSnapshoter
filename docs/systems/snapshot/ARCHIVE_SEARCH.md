@@ -215,7 +215,7 @@ q = query.trim()
 blank(q)                 → 不进入 Filter，直接 archiveList
 set.name.contains(q, i)  → 集名命中
 group.name.contains(q, i)→ 组名命中
-app.label / packageName  → 应用命中（synchronized(group.apps) 读）
+app.label / packageName  → 应用命中（读 group.apps 不可变快照，不加锁）
 ```
 
 不搜路径、id、快照名。`apps` 尚未加载时，该组只能靠组名命中。
@@ -258,7 +258,7 @@ data class GroupCard(
 )
 ```
 
-`materializeArchiveList` 与搜索物化都写入 `name` + `appsFingerprint`。DiffUtil 只比这些快照，**禁止**再读 live `group.apps` / `group.name`（同一 `SnapGroup` 原地改 apps 后两边会是同一可变列表）。`visiblePackages` 变化仍视为内容变化。
+`materializeArchiveList` 与搜索物化都写入 `name` + `appsFingerprint`。DiffUtil 只比这些快照，**禁止**再读 live `group.apps` / `group.name`（新旧两项指向同一个 `SnapGroup`，重载换上新快照后两边读到的是同一份）。`visiblePackages` 变化仍视为内容变化。
 
 ### 展示折叠：`displayCollapsed`（禁止全局改 bind 只吃投影）
 

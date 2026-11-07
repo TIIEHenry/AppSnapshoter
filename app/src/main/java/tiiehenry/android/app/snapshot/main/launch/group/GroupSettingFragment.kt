@@ -8,14 +8,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Spinner
-import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
-import tiiehenry.android.app.snapshot.SingletonViewModelFactory
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.config.GroupConfig
@@ -33,9 +31,7 @@ class GroupSettingFragment : BottomSheetDialogFragment() {
 
     private var _binding: FragmentGroupSettingBinding? = null
     private val binding get() = _binding!!
-    private val snapshotViewModel: SnapshotViewModel by activityViewModels {
-        SingletonViewModelFactory(SnapshotApp.getViewModel())
-    }
+    private val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
     private lateinit var groupId: String
     private lateinit var groupConfig: GroupConfig
     private var groupName: String = ""

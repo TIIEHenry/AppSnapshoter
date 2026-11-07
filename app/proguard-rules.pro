@@ -23,10 +23,3 @@
 }
 # FastJSON2 TypeReference generic deserialization
 -keep class * extends com.alibaba.fastjson2.TypeReference { *; }
-
-# ========================
-# App-level reflection
-# ========================
-# BuildConfigUtil reflectively accesses BuildConfig fields
--keep class tiiehenry.android.app.snapshot.BuildConfig { *; }
--keep class tiiehenry.android.app.snapshot.systemapi.BuildConfigUtil { *; }

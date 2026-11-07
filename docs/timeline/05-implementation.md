@@ -83,4 +83,4 @@ class TimelineViewModel : ViewModel() {
 ```
 
 `TimelineViewModel` 通过标准 `by activityViewModels()` 创建（同 `LauncherViewModel`）。  
-`TimelineFragment` 注入 `SnapshotViewModel`（Singleton 工厂）+ `TimelineViewModel`。
+`TimelineFragment` 经 `SnapshotApp.getViewModel()` 取进程级 `SnapshotViewModel`（不进 `ViewModelStore`），另用 `TimelineViewModel`。

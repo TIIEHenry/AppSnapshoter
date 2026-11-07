@@ -58,6 +58,8 @@
 - 加载侧：区分「目录里没有 `meta-info.json`」（pending 目录，算有意跳过）和「有清单但解析失败」（置 `failed = true`），让 `archivesComplete` 为假，供 r05-3 的回收判断保守处理。
 - 验收：JVM 单测模拟临时文件写失败和改名失败，断言原清单字节不变；`ArchivedAppLoadTest` 增加解析返回 null 时 `archivesComplete` 为假的用例。加固计划没有覆盖此项。
 
+**落地**（agent:storage-fixer，2026-11-07）：按方案第一条做，和 r10-2 的 `formatVersion` 一起设计，见决策 [快照清单的格式版本与原子更新](../../../docs/decisions/snapshot-manifest-format-version.md)。新增 `archive/SnapshotManifests.kt`：`update` 在 IO 线程从磁盘重读清单的原始 JSON 对象，只改目标键（锁定只改 `locked`，其余键包括不认识的都保留），写 `meta-info.json.tmp` 并读回逐字节比对，再把原清单改名为 `meta-info.json.bak`、临时文件改名为清单、删备份；`IFileSystem.move` 不覆盖已有目标，所以没法一步替换，第二次改名失败时放回备份，进程死在两次改名之间时加载读备份照常列出，清扫入口或下一次改写经 `recover` 放回。清单 `formatVersion` 高于本版本时返回 `NewerFormat`，不改写。`ArchiveManager.setArchiveLocked` 在包级锁内调它；`ArchiveItemAdapter.toggleArchiveLock` 只调这个入口，成功后才改内存里的 `locked`，`NewerFormat` 提示新字符串 `archive_manifest_newer_format`（三语同步）。`MetaInfoHelper.writeToArchive` 删除，提交后的清单只剩这一条改写路径。加载侧按方案第三条：清单存在但解析失败时 `failed = true`，`archivesComplete` 为假；没有 `meta-info.json` 的目录仍按有意跳过。方案第二条里「改成标记文件」没有采纳：旧版本看不到标记文件，会按保留策略删掉新设备上锁定的快照，理由写在决策「拒绝的方案」。测试：`SnapshotManifestsTest` 11 条（临时文件写失败、短写、两次改名各自失败、未知字段保留、更高版本不写、`recover`）、`ArchivedAppManifestLoadTest` 3 条。需求 AS-29。未做：真机锁定、解锁后检查清单字段完整。
+
 ## r05-3 共享 APK 的身份只认「版本号 + 大小」，回收是否安全又只看内存里的存档表
 
 状态：成立。
@@ -141,6 +143,8 @@
 - `ArchiveMaker.makeSnapshot` 改为返回带原因的结果（`sealed class`，或者抛出带类别的异常），独占冲突、额外项重名、拿不到 `ApplicationInfo` 分别给出可读提示，和加固计划 D2 的错误分层方向一致。
 - 验收：把 `SnapshotCommitTest` 扩展到提交器，用假文件系统覆盖「预检失败不改名」「第二次改名失败时删除目录」「卸载失败不删已提交的快照」，两条调用路径共用这些测试。
 
+**落地**（agent:commit-fixer，2026-11-07）：新增 `archive/make/SnapshotCommitter.kt`，按顺序跑负载任务（每项前检查取消和回调失败）、运行清单任务、按清单经 `RestorePreflight.prepare` 预检（含 `permissions.json`，实例备份由此补上 r05-4 留下的权限文件检查）、两步改名、发布后才运行卸载任务（AS-14 的「已发布即成功」由 `commitSnapshot` 和发布后不再检查取消保证）；没有发布时删掉待提交目录（或改名后的目录，由发布目标决定），再经 `ArchiveManager.discardUnpublishedSharedApk` 回收已移入 `apks/` 的新 APK。普通存档与实例的差别只剩 `SnapshotPublishTarget`（实例先建 `instances/`、改名后交给 `catalog.publishCommit`，失败时改名后的目录由 catalog 丢弃）、`afterMetadata`（写 `instance.json`）和 `beforeApkDiscard`（实例的 `discardCommit` 与对账，排在 APK 回收之前）。`SnapshotTasks` 增加 `meta`、`uninstall` 两个字段，不再按字符串键摘任务。`verifyFile` 提成 `RestorePreflight.verifyOnDisk(fs)`，提交器和 `ArchiveRestorer.prepareRestore` 共用。`ArchiveMaker.makeSnapshot` 返回非空，失败抛 `SnapshotPrepareException`，原因分独占冲突、额外项目名、额外项目路径、读不到应用信息和其他，各带三语文案（`snapshot_exclusive_conflict`、`snapshot_extra_item_name_invalid`、`snapshot_app_info_unavailable`、`snapshot_prepare_failed`）；`prepareExtraItemCompression` 改抛 `ExtraItemNameException`（仍是 `IOException`）。`SnapshotCreator` 的协程从 `Dispatchers.Default` 改到 `Dispatchers.IO`。提交器的 `startTask` 由 agent:task-contract-fixer 按新的 `int start()` 契约接上 `TaskSession::startAttached`，强制取消中断的负载任务按「已取消」结束。测试：`SnapshotCommitterTest` 13 条（预检失败不改名、第二次改名失败删目录、发布后卸载失败只告警、实例路径不卸载、`permissions.json` 缺失预检失败、负载任务失败带任务名和错误码、回调失败、取消的两种时机、未发布时回收新 APK、发布目标自管改名目录时先清理再回收）；原 `SnapshotCommitTest` 保留。需求 AS-28.1、AS-28.2。未做：真机上跑一次普通快照和实例备份。
+
 ## r05-6 包目录布局没有单一定义：保留名、APK 路径和临时目录各处自写，半成品没有清扫入口
 
 状态：收窄。
@@ -166,6 +170,8 @@
 - 在已经占包级锁的 `AppDataRepository.reconcileInstances`（`AppDataRepository.kt:141-171`）同一轮里加普通快照的清扫：删除过期的 `.snapshot-*.pending`；对「有 `meta-info.pending.json`、没有 `meta-info.json`」的目录，预检通过就补完改名，不通过就删除。单文件额外项的暂存残留不在包目录里，不归这里管，只需在 `DataRestorer` 里保证暂存名可识别。
 - 导出时把被导出快照引用的 `apks/{versionCode}/{size}.*` 一并复制到目标包目录。
 - 验收：布局类的单测覆盖保留名和路径，清扫逻辑用假文件系统单测；和 r06-5 一起更新 `storage.md` 的布局图。加固计划没有覆盖此项。
+
+**落地**（agent:storage-fixer，2026-11-07）：新增 `archive/PackageDirLayout.kt`（单例，不收 `packageDir` 构造参数，路径函数按参数给出）：`APKS_DIR`、`INSTANCES_DIR`、`PENDING_PREFIX`/`PENDING_SUFFIX`、`APK_STAGING_DIR`、`COMMITTING_SUFFIX`，`isReserved`、`mayBeSnapshot`、`isPendingSnapshot`、`newPendingName`、`apkVersionDir` 等。`SharedApks.DIR_NAME`、`SharedApks.dir`、`InstancePaths.ROOT_DIR`、`InstancePaths.COMMITTING_SUFFIX`、`APK_STAGING_DIR` 改为它的别名，已有调用方不必改；`ArchiveMaker` 的待提交目录名、`ArchivedApp` 的 `"apks"` 字面量、`ArchiveRenameHelper.isValidArchiveName`、`ArchiveManager.clearAllArchives`、`PackageDirTransfer`、`sharedApksReferencedOnDisk` 改用它。`ArchivedApks.java` 已在此前删除。清扫入口是 `archive/manage/PackageDirSweeper.kt`，接在 `AppDataRepository.reconcileInstances` 实例对账之后、同一把包级锁内：删除 24 小时内无改动的 `.snapshot-*.pending`（待提交清单记了新打包的 APK 时交给 `deleteSharedApkIfUnreferenced`）；对「有 `meta-info.pending.json`、没有 `meta-info.json`」的目录，没有按方案跑预检，而是在超过 24 小时、包名与目录一致、格式版本不高于本版本时直接补完改名，因为提交器在改名前已经预检过，恢复时的预检（AS-01）还会再查一次；放回清单更新留下的备份；删除超过 24 小时的空目录。其他以 `.` 开头的条目、非空且无清单的目录都不删，只记日志。24 小时门槛是为了不删另一台设备正在写、经同步过来的半成品。测试：`PackageDirLayoutTest` 5 条、`PackageDirSweeperTest` 11 条。需求 AS-30。未做：时间线导出带上被引用的共享 APK（方案第四条）；补完改名的快照要到下一次重载才出现在列表里。
 
 ## r05-7 时间线批处理的「强制取消」是空操作，三套批处理循环对「取消正在进行的恢复」各有相反的处理
 
@@ -219,3 +225,5 @@
 - 恢复侧的跳装判断抽成纯函数并加单测，和 r05-3 的共享 APK 仓库对象合并做。
 - 把 `makeSnapshot` 拆成两步：先生成计划（纯函数，输入配置、路径存在性结果和包信息，输出要压缩的项），再按计划创建任务；计划部分加单测。这一步也是 Phase F `ItemSpec` 的前置。
 - 轮询删除随加固计划 Phase A，`SELinuxShell` 随 Phase C（r01-1），本条不重复做。
+
+**落地**（agent:commit-fixer，2026-11-07）：新增 `archive/DataItemPlan.kt`，全是纯函数。`resolveSnapshotConfig` 一次给出压缩项、排除规则、动作和保留策略，注释写明回退规则：压缩项与排除规则跟应用 `shotConfig.enabled`，动作跟 `actionConfig.enabled`，保留策略只跟应用自己的 `versionRetention.enabled`（按现有行为写成明确规则，不跟 `shotConfig.enabled`）；`ArchiveMaker`、`RetentionPolicyExecutor`、`GroupBatchArchiver` 的自动快照筛选改用它。`planSnapshotItems` 输入压缩项、排除规则、源目录与存在性探测，输出要打包的 APK 和目录项；`ArchiveMaker` 五段目录分支合成一段按计划创建任务。行为差异：任务按 `CompressItems.all` 的固定顺序执行，原来按 `HashSet` 的迭代顺序。`planRestoreSelection` 与 `installedApkMatches` 把两条恢复路径里复制的跳装判定、是否写回权限、「选了数据但应用未装且不装 APK」三条规则合成一处；目录项的路径由 `AppInfo.dataItemDir` 给出，制作与 `restoreDataItem` 共用；`DataRestorer` 按目录 gid 修属主的外部项集合改用 `DataItemKinds.externalItems`。恢复侧的数据项列表仍由 `RestorePreflight.prepare` 产出（本就是纯函数且有 `RestorePreflightTest`）。测试：`DataItemPlanTest` 10 条。未做：数据项描述表（Phase F，触发条件不变）、`DataRestorer` 两份轮询的合并（随第 5 批的任务契约）。

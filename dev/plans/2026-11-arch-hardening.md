@@ -1,7 +1,7 @@
 # 架构加固第二期
 
 状态：执行中。范围：2026-11-06 架构审查之后的加固批次。负责：agent:main。
-覆盖需求：AS-06、AS-07。
+覆盖需求：AS-06、AS-07、AS-25、AS-29、AS-30。
 
 接替 [架构加固实施计划](2026-08-arch-hardening.md)。旧计划阻塞期间，D3 第 1 点、D4、D7 已经按别的方式落地或被替代，D1 的取消语义已有决策，行号全部漂移，所以另立本计划。旧计划 I1–I5 的不变量表仍是本计划的目标框架，读那张表即可，这里不再抄一遍。问题来源是 [2026-11-06 架构审查](../reviews/2026-11-06-architecture/README.md) 的 r01–r11。
 
@@ -58,26 +58,44 @@
 
 ### 第 5 批：任务契约与错误通道
 
-- [ ] D1 余项与 D2，见旧计划对应小节。
-- [ ] r03-3 小步、r03-5 tar 终止令牌。
-- [ ] 按现状重写 I1、I2 的联合验收。
-- [ ] r09-4 余项：`GroupBatchArchiver` 逐项推进链抽成可测函数并补测试。
-- [ ] r11-2：实例备份的读取告警进结果（`instance-sdk` AIDL 末尾追加警告字段），批量存档完成对话框汇总告警，替代逐项 Toast。
-- [ ] 剩余三处固定「已有批量任务进行中」提示（`AppsFragment` 卸载、`AddAppsResultUi` 两处）：要先让 `AppDataRepository` 的 `Busy` 带上占用原因。
+- [x] D1 余项与 D2，见旧计划对应小节。已完成（agent:task-contract-fixer，2026-11-07）：`ITaskHandler` 改为 `int start()`、删 `state()`，契约写在 AIDL 注释里；`DataRestorer` 两处与 `ApkInstaller` 的死轮询删除，`SnapshotCommitter` 的三处 `state()` 判断改为看返回码；四个压缩器统一经 `TaskRun`，`ArchiveMaker` 的清单与卸载两步统一经 `LocalTaskRun`。D2：`api` 新增 `CompressErrorCode`，`onError(int, String)` 与返回值同码，取消优先；tar 自己失败带 stderr 摘要，Root 拒绝参数单列，被 stop 的 tar 不算原因。`CompressState` 删除。验收 `TaskRunTest`、`ArchiveForceCancelTest`（AS-25.3）。未做：解压侧 tar 的 stderr 仍只在 Root 日志（`extractTarFromFd` 只回布尔），旧计划 I3 的「UI 错误信息含 stderr」只对压缩成立。
+- [x] r03-3 小步、r03-5 tar 终止令牌。已完成（agent:task-contract-fixer，2026-11-07）：r03-3 两个小步由 `TaskRun` 统一（逃逸异常只回调一次 `onError`、终态后丢弃进度，`compressTarStream` 返回前 `cancelAndJoin` 进度协程）；r03-5 用压缩侧 stdout 的 FIFO 路径作令牌，`ISnapShotRootService.stopTar` 经 Root 侧 `TarProcesses` 结束 tar（SIGTERM，2 秒后 SIGKILL），取消和读端失败都会调用，早到的 stop 拒绝随后的启动（AS-25.2）。未做：r03-5 的启动路径收敛（JNI 直接用 fd、删 `ProcessBuilder`），压缩侧仍没有父进程死亡信号。见 [r03-3、r03-5](../reviews/2026-11-06-architecture/r03-compression-pipeline.md) 落地记录。
+- [x] r03-2 余项：分组批量存档的强制取消中断当前应用的压缩任务。已完成（agent:task-contract-fixer，2026-11-07）：`GroupBatchArchiver` 的两个 `AtomicBoolean` 换成 `TaskSession`，`SnapshotCreator` 把 `session::startAttached` 交给 `SnapshotCommitter`，被中断的载荷任务（`ERR_CANCELLED` 且已强制取消）按 `Cancelled` 结束、不进任何名单；发布后仍按 AS-14 算成功（AS-25.1）。验收 `ArchiveForceCancelTest`。未做真机验收。
+- [x] 按现状重写 I1、I2 的联合验收。已完成（agent:task-contract-fixer，2026-11-07），见下面「I1、I2 联合验收（按现状）」。
+
+#### I1、I2 联合验收（按现状）
+
+旧计划的 I1、I2 以 `FifoGuard` 和 open 超时为前提，D3 作废后改写为下面四条，每条对应可运行的测试（`./gradlew test` 内）：
+
+| 不变量 | 内容 | 测试 |
+|---|---|---|
+| I1-a | `start()` 阻塞到终态并返回 `CompressErrorCode`；返回时恰好一次终态回调、码与返回值相同、之后无进度；至多执行一次 | `TaskRunTest` |
+| I1-b | `cancel()` 中断正在运行的 `start()`，包括 tar 不写输出（阻塞在读源）的阶段：2 秒内返回 `ERR_CANCELLED`，Root 侧 tar 经 `stopTar` 结束；启动前取消不碰 tar | `TaskContractInvariantTest`（I1 两条，真实 FIFO）、`TarProcessesTest`（真实进程） |
+| I1-c | 用户取消只有 `TaskSession` 一个来源；存档、批量存档、恢复的强制取消都经它中断当前任务 | `CancelFlagSourceGuardTest`（源码扫描）、`ArchiveForceCancelTest`、`RestoreCancellationTest`、`TaskSessionTest` |
+| I2 | 管线任一侧失败，另一侧在有限时间内退出：tar 打开写端前失败、读端出错时 tar 仍在写、读端出错时 tar 不写输出 | `TarFifoTransferTest`（前两种）、`TaskContractInvariantTest`（I2，第三种） |
+
+仍要真机确认的只有 Root 进程上的行为：批量存档大应用时强制取消 2 秒内停止、Root 进程下没有残留 `libtar-cli.so`；杀掉 Root 服务进程时压缩任务以失败返回。
+- [x] r09-4 余项：`GroupBatchArchiver` 逐项推进链抽成可测函数并补测试。已完成（agent:batch-result-fixer，2026-11-07）：推进链抽成不依赖 Android 的 `archiveSequentially`，`GroupBatchArchiver` 只做接线；`BatchArchiveSequenceTest` 用真实 `launchWithFinish` 覆盖各种取消下全局锁与逐项锁都释放、结束回调恰好一次，见 [r09-4](../reviews/2026-11-06-architecture/r09-fix-locks.md) 落地记录。
+- [x] r11-2：实例备份的读取告警进结果（`instance-sdk` AIDL 末尾追加警告字段），批量存档完成对话框汇总告警，替代逐项 Toast。已完成（agent:batch-result-fixer，2026-11-07）：AIDL 只有 `call(String)`、结果是 JSON，所以改为在结果 JSON 里加可选 `warnings` 字段（AS-03.6），不动 AIDL；实例返回文案逐行带告警；批量存档改由完成进度框汇总、成功列表逐项列出，单应用快照合并成一条提示。未在真机制造读取失败验证，见 [r11-2](../reviews/2026-11-06-architecture/r11-fix-integration.md) 落地记录。
+- [x] 剩余三处固定「已有批量任务进行中」提示（`AppsFragment` 卸载、`AddAppsResultUi` 两处）：要先让 `AppDataRepository` 的 `Busy` 带上占用原因。已完成（agent:batch-result-fixer，2026-11-07）：三种 `Busy` 带 `BusyReason`，三处按原因提示；卸载挡的是任意目录的占用，非批处理时用新文案，见 [r09-3](../reviews/2026-11-06-architecture/r09-fix-locks.md) 落地记录。
 
 ### 第 6 批：快照域结构债
 
-- [ ] r05-2 清单原子更新、r05-5 提交器、r05-6 布局类与清扫、r05-8 有效配置解析。
-- [ ] r10-2 余项：清单 `formatVersion`，与 r05-2 一起设计，让旧版本不再整份重写新格式清单。
-- [ ] r10-5：APK 摘要缓存、可取消的摘要计算、批量删除只扫一次清单。
-- [ ] r10-7：并入 r05-6 的清扫入口，清掉残留的无清单目录。
-- [ ] `ArchiveManager.cleanupArchivedApks` 删版本目录的条件抽成纯函数并补单测。
+- [x] r05-2 清单原子更新、r05-5 提交器、r05-6 布局类与清扫、r05-8 有效配置解析。
+  - [x] r05-2 清单原子更新。已完成（agent:storage-fixer，2026-11-07）：`archive/SnapshotManifests.kt` 是已提交清单的唯一改写入口（临时文件读回比对、改名为备份、换入、删备份，失败放回），锁定切换改调 `ArchiveManager.setArchiveLocked`，`MetaInfoHelper.writeToArchive` 删除；加载时清单解析失败置 `archivesComplete = false`。需求 AS-29，决策 [快照清单的格式版本与原子更新](../../docs/decisions/snapshot-manifest-format-version.md)，`SnapshotManifestsTest`、`ArchivedAppManifestLoadTest` 覆盖，见 [r05-2](../reviews/2026-11-06-architecture/r05-snapshot-domain.md) 落地记录。
+  - [x] r05-6 布局类与清扫。已完成（agent:storage-fixer，2026-11-07）：`archive/PackageDirLayout.kt` 定义保留名、待提交目录名、APK 暂存目录名和 APK 路径，`SharedApks.DIR_NAME`、`InstancePaths.ROOT_DIR`/`COMMITTING_SUFFIX`、`APK_STAGING_DIR` 改为它的别名；`archive/manage/PackageDirSweeper.kt` 在 `reconcileInstances` 的包级锁内清扫。需求 AS-30，`PackageDirLayoutTest`、`PackageDirSweeperTest` 覆盖，见 [r05-6](../reviews/2026-11-06-architecture/r05-snapshot-domain.md) 落地记录。未做：时间线导出带上共享 APK。
+  - [x] r05-5 提交器。已完成（agent:commit-fixer，2026-11-07）：`SnapshotCommitter` 供 `SnapshotCreator` 与 `InstanceStore` 共用，`ArchiveMaker.makeSnapshot` 失败抛 `SnapshotPrepareException`（带原因和文案），需求 AS-28.1、AS-28.2，见 [r05-5](../reviews/2026-11-06-architecture/r05-snapshot-domain.md) 落地记录。
+  - [x] r05-8 有效配置解析与计划构建。已完成（agent:commit-fixer，2026-11-07）：`archive/DataItemPlan.kt` 的 `resolveSnapshotConfig`、`planSnapshotItems`、`planRestoreSelection` 为纯函数，制作、恢复、保留策略、批量存档筛选共用，`DataItemPlanTest` 覆盖，见 [r05-8](../reviews/2026-11-06-architecture/r05-snapshot-domain.md) 落地记录。
+- [x] r10-2 余项：清单 `formatVersion`，与 r05-2 一起设计，让旧版本不再整份重写新格式清单。已完成（agent:storage-fixer，2026-11-07）：新清单写 `formatVersion = 1`（缺省为 0）；改写只改目标键并保留其余键；读到更高版本只读不写（理由见决策）。需求 AS-29.2，`SnapshotManifestsTest` 覆盖，见 [r10-2](../reviews/2026-11-06-architecture/r10-fix-archive.md) 落地记录。早于本版本的设备仍会整份重写，多设备仍要一起升级。
+- [x] r10-5：APK 摘要缓存、可取消的摘要计算、批量删除只扫一次清单。已完成（agent:commit-fixer，2026-11-07）：摘要按「路径、大小、修改时间」缓存在本机 MMKV，制作前的摘要计算在每个未命中缓存的文件前检查强制取消；保留策略和时间线批删经 `SharedApkReclaim` 每个包目录只扫一次清单；需求 AS-28.3、AS-28.4，`SharedApkDigestTest` 覆盖，见 [r10-5](../reviews/2026-11-06-architecture/r10-fix-archive.md) 落地记录。未做：复用命中后提交前预检跳过 APK 包的 md5、摘要计算的进度显示。
+- [x] r10-7：并入 r05-6 的清扫入口，清掉残留的无清单目录。已完成（agent:storage-fixer，2026-11-07）：清扫删除超过 24 小时的 `.snapshot-*.pending` 和空目录，补完两步改名中断的快照，非空且无清单的目录只记日志不删。AS-30.2、AS-30.3，见 [r10-7](../reviews/2026-11-06-architecture/r10-fix-archive.md) 落地记录。
+- [x] `ArchiveManager.cleanupArchivedApks` 删版本目录的条件抽成纯函数并补单测。已完成（agent:storage-fixer，2026-11-07）：`apkVersionDirRemovable(firstListing, stem, relist)`，两次列目录都改用 `listDirOrNull`，重列返回 null 不算空；`ApkVersionDirRemovableTest` 覆盖（AS-02.2）。
 - [ ] 之后再排旧计划 Phase E 与 r02-5、r02-6、r02-7。
 
 ## 验收标准
 
 - [ ] 每批的验收写在对应决策记录或审查问题的「方案」里，该批完成时逐项打勾并引用测试名。
-- [ ] 旧计划 I1–I5 在第 5 批结束时全部成立。
+- [ ] 旧计划 I1–I5 在第 5 批结束时全部成立。2026-11-07（agent:task-contract-fixer）：I1、I2 按上面改写后的四条由测试守住；I3 只在压缩侧成立（解压失败没有 tar stderr）；I4、I5 见第 3、4 批。真机项未做，所以不打勾。
 
 ## 风险与依赖
 

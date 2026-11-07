@@ -75,4 +75,10 @@ class SnapshotSideStateTest {
         meta.permissionsState = MetaInfoHelper.SIDE_STATE_SAVED
         assertTrue(snapshotWarnings(meta).isEmpty())
     }
+
+    /** 实例备份的返回文案：有告警时逐行接在成功文案后。 */
+    @Test fun `instance backup message carries warning lines only when present`() {
+        assertEquals("已更新", withWarningLines("已更新", ""))
+        assertEquals("已更新\n未能读取 SSAID\n未能读取权限", withWarningLines("已更新", "未能读取 SSAID\n未能读取权限"))
+    }
 }

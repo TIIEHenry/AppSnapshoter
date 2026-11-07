@@ -28,7 +28,7 @@ class RestoreCompletionOrderTest {
         val pkg = MetaPackageInfo("A", "com.a", 1L, "1.0", 0L, 0, 0L, 0L)
         val meta = MetaInfo(pkg, 0, "", emptyList(), null, emptyList(), makeTime, false)
         val archive = ArchiveItem(meta, app.appInfo, "snap", "/data/com.a/snap", emptyList())
-        app.archives[archive.name] = archive
+        app.replaceArchives(mapOf(archive.name to archive))
         return app to archive
     }
 

@@ -8,9 +8,7 @@ class GroupMembershipResolverTest {
 
     private fun groupWith(id: String, vararg pkgs: String): SnapGroup {
         val group = SnapGroup(id)
-        pkgs.forEach { pkg ->
-            group.apps.add(ArchivedApp(group, "/data/$pkg", "/icons/$pkg.png"))
-        }
+        group.replaceApps(pkgs.map { pkg -> ArchivedApp(group, "/data/$pkg", "/icons/$pkg.png") })
         return group
     }
 

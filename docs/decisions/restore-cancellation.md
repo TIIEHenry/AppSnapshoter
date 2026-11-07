@@ -51,7 +51,7 @@ provider 一侧已经具备安全中断单个数据项的能力：`ZstdDecompres
 - 行为变化：强制取消从「等当前项跑完」变成「立即生效」；批处理失败名单会多出「部分恢复」这一类原因；挂在界面作用域上的恢复在作用域取消时不再被中断。
 - 用户可见文案：三种语言各增加「已取消，未改动」和「已强制取消，应用处于部分恢复状态。已替换：%1$s；未替换：%2$s」两条。
 - 旧快照与存储格式不受影响。不改 AIDL；`ITaskHandler.cancel()` 已存在。
-- 加固计划 D1 的 `TaskSession` 由本篇先建出第一片（两级标志加当前 handler），`int start()`、删除 `state()` 等契约改写仍在新计划里。
+- 加固计划 D1 的 `TaskSession` 由本篇先建出第一片（两级标志加当前 handler）。`int start()`、删除 `state()` 等契约改写已在 2026-11-07 第 5 批完成，`TaskSession.startAttached` 返回任务的错误码。
 - 实施后要改的现行文档：`docs/systems/snapshot/INSTANCE.md` 第 284 行、`docs/systems/snapshot/group-batch-restore/03-ui-design.md` 的「取消行为」、`06-quality-roadmap.md` 与 `07-appendix.md` 的取消行、`docs/systems/snapshot/INDEX.md` 的并发段。实施前这些段落描述的是旧代码行为，[现行权威表](../current-sources.md) 已登记以本篇为准。
 
 ## 实施与验收
@@ -76,7 +76,7 @@ agent:cancel-fixer，2026-11-07。按上面的清单落地，和清单不同的�
 - APK 解压完成、`pm install` 发起之前若已强制取消，不再安装，APK 计入未替换；安装发起后照决定第 4 条处理。
 - 全部数据项都已替换后才到达的强制取消不再拦截权限、SSAID 和恢复记录：已经没有「剩余项」，这时停下只会留下一个数据完整、权限缺失、又落回「自上次恢复以来」的应用。
 - 时间线批量删除和导出也改用 `TaskSession`，它们的「强制取消」按钮调用普通 `cancel()`，去掉了只写不读的 `isForceCancelled`。
-- 分组批量存档（`GroupBatchArchiver` / `SnapshotCreator`）的强制取消仍只在任务之间生效，不在本篇范围，见 [r03-2](../../dev/reviews/2026-11-06-architecture/r03-compression-pipeline.md) 落地记录。
+- 分组批量存档（`GroupBatchArchiver` / `SnapshotCreator`）的强制取消不在本篇范围。2026-11-07 第 5 批已让它经同一个 `TaskSession` 中断当前压缩任务，语义见 AS-25.1 与 [r03-2](../../dev/reviews/2026-11-06-architecture/r03-compression-pipeline.md) 落地记录。
 
 验收测试：`RestoreCancellationTest`（起点前普通取消与协程取消都不改写任何项；起点后协程取消不中断、全部项完成并写记录；第二项之前强制取消得到已替换 `[data]`、未替换 `[user, user_de]`、不写记录；阻塞中的解压任务被强制取消后该项目标不变；普通取消不中断当前应用）、`TaskSessionTest`、`GroupRestoreLoopTest`（部分恢复进入失败名单并停止，起点前取消不进任何名单，普通取消与作用域取消都做完当前应用、不开始下一个）。真机验收未做。
 

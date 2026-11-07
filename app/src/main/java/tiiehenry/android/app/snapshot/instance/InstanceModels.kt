@@ -1,6 +1,7 @@
 package tiiehenry.android.app.snapshot.instance
 
 import com.alibaba.fastjson2.JSON
+import tiiehenry.android.app.snapshot.archive.make.SnapshotWarning
 import java.util.UUID
 
 data class AppInstance(
@@ -30,6 +31,12 @@ object InstanceError {
     const val META_WRITE_FAILED = "META_WRITE_FAILED"
     const val SLOT_INVALID = "SLOT_INVALID"
 }
+
+/** 备份已提交；[message] 已带上 [warnings] 的文案。 */
+data class InstanceBackupResult(
+    val message: String,
+    val warnings: List<SnapshotWarning>,
+)
 
 class InstanceException(
     message: String,

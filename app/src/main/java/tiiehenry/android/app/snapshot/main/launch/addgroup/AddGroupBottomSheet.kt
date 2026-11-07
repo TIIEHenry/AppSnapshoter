@@ -15,7 +15,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
-import tiiehenry.android.app.snapshot.SingletonViewModelFactory
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.databinding.BottomSheetAddGroupBinding
@@ -32,9 +31,7 @@ class AddGroupBottomSheet : BottomSheetDialogFragment() {
     private var _binding: BottomSheetAddGroupBinding? = null
     private val binding get() = _binding!!
     private val viewModel: LauncherViewModel by activityViewModels()
-    private val snapshotViewModel: SnapshotViewModel by activityViewModels {
-        SingletonViewModelFactory(SnapshotApp.getViewModel())
-    }
+    private val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
 
     private lateinit var userIdSpinner: Spinner
     private val userInfoList = mutableListOf<UserInfoHide>()

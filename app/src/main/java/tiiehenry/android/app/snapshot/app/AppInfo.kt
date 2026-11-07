@@ -10,7 +10,9 @@ import android.util.Log
 import androidx.appcompat.content.res.AppCompatResources
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.utils.ApksUtil
+import tiiehenry.android.app.snapshot.utils.InstallState
 import tiiehenry.android.app.snapshot.utils.drawableToBitmap
+import tiiehenry.android.app.snapshot.utils.installStateOf
 import tiiehenry.android.snapshot.app.AppPermission
 import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.IFileSystem
@@ -69,8 +71,21 @@ data class AppInfo(
         }
     }
 
-    val label: String by lazy {
-        loadLabel(appManager) ?: archiveLabel ?: packageName
+    @Volatile
+    private var resolvedLabel: String? = null
+
+    /** 查不到安装状态或系统名称时不缓存回退值，Root 服务重连后下次读取取回系统名称。 */
+    val label: String
+        get() = resolvedLabel ?: resolveLabel()
+
+    private fun resolveLabel(): String {
+        val state = installStateOf { appManager.isInstalled(packageName, userId) }
+        val system = if (state == InstallState.INSTALLED) {
+            runCatching { appManager.loadLabel(packageName, userId) }.getOrNull()
+        } else null
+        val label = system ?: archiveLabel ?: packageName
+        if (system != null || state == InstallState.NOT_INSTALLED) resolvedLabel = label
+        return label
     }
 
     fun loadArchiveIcon(fs: IFileSystem, path: String): Bitmap? {
@@ -97,10 +112,10 @@ data class AppInfo(
         return null
     }
 
+    /** 未安装或查不到时为 null。 */
     fun loadLabel(appManager: IAppManager): String? {
-        if (appManager.isInstalled(packageName, userId)) {
-            return appManager.loadLabel(packageName, userId)
-        } else return null
+        if (installStateOf { appManager.isInstalled(packageName, userId) } != InstallState.INSTALLED) return null
+        return appManager.loadLabel(packageName, userId)
     }
 
     fun getApplicationInfo(appManager: IAppManager): ApplicationInfo? {

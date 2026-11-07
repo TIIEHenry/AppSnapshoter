@@ -50,7 +50,7 @@ class ExclusiveOwnerIndexTest {
 
     private fun SnapGroup.row(pkg: String, dir: String): ArchivedApp {
         val app = ArchivedApp(this, dir, "/icons/$pkg.png")
-        apps.add(app)
+        replaceApps(apps + app)
         return app
     }
 }

@@ -80,6 +80,8 @@ r01-4 至 r01-7、r02-7、r04-2、r04-3、r04-6 至 r04-8、r05-2、r05-5 至 r0
 - 加固计划：结束旧计划，另立 [架构加固第二期](../../plans/2026-11-arch-hardening.md)。旧计划有他人未提交改动，等提交后改为「被替代」再归档。
 - 顺带发现 meta 包名与存档目录的一致性没有校验，记在 [inbox](../../../archive/dev/inbox/security/meta-package-name-mismatch.md)。
 
+落地（agent:main，2026-11-07）：前两条决定已按决策记录实现。额外项目的允许域在 `ExtraItemTargets`，制作、恢复预检和配置编辑共用；恢复取消在 `RestoreCancellation` 与 `TaskSession`，存档侧的强制取消随第二期第 5 批接入（AS-25）。meta 包名校验已实现，inbox 条目已归档。
+
 ## 修复复审裁定
 
 r07 至 r11 的 17 条由 agent:fable-verifier 独立核对并裁定处置（2026-11-06）：成立 15、收窄 2（r09-4、r10-6）、不成立 0、重复 0。级别都维持作者原判：P1 一条（r10-1）、P2 六条、P3 十条。r08-1 在接到本机的 Android 16 真机和 JVM 上各做了一次实验，r08-2 在 JVM 上实验，其余按代码核对。各条的依据和方案写在分路文件里；下面只列处置。

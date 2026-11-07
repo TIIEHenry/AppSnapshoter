@@ -6,9 +6,7 @@
 
 ```kotlin
 // Fragment 获取 SnapshotViewModel
-private val snapshotViewModel: SnapshotViewModel by activityViewModels {
-    SingletonViewModelFactory(SnapshotApp.getViewModel())
-}
+private val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
 private val timelineViewModel: TimelineViewModel by activityViewModels()
 
 // 恢复（新增公共方法）

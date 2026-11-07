@@ -38,9 +38,11 @@ summary: "编译、调试和安装 AppSnapshoter 开发版本"
 ## 项目结构
 
 ```
-app/           → api, hiddenapi, provider
+app/           → api, instance-sdk, provider
 provider/      → api, hiddenapi, systemapi, io-nativefs, io-tar, io-zstd
 ```
+
+依赖图以 [架构总览](../../architecture/overview.md#模块依赖图) 为准，`ModuleDependencyGraphTest` 核对它与 Gradle 一致。
 
 ## 发布
 

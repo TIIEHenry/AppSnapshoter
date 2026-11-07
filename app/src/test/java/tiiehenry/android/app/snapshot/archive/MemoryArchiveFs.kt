@@ -15,8 +15,13 @@ import java.nio.file.Paths
 internal class MemoryArchiveFs : IFileSystem by BatchTestStubFileSystem {
     val files = linkedMapOf<String, String>()
     val dirs = mutableSetOf("/")
+    /** Last-modified times by path; missing paths report [defaultMtime]. */
+    val mtimes = mutableMapOf<String, Long>()
+    var defaultMtime = 0L
 
     private fun norm(path: String) = Paths.get(path).normalize().toString()
+
+    override fun getLastModifiedTime(path: String): Long = mtimes[norm(path)] ?: defaultMtime
     private fun under(path: String, root: String) = path == root || path.startsWith("$root/")
 
     fun install(): MemoryArchiveFs = apply {

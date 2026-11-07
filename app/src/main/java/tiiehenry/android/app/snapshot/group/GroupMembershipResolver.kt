@@ -58,9 +58,7 @@ object GroupMembershipResolver {
         Paths.get(archived.packageDir).fileName.toString()
 
     fun containsPackage(group: SnapGroup, packageName: String): Boolean {
-        synchronized(group.apps) {
-            return group.apps.any { packageNameOf(it) == packageName }
-        }
+        return group.apps.any { packageNameOf(it) == packageName }
     }
 
     fun findExclusiveOwners(
@@ -114,7 +112,7 @@ object GroupMembershipResolver {
         val exclusive = linkedMapOf<String, MutableList<SnapGroup>>()
         val shared = linkedMapOf<String, MutableList<SnapGroup>>()
         for (group in groups) {
-            val members = synchronized(group.apps) { group.apps.toList() }
+            val members = group.apps
             for (app in members) {
                 val pkg = packageNameOf(app)
                 val key = "$pkg:${group.userId}"
@@ -145,7 +143,7 @@ object GroupMembershipResolver {
         val map = linkedMapOf<Pair<String, Int>, MutableList<SnapGroup>>()
         for (group in groups) {
             if (!group.isExclusive) continue
-            val members = synchronized(group.apps) { group.apps.toList() }
+            val members = group.apps
             for (app in members) {
                 val pkg = packageNameOf(app)
                 val key = pkg to group.userId

@@ -35,7 +35,7 @@ sealed class ArchiveListItem {
         val name: String,
         /**
          * 投影时 apps 指纹（包名、档数量、最新档名、制作时间、锁定、运行、安装状态）。
-         * 同一 [SnapGroup] 原地改 [SnapGroup.apps] 后，DiffUtil 禁止再读 live `group.apps`。
+         * 新旧两项指向同一个 [SnapGroup]，重载后两边读到的都是新快照，DiffUtil 禁止再读 live `group.apps`。
          */
         val appsFingerprint: List<String>,
     ) : ArchiveListItem()
@@ -47,11 +47,9 @@ sealed class ArchiveListItem {
     ) : ArchiveListItem()
 }
 
-/** 物化 [ArchiveListItem.GroupCard.appsFingerprint]；读 [SnapGroup.apps] 成员时加锁，状态在锁外采集。 */
-internal fun archiveAppsFingerprint(group: SnapGroup): List<String> {
-    val apps = synchronized(group.apps) { group.apps.toList() }
-    return apps.map { appCellFingerprint(captureAppCellSnapshot(it)) }
-}
+/** 物化 [ArchiveListItem.GroupCard.appsFingerprint]。 */
+internal fun archiveAppsFingerprint(group: SnapGroup): List<String> =
+    group.apps.map { appCellFingerprint(captureAppCellSnapshot(it)) }
 
 /** 网格项内容比较：data class 不含 [ArchivedApp.archives]，必须显式带上最新档。 */
 internal fun archivedAppListContentsTheSame(oldItem: ArchivedApp, newItem: ArchivedApp): Boolean {
@@ -62,8 +60,9 @@ internal fun archivedAppListContentsTheSame(oldItem: ArchivedApp, newItem: Archi
 
 internal fun archivedAppListFingerprint(item: ArchivedApp): String {
     val pkg = GroupMembershipResolver.packageNameOf(item)
-    val latest = item.latestArchive
-    val count = synchronized(item.archives) { item.archives.size }
+    val archives = item.archives
+    val latest = archives.values.maxByOrNull { it.metaInfo.makeTime }
+    val count = archives.size
     return "$pkg:$count:${latest?.name.orEmpty()}:${latest?.metaInfo?.makeTime ?: 0L}"
 }
 
@@ -87,6 +86,8 @@ data class AppCellSnapshot(
     val locked: Boolean,
     val running: Boolean,
     val packageStatus: PackageStatus,
+    /** Root 服务重连后名称从包名换回系统名称时也要重新 bind。 */
+    val label: String = packageName,
 )
 
 internal fun appCellFingerprint(snapshot: AppCellSnapshot): String =
@@ -95,8 +96,9 @@ internal fun appCellFingerprint(snapshot: AppCellSnapshot): String =
 
 internal fun captureAppCellSnapshot(item: ArchivedApp): AppCellSnapshot {
     val packageName = GroupMembershipResolver.packageNameOf(item)
-    val latest = item.latestArchive
-    val count = synchronized(item.archives) { item.archives.size }
+    val archives = item.archives
+    val latest = archives.values.maxByOrNull { it.metaInfo.makeTime }
+    val count = archives.size
     val lockName = if (item.hasAppInfo()) item.appInfo.packageName else packageName
     val packageStatus = if (item.hasAppInfo()) {
         AppStatusHelper.getPackageStatus(item)
@@ -113,6 +115,7 @@ internal fun captureAppCellSnapshot(item: ArchivedApp): AppCellSnapshot {
         locked = item.group.config.isLocked(lockName),
         running = item.isRunning,
         packageStatus = packageStatus,
+        label = if (item.hasAppInfo()) item.appInfo.label else packageName,
     )
 }
 

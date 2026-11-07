@@ -58,6 +58,7 @@ class TarFifoTransferTest {
                     FileOutputStream(relayPath).use { it.write(payload) }
                     FileOutputStream(stderrPath).use { it.write("warn".toByteArray()) }
                 },
+                stopTar = {},
                 readStderr = { stderrText.set(it.bufferedReader().readText()) },
                 consumeRelay = { received.set(it.copyTo(OutputStream.nullOutputStream())) }
             )
@@ -78,6 +79,7 @@ class TarFifoTransferTest {
                     Thread.sleep(300)
                     returnedAt.set(System.nanoTime())
                 },
+                stopTar = {},
                 readStderr = { it.readBytes() },
                 consumeRelay = {
                     it.copyTo(OutputStream.nullOutputStream())
@@ -95,6 +97,7 @@ class TarFifoTransferTest {
                 relayTarFifo(
                     held(stderrPath), held(relayPath), TaskCancellation(),
                     startTar = { throw IllegalStateException("tar not started") },
+                    stopTar = {},
                     readStderr = { it.readBytes() },
                     consumeRelay = { it.copyTo(OutputStream.nullOutputStream()) }
                 )
@@ -112,6 +115,7 @@ class TarFifoTransferTest {
                 relayTarFifo(
                     held(stderrPath), held(relayPath), TaskCancellation(),
                     startTar = {},
+                    stopTar = {},
                     readStderr = { it.readBytes() },
                     consumeRelay = { it.copyTo(OutputStream.nullOutputStream()) }
                 )
@@ -135,6 +139,7 @@ class TarFifoTransferTest {
                             repeat(64) { out.write(ByteArray(64 * 1024)) }
                         }
                     },
+                    stopTar = {},
                     readStderr = { it.readBytes() },
                     consumeRelay = {
                         writerOpen.await()

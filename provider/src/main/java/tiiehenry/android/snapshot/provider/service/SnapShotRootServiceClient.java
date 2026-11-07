@@ -3,7 +3,9 @@ package tiiehenry.android.snapshot.provider.service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -18,9 +20,29 @@ public class SnapShotRootServiceClient extends IServiceClient<ISnapShotRootServi
 
     public String packageName;
 
+    private final RootServiceAwait rootAwait = new RootServiceAwait(
+            task -> new Handler(Looper.getMainLooper()).post(task),
+            IServiceClient::isMainThread);
+
     public SnapShotRootServiceClient(String providerPkg) {
         super();
         this.packageName = providerPkg;
+    }
+
+    /**
+     * Returns the connected service, rebinding first if the binder has died or was never bound.
+     * Off the main thread this waits for the bind; on the main thread it starts the bind and
+     * throws {@link IllegalStateException} at once.
+     */
+    @NonNull
+    public ISnapShotRootService awaitService(@NonNull Context context) {
+        return rootAwait.await(this::liveClient, () -> fetchRemote(context), () -> waitFetch(context));
+    }
+
+    @Nullable
+    private ISnapShotRootService liveClient() {
+        ISnapShotRootService current = client;
+        return current != null && current.asBinder().isBinderAlive() ? current : null;
     }
 
     @Override
@@ -54,15 +76,6 @@ public class SnapShotRootServiceClient extends IServiceClient<ISnapShotRootServi
     }
 
     public static final ConcurrentHashMap<String, SnapShotRootServiceClient> instancesMap = new ConcurrentHashMap<>();
-
-    /**
-     * 如果继承了该类，需要在子类中需要重新实现INSTANCE
-     *
-     * @return
-     */
-    public static SnapShotRootServiceClient getInstance() {
-        return getInstance("tiiehenry.android.app.snapshot");
-    }
 
     public static SnapShotRootServiceClient getInstance(String providerPkg) {
         return instancesMap.computeIfAbsent(providerPkg, SnapShotRootServiceClient::new);

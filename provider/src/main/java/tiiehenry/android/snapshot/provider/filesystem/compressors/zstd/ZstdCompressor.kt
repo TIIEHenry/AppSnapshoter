@@ -5,25 +5,26 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.github.luben.zstd.Zstd
 import com.github.luben.zstd.ZstdOutputStream
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import nota.io.FlowableStreamParallelCopier
 import tiiehenry.android.snapshot.file.ICompressCallback
 import tiiehenry.android.snapshot.file.IFileSystem
-import tiiehenry.android.snapshot.fs.CompressState
-import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
-import tiiehenry.android.snapshot.provider.filesystem.CompressResult
+import tiiehenry.android.snapshot.fs.CompressErrorCode
+import tiiehenry.android.snapshot.provider.filesystem.CompressFailure
 import tiiehenry.android.snapshot.provider.filesystem.IAlgorithmCompressor
 import tiiehenry.android.snapshot.provider.filesystem.TaskCancellation
-import tiiehenry.android.snapshot.provider.filesystem.measuredTreeBytes
-import tiiehenry.android.snapshot.provider.filesystem.finishCompress
-import tiiehenry.android.snapshot.provider.filesystem.transferTarFifo
-import tiiehenry.android.snapshot.provider.utils.normalizeTarStdErr
+import tiiehenry.android.snapshot.provider.filesystem.TaskEvents
+import tiiehenry.android.snapshot.provider.filesystem.compressTask
+import tiiehenry.android.snapshot.provider.filesystem.compressThroughTar
+import tiiehenry.android.snapshot.provider.filesystem.prepareTarCompress
 import tiiehenry.android.snapshot.task.ITaskHandler
 import java.io.IOException
 import java.io.InputStream
@@ -33,34 +34,7 @@ import java.io.InputStream
  */
 internal object ZstdCompressor : IAlgorithmCompressor {
     private const val TAG = "ZstdCompressor"
-
-    /**
-     * 将压缩回调的完成/失败同步到 [ITaskHandler] 状态，供 SnapshotCreator 中止判定。
-     */
-    private fun wrapStatefulCallback(
-        callback: ICompressCallback,
-        setState: (Int) -> Unit
-    ): ICompressCallback {
-        return object : ICompressCallback.Stub() {
-            override fun onStart() {
-                callback.onStart()
-            }
-
-            override fun onProgress(bytesWritten: Long, bytesPerS: Long) {
-                callback.onProgress(bytesWritten, bytesPerS)
-            }
-
-            override fun onDone(originSize: Long, targetSize: Long, md5: String) {
-                setState(CompressState.COMPRESS_STATE_COMPLETE)
-                callback.onDone(originSize, targetSize, md5)
-            }
-
-            override fun onError(msg: String?) {
-                setState(CompressState.COMPRESS_STATE_ERROR)
-                callback.onError(msg)
-            }
-        }
-    }
+    private const val CANCELLED = "Compression cancelled"
 
     override fun compress(
         context: Context,
@@ -73,67 +47,9 @@ internal object ZstdCompressor : IAlgorithmCompressor {
         callback: ICompressCallback
     ): ITaskHandler {
         Log.i(TAG, "start compress $dir to $targetFile, level: $compressLevel")
-        return object : ITaskHandler.Stub() {
-            var state = CompressState.COMPRESS_STATE_NONE
-            val cancellation = TaskCancellation()
-
-            override fun id(): String {
-                return "zstd:" + dir + ">" + targetFile
-            }
-
-            override fun state(): Int {
-                return state
-            }
-
-            override fun start() {
-                state = CompressState.COMPRESS_STATE_RUNNING
-                doCompress(
-                    context,
-                    fileSystem,
-                    dir,
-                    targetFile,
-                    excludes,
-                    excludeFiles,
-                    compressLevel,
-                    cancellation,
-                    wrapStatefulCallback(callback) { state = it }
-                )
-            }
-
-            override fun cancel() {
-                cancellation.cancel()
-            }
-        }
-    }
-
-    private fun doCompress(
-        context: Context,
-        fileSystem: IFileSystem,
-        dir: String,
-        targetFile: String,
-        excludes: List<String>,
-        excludeFiles: List<String>,
-        compressLevel: Int,
-        cancellation: TaskCancellation,
-        callback: ICompressCallback
-    ) {
-        if (!fileSystem.exists(dir)) {
-            callback.onError("source not exists")
-            return
-        }
-        if (fileSystem.exists(targetFile)) {
-            callback.onError("target exists")
-            return
-        }
-        callback.onStart()
-        fileSystem.mkdirs(fileSystem.getParent(targetFile) ?: "")
-        val originalSize = measuredTreeBytes(fileSystem, listOf(dir)) {
-            callback.onError(it)
-        } ?: return
-        runBlocking {
-            streamToTarget(
-                context, fileSystem, targetFile, originalSize, compressLevel, cancellation, callback
-            ) { stderr, relay ->
+        return compressTask("zstd:$dir>$targetFile", callback, CANCELLED) { cancellation, events ->
+            val originalSize = prepareTarCompress(fileSystem, listOf(dir), targetFile, events)
+            streamToTarget(context, fileSystem, targetFile, originalSize, compressLevel, cancellation, events) { stderr, relay ->
                 fileSystem.createTarArchive(dir, "-", excludes, excludeFiles, stderr, relay)
             }
         }
@@ -148,171 +64,70 @@ internal object ZstdCompressor : IAlgorithmCompressor {
         callback: ICompressCallback
     ): ITaskHandler {
         Log.i(TAG, "start compress multiple files to $targetFile, level: $compressLevel")
-        return object : ITaskHandler.Stub() {
-            var state = CompressState.COMPRESS_STATE_NONE
-            val cancellation = TaskCancellation()
-
-            override fun id(): String {
-                return "zstd:multiple>" + targetFile
-            }
-
-            override fun state(): Int {
-                return state
-            }
-
-            override fun start() {
-                state = CompressState.COMPRESS_STATE_RUNNING
-                doCompressMultiple(
-                    context,
-                    fileSystem,
-                    files,
-                    targetFile,
-                    compressLevel,
-                    cancellation,
-                    wrapStatefulCallback(callback) { state = it }
-                )
-            }
-
-            override fun cancel() {
-                cancellation.cancel()
-            }
-        }
-    }
-
-    private fun doCompressMultiple(
-        context: Context,
-        fileSystem: IFileSystem,
-        files: List<String>,
-        targetFile: String,
-        compressLevel: Int,
-        cancellation: TaskCancellation,
-        callback: ICompressCallback
-    ) {
-        if (files.isEmpty()) {
-            callback.onError("no files to compress")
-            return
-        }
-        files.forEach { filePath ->
-            if (!fileSystem.exists(filePath)) {
-                callback.onError("source not exists: $filePath")
-                return
-            }
-        }
-        if (fileSystem.exists(targetFile)) {
-            callback.onError("target exists")
-            return
-        }
-        callback.onStart()
-        fileSystem.mkdirs(fileSystem.getParent(targetFile) ?: "")
-        val originalSize = measuredTreeBytes(fileSystem, files) {
-            callback.onError(it)
-        } ?: return
-        runBlocking {
-            streamToTarget(
-                context, fileSystem, targetFile, originalSize, compressLevel, cancellation, callback
-            ) { stderr, relay ->
+        return compressTask("zstd:multiple>$targetFile", callback, CANCELLED) { cancellation, events ->
+            val originalSize = prepareTarCompress(fileSystem, files, targetFile, events)
+            streamToTarget(context, fileSystem, targetFile, originalSize, compressLevel, cancellation, events) { stderr, relay ->
                 fileSystem.createTarArchiveForMultiple(files, "-", stderr, relay)
             }
         }
     }
 
-    private suspend fun streamToTarget(
+    private fun streamToTarget(
         context: Context,
         fileSystem: IFileSystem,
         targetFile: String,
         originalSize: Long,
         compressLevel: Int,
         cancellation: TaskCancellation,
-        callback: ICompressCallback,
+        events: TaskEvents,
         startTar: (String, String) -> Unit
-    ) {
-        try {
-            val transferred = transferTarFifo(
-                fileSystem,
-                cancellation,
-                reportError = { callback.onError(it) },
-                startTar = { stderr, relay ->
-                    try {
-                        startTar(stderr, relay)
-                    } catch (exception: Exception) {
-                        Log.e(TAG, "Tar packaging failed: ${exception.message}", exception)
-                        throw exception
-                    }
-                },
-                readStderr = { input ->
-                    try {
-                        input.bufferedReader().use { reader ->
-                            Log.i(
-                                TAG,
-                                "stdErr: ${normalizeTarStdErr(context.packageName, reader.readText())}"
-                            )
-                        }
-                    } catch (error: Exception) {
-                        LogHelper.e(TAG, "packageAndCompress#getStdErr", "Failed to get std err.", error)
-                        throw error
-                    }
-                },
-                consumeRelay = { input ->
-                    compressTarStream(
-                        fileSystem, input, targetFile, compressLevel, callback, cancellation
-                    )
-                }
-            )
-            if (!transferred) return
-            when (finishCompress(cancellation.cancelled.get(), fileSystem.exists(targetFile))) {
-                CompressResult.DONE -> {
-                    val compressedSize = fileSystem.length(targetFile)
-                    val md5 = fileSystem.md5(targetFile)
-                    callback.onDone(originalSize, compressedSize, md5)
-                }
-                CompressResult.CANCELLED -> throw CancellationException("Compression cancelled")
-                CompressResult.MISSING -> callback.onError(
-                    "Compression completed but target file not found"
-                )
-            }
-        } catch (error: Exception) {
-            if (error is CancellationException || cancellation.cancelled.get()) {
-                callback.onError("Compression cancelled")
-            } else {
-                callback.onError(error.message ?: "Compression failed")
-            }
-            runCatching { fileSystem.delete(targetFile) }
+    ) = runBlocking {
+        compressThroughTar(
+            context.packageName, TAG, fileSystem, targetFile, originalSize, cancellation, events, startTar
+        ) { input ->
+            compressTarStream(fileSystem, input, targetFile, compressLevel, events, cancellation)
         }
     }
 
     /**
-     * 流式压缩 tar 文件
+     * 流式压缩 tar 文件。返回前进度协程已结束，终态回调之后不会再有进度。
      */
     private suspend fun compressTarStream(
         fileSystem: IFileSystem,
         tarInput: InputStream,
         targetFile: String,
         compressLevel: Int,
-        callback: ICompressCallback,
+        events: TaskEvents,
         cancellation: TaskCancellation
     ) {
         val outputStream = fileSystem.openOutputStream(targetFile)
-            ?: throw IOException("Failed to open $targetFile")
+            ?: throw CompressFailure(CompressErrorCode.ERR_IO, "Failed to open $targetFile")
         cancellation.track { runCatching { outputStream.close() } }
-        outputStream.use { parcelOutput ->
-            val fos = ParcelFileDescriptor.AutoCloseOutputStream(parcelOutput)
-            ZstdOutputStream(fos).use { zstdOutputStream ->
-                zstdOutputStream.setWorkers(Runtime.getRuntime().availableProcessors())
-                zstdOutputStream.setLevel(mapToZstdLevel(compressLevel))
-                val transformer = FlowableStreamParallelCopier(tarInput, zstdOutputStream)
-                cancellation.track { transformer.cancel() }
-                val progressJob = Job()
-                try {
-                    CoroutineScope(Dispatchers.Default + progressJob).launch {
-                        transformer.progressFlow.collectLatest { progress ->
-                            callback.onProgress(progress.bytesWritten, progress.speed)
+        try {
+            outputStream.use { parcelOutput ->
+                val fos = ParcelFileDescriptor.AutoCloseOutputStream(parcelOutput)
+                ZstdOutputStream(fos).use { zstdOutputStream ->
+                    zstdOutputStream.setWorkers(Runtime.getRuntime().availableProcessors())
+                    zstdOutputStream.setLevel(mapToZstdLevel(compressLevel))
+                    val transformer = FlowableStreamParallelCopier(tarInput, zstdOutputStream)
+                    cancellation.track { transformer.cancel() }
+                    val progressJob = Job()
+                    try {
+                        CoroutineScope(Dispatchers.Default + progressJob).launch {
+                            transformer.progressFlow.collectLatest { progress ->
+                                events.progress(progress.bytesWritten, progress.speed)
+                            }
                         }
+                        transformer.startAndWait()
+                    } finally {
+                        withContext(NonCancellable) { progressJob.cancelAndJoin() }
                     }
-                    transformer.startAndWait()
-                } finally {
-                    progressJob.cancel()
                 }
             }
+        } catch (error: CompressFailure) {
+            throw error
+        } catch (error: IOException) {
+            throw CompressFailure(CompressErrorCode.ERR_ZSTD_FAILED, error.message ?: "zstd stream failed")
         }
     }
 

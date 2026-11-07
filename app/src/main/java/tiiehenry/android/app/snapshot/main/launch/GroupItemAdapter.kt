@@ -11,12 +11,18 @@ import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveMutation
+import tiiehenry.android.app.snapshot.archive.make.SnapshotWarning
+import tiiehenry.android.app.snapshot.archive.make.snapshotWarningsText
 import tiiehenry.android.app.snapshot.main.launch.makearchive.SnapshotCreator
 import tiiehenry.android.app.snapshot.databinding.ItemAppBinding
 import tiiehenry.android.app.snapshot.group.SnapGroup
@@ -26,6 +32,9 @@ import tiiehenry.android.app.snapshot.main.launch.group.item.PackageStatus
 import tiiehenry.android.app.snapshot.main.launch.popup.ArchiveItemPopupMenu
 import tiiehenry.android.app.snapshot.ui.widget.TextHighlight
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
+import tiiehenry.android.app.snapshot.utils.GridClickAction
+import tiiehenry.android.app.snapshot.utils.InstallState
+import tiiehenry.android.app.snapshot.utils.gridClickAction
 
 /**
  * 分组应用列表适配器
@@ -46,7 +55,35 @@ class GroupItemAdapter(
 ) : ListAdapter<GroupAppRow, GroupItemAdapter.ViewHolder>(ItemDiffCallback()) {
 
     fun submitApps(apps: List<ArchivedApp>) {
-        submitList(apps.map { GroupAppRow(it, captureAppCellSnapshot(it)) })
+        val rows = apps.map { GroupAppRow(it, captureAppCellSnapshot(it)) }
+        submitList(rows)
+        if (rows.any { it.snapshot.packageStatus == PackageStatus.UNKNOWN }) scheduleStatusRecheck()
+    }
+
+    /** 重新取一遍角标；内容变了的格子才重新 bind。 */
+    fun refreshStatuses() {
+        submitApps(currentList.map { it.app })
+    }
+
+    private var statusRecheck: Job? = null
+
+    /**
+     * 主线程上 Root 服务未连接时状态只能记为未知；在后台等服务连上再查，查到了就刷新整组格子。
+     */
+    private fun scheduleStatusRecheck() {
+        if (statusRecheck?.isActive == true) return
+        statusRecheck = viewModel.viewModelScope.launch {
+            repeat(STATUS_RECHECK_ATTEMPTS) {
+                delay(STATUS_RECHECK_DELAY_MS)
+                val probe = currentList.firstOrNull { it.snapshot.packageStatus == PackageStatus.UNKNOWN }?.app
+                    ?: return@launch
+                val state = withContext(Dispatchers.IO) { AppStatusHelper.installState(probe) }
+                if (state != InstallState.UNKNOWN) {
+                    refreshStatuses()
+                    return@launch
+                }
+            }
+        }
     }
 
     var itemTouchHelper: ItemTouchHelper? = null
@@ -145,14 +182,23 @@ class GroupItemAdapter(
         private fun handleItemClick(item: ArchivedApp) {
             if (groupsHolder.isSortMode || isBatchRunning()) return
 
-            if (AppStatusHelper.isAppInstalled(item)) {
-                launchApp(item.appInfo.packageName, item.appInfo.userId)
-            } else {
-                performArchiveRestore(
-                    ArchiveRestoreGesture.UNINSTALLED_GRID,
-                    clickedArchiveName = null,
-                    actions = restoreActions(item, null),
-                )
+            viewModel.viewModelScope.launch {
+                val state = withContext(Dispatchers.IO) { AppStatusHelper.installState(item) }
+                if (groupsHolder.isSortMode || isBatchRunning()) return@launch
+                when (gridClickAction(state)) {
+                    GridClickAction.LAUNCH -> launchApp(item.appInfo.packageName, item.appInfo.userId)
+                    GridClickAction.RESTORE_LATEST -> performArchiveRestore(
+                        ArchiveRestoreGesture.UNINSTALLED_GRID,
+                        clickedArchiveName = null,
+                        actions = restoreActions(item, null),
+                    )
+                    GridClickAction.REPORT_UNKNOWN -> Toast.makeText(
+                        binding.root.context,
+                        R.string.group_install_state_unknown,
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                adapter.refreshStatuses()
             }
         }
 
@@ -200,6 +246,7 @@ class GroupItemAdapter(
                 PackageStatus.NOT_INSTALLED -> R.drawable.ic_status_not_installed
                 PackageStatus.INSTALLED -> R.drawable.ic_status_installed
                 PackageStatus.CAN_UPDATE -> R.drawable.ic_status_can_update
+                PackageStatus.UNKNOWN -> R.drawable.ic_status_unknown
             }
             binding.appStatusIndicator.setImageResource(iconRes)
         }
@@ -341,10 +388,12 @@ class GroupItemAdapter(
             }
 
             override fun onCreateSnapshot(item: ArchivedApp) {
-                if (!AppStatusHelper.isAppInstalled(item)) {
+                val state = AppStatusHelper.installState(item)
+                if (state != InstallState.INSTALLED) {
                     Toast.makeText(
                         binding.root.context,
-                        R.string.group_app_not_installed_no_snapshot,
+                        if (state == InstallState.UNKNOWN) R.string.group_install_state_unknown_no_snapshot
+                        else R.string.group_app_not_installed_no_snapshot,
                         Toast.LENGTH_SHORT
                     ).show()
                     return
@@ -395,7 +444,7 @@ class GroupItemAdapter(
                 Toast.makeText(binding.root.context, ui.messageRes, Toast.LENGTH_SHORT).show()
                 applyDeleteAppResult(
                     success = ui.refreshGrid,
-                    apps = group.apps,
+                    group = group,
                     item = item,
                     refresh = { groupsHolder.refresh(group, groupsHolder.binding.groupRecyclerView) },
                     loadGroups = { snapshotViewModel.loadGroups() },
@@ -419,12 +468,21 @@ class GroupItemAdapter(
             val currentGroup = snapshotViewModel.resolveGroup(group.id, group) ?: group
             val snapshotCreator = SnapshotCreator(binding.root.context, viewModel.viewModelScope)
             snapshotCreator.createSnapshot(item, currentGroup, object : SnapshotCreator.Callback {
-                override fun onSuccess() {
-                    Toast.makeText(
-                        binding.root.context,
-                        R.string.snapshot_single_success,
-                        Toast.LENGTH_SHORT
-                    ).show()
+                override fun onSuccess(warnings: List<SnapshotWarning>) {
+                    val ctx = binding.root.context
+                    if (warnings.isEmpty()) {
+                        Toast.makeText(ctx, R.string.snapshot_single_success, Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(
+                            ctx,
+                            ctx.getString(
+                                R.string.snapshot_saved_with_warnings,
+                                item.appInfo.packageName,
+                                snapshotWarningsText(ctx, warnings),
+                            ),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
 
                 override fun onError(e: Exception) {
@@ -451,6 +509,8 @@ class GroupItemAdapter(
 
     companion object {
         private const val PAYLOAD_HIGHLIGHT = "highlight"
+        private const val STATUS_RECHECK_ATTEMPTS = 3
+        private const val STATUS_RECHECK_DELAY_MS = 1500L
     }
 
     private class ItemDiffCallback : DiffUtil.ItemCallback<GroupAppRow>() {
@@ -481,13 +541,13 @@ internal fun archiveMutationUi(
 /** 彻底删除失败时不改成员、不 refresh、不 loadGroups，因此也不会重写已保存的自定义排序。 */
 internal fun applyDeleteAppResult(
     success: Boolean,
-    apps: MutableList<ArchivedApp>,
+    group: SnapGroup,
     item: ArchivedApp,
     refresh: () -> Unit,
     loadGroups: () -> Unit,
 ) {
     if (!success) return
-    apps.remove(item)
+    group.removeApp(item)
     refresh()
     loadGroups()
 }

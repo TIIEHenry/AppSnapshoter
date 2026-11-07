@@ -160,7 +160,7 @@ class AppsViewModel : ViewModel() {
         val keys = HashSet<String>()
         for (group in groups) {
             if (!group.isExclusive) continue
-            val members = synchronized(group.apps) { group.apps.toList() }
+            val members = group.apps
             for (archived in members) {
                 val pkg = java.nio.file.Paths.get(archived.packageDir).fileName.toString()
                 keys.add("$pkg:${group.userId}")

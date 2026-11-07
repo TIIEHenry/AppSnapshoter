@@ -410,6 +410,7 @@ private class MemoryFs : IFileSystem {
     ) {
     }
 
+    override fun stopTar(stdOut: String) {}
     override fun getCompressor(): IFileCompressor? = null
     override fun mkfifo(path: String, mode: Int) = false
     override fun isFifo(path: String) = false

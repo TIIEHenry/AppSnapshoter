@@ -36,12 +36,16 @@ sequenceDiagram
 
 **落盘目录**：`ArchiveMaker` 写入当前卡片的 `ArchivedApp.packageDir`，不用 `group.rootPath + packageName` 重算。同一包在 Shared / vias / System 等多组时，备份只进你点的那张卡。备份后弹层会强制 `reloadArchives`；网格 Diff 指纹含最新档名，避免「磁盘有档、列表不刷新」。
 
-**成功边界**：压缩文件与必需元数据均落盘、校验通过后，才允许执行备份后卸载与保留策略。JSON 写入失败必须使快照失败，不能仅记录日志后继续。删除存档失败时保留共享 APK。清单、数据项描述和 `permissions.json` 与压缩包一样经 `IFileSystem` 读写，不依赖应用进程对分组目录的 POSIX 权限（AS-16）。快照目录和清单改名完成即算成功：之后不再检查取消，备份后卸载失败只在保存提示里告警，保留策略照常执行（AS-14）。新打包的共享 APK 先写在 pending 目录的 `.apk-staging/`，写清单前才移进 `apks/`；快照没发布时删掉 pending 目录，再按删除存档的引用检查回收已移入的 APK（AS-02.3）。
+**成功边界**：压缩文件与必需元数据均落盘、校验通过后，才允许执行备份后卸载与保留策略。JSON 写入失败必须使快照失败，不能仅记录日志后继续。删除存档失败时保留共享 APK。清单、数据项描述和 `permissions.json` 与压缩包一样经 `IFileSystem` 读写，不依赖应用进程对分组目录的 POSIX 权限（AS-16）。快照目录和清单改名完成即算成功：之后不再检查取消，备份后卸载失败只在保存提示里告警，保留策略照常执行（AS-14）。新打包的共享 APK 先写在 pending 目录的 `.apk-staging/`，写清单前才移进 `apks/`；快照没发布时删掉 pending 目录，再按删除存档的引用检查回收已移入的 APK（AS-02.3）。以上顺序只在 `SnapshotCommitter` 里实现一次，普通存档（`SnapshotCreator`）和实例备份（`InstanceStore`）都经它提交，实例只换发布目标且不执行卸载；`ArchiveMaker.makeSnapshot` 在创建任务之前失败时抛带原因和文案的 `SnapshotPrepareException`（AS-28）。
+
+**配置与数据项计划**：应用配置对分组配置的回退由 `resolveSnapshotConfig` 一处给出（压缩项、排除规则跟应用 `shotConfig.enabled`，动作跟 `actionConfig.enabled`，保留策略只跟应用自己的 `versionRetention.enabled`）；要打包哪些项由 `planSnapshotItems` 按 `CompressItems.all` 的顺序算出，恢复时是否装 APK、是否写回权限由 `planRestoreSelection` 算出，三者都是 `archive/DataItemPlan.kt` 里的纯函数。已安装 APK 的摘要按「路径、大小、修改时间」缓存在本机 MMKV；保留策略和时间线批删每个包目录只扫一次清单回收共享 APK（AS-28.3、AS-28.4）。
 
 **关键类**：
 - `SnapshotCreator` (`app/.../makearchive/SnapshotCreator.kt`) — 编排快照创建流程
 - `ArchiveMaker` (`app/.../archive/make/ArchiveMaker.kt`) — 核心创建逻辑
-- `SnapshotTasks` (`app/.../archive/make/SnapshotTasks.kt`) — 异步任务
+- `SnapshotTasks` (`app/.../archive/make/SnapshotTasks.kt`) — 负载任务、清单任务和可选的卸载任务
+- `SnapshotCommitter` (`app/.../archive/make/SnapshotCommitter.kt`) — 唯一的提交协议
+- `DataItemPlan.kt` (`app/.../archive/DataItemPlan.kt`) — 有效配置解析与数据项计划（纯函数）
 - `FileSystemImpl.createTarArchive()` — 构建 `tar -cpf` 命令
 - `ZstdCompressor` — 三阶段管线（TAR → FIFO → ZSTD）
 
@@ -73,7 +77,7 @@ sequenceDiagram
 - `PermissionRestorer` (`app/.../archive/restore/PermissionRestorer.kt`) — 权限和 SSAID 恢复
 - `ZstdDecompressor` — 两阶段管线（ZSTD 解压 → 匿名管道 → `extractTarFromFd`）
 
-**恢复预检**：以 `meta-info.json` 声明的清单为准，恢复前核对数据项描述、压缩文件、大小、校验值和所需共享 APK。缺少声明项时拒绝恢复，不能把加载时跳过的文件视为未备份。权限和 SSAID 按清单里的 `permissionsState` / `ssaidState` 处理（AS-03）：写明已保存权限而 `permissions.json` 缺失或损坏时预检失败；没有 `permissionsState` 的旧快照缺文件或损坏只告警；备份时读取失败的项只告警。数据项全部恢复后先写恢复记录，再写回权限和 SSAID：SSAID 写回失败只告警，权限写回失败报恢复失败，但记录已写，「自上次恢复以来」不会再次覆盖。选择性恢复只替换选中目录，不因选择 OBB、media 或额外项目而整包清除内部数据。高级恢复只在选中项覆盖快照的全部数据项、额外项目（以及已安装 APK 与快照不同时的 APK）时写恢复记录，局部提取不让应用退出「自上次恢复以来」（AS-03.4）。数据目录的属组和 SELinux 标签在解压替换目标之前读取；外部 `data`/`obb`/`media` 目录尚不存在时取其父目录的，内部目录属组用应用 uid（AS-17）。
+**恢复预检**：以 `meta-info.json` 声明的清单为准，恢复前核对数据项描述、压缩文件、大小、校验值和所需共享 APK。缺少声明项时拒绝恢复，不能把加载时跳过的文件视为未备份。权限和 SSAID 按清单里的 `permissionsState` / `ssaidState` 处理（AS-03）：写明已保存权限而 `permissions.json` 缺失或损坏时预检失败；没有 `permissionsState` 的旧快照缺文件或损坏只告警；备份时读取失败的项只告警。数据项全部恢复后先写恢复记录，再写回权限和 SSAID：SSAID 写回失败只告警，权限写回失败报恢复失败，但记录已写，「自上次恢复以来」不会再次覆盖。选择性恢复只替换选中目录，不因选择 OBB、media 或额外项目而整包清除内部数据。高级恢复只在选中项覆盖快照的全部数据项、额外项目（以及已安装 APK 与快照不同时的 APK）时写恢复记录，局部提取不让应用退出「自上次恢复以来」（AS-03.4）。数据目录的属组和 SELinux 标签在解压替换目标之前读取；外部 `data`/`obb`/`media` 目录尚不存在时取其父目录的，内部目录属组用应用 uid（AS-17）；内部目录下的 `cache`、`code_cache` 再改回系统给的缓存属组（`UserHandle.getCacheAppGid`），新建的缓存文件才计入缓存配额（AS-33）。
 
 **并发**：单次恢复（三个入口经 `ArchiveRestorer.launchSingleRestore` → `restoreUnderPackageOp`）、锁定切换和重命名取 `PackageOpGuard` 包级锁，与同一存档目录的快照、删除和实例操作互斥。同一应用可以同时在两个分组里，所以读写应用数据的操作（单次恢复、快照、实例备份与恢复、分组批量存档的逐项）除目录键外还取应用键 `appOpKey(userId, packageName)`，两把在同一次同步块里一起取、一起放；删除、锁定、重命名、移动只改存档目录，只取目录键。单次操作进行中不能开始全局批处理。快照与实例操作先解冻快照前挂起的应用，再释放包级锁，避免解掉下一任务刚做的挂起。`restoreArchiveSuspend` 不取锁，经 `requirePackageOpHeld` 确认调用方已在外层持锁（批量与实例恢复）。取消语义由 `ArchiveRestorer` 统一实现（AS-07）：改写起点（预检通过、强停之前）前的取消使恢复中止且不改动目标；起点之后到恢复记录写完整段在 `NonCancellable` 里，页面销毁不中断；用户取消只经 `TaskSession` 传入，普通取消做完当前应用，强制取消对当前 `ITaskHandler` 调 `cancel()` 并抛 `PartialRestoreException`，列出已替换和未替换项。分组批量与时间线批量恢复共用 `runGroupRestoreLoop`。批处理经 `GlobalBatchRunner.launchGlobalBatch` 以 ATOMIC 启动，作用域在启动前已取消也会走到收尾；收尾在挂起前同步释放全局锁。取锁失败的提示用 `busyMessageRes()` 区分批处理和单应用占用；`ArchiveManager` 的删除、清空、完全删除返回 `ArchiveMutation`，被占用（`Busy`）时提示占用而不报删除失败（AS-05）。
 
@@ -91,6 +95,8 @@ sequenceDiagram
 - 删除存档后，回收前重新列出包目录并读取全部清单（含 pending）；任一清单缺失、读不到或解析失败都保留 APK。包目录用 `IFileSystem.listDirOrNull` 列出，返回 null（列目录失败）时保留；刚列出的条目读成不存在也算读不到。没有 `apkDigest` 的清单在回收时同时算作引用同版本的 `{size}` 和所有 `{size}-*`。清空全部存档时 `apks/` 最后删，且只在其他目录全部删除成功、重新列出的包目录仍含 `apks` 并只剩保留项时才删。
 
 **多设备共享目录要一起升级**：共享目录（如 Syncthing）的所有设备要同时升级到带 `apkDigest` 的版本。旧版本锁定或改名新快照时会整份重写 `meta-info.json`，抹掉 `apkDigest`、`ssaidState`、`permissionsState`；旧版本恢复新快照时只认 `{size}`，可能预检失败或装上内容不同的 APK。升级后、第一次勾 APK 的快照之前，仅数据快照找不到 `{size}-{摘要}`，应用卸载后不能独立重装（见 [r10-2、r10-4](../../../dev/reviews/2026-11-06-architecture/r10-fix-archive.md)）。
+
+从带 `formatVersion` 的版本起（AS-29），锁定切换只改清单里的 `locked`，其余字段原样保留；清单的 `formatVersion` 高于本机版本时，本机只读不写，锁定会提示升级。所以之后的版本再往清单里加字段，落后一个版本的设备不会再抹掉它们，但它锁不了新格式的快照。比这个版本更早的设备不认识 `formatVersion`，仍会整份重写，上面「一起升级」的要求不变。规则和取舍见 [快照清单的格式版本与原子更新](../../decisions/snapshot-manifest-format-version.md)。
 
 ### 保留策略
 

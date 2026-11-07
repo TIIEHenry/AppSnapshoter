@@ -46,13 +46,16 @@ internal fun prepareExtraItemCompression(
     compress: (String) -> Unit,
 ) {
     if (extraItemNamesConflict(enabledNames)) {
-        throw IOException("extra item name conflict")
+        throw ExtraItemNameException(enabledNames.joinToString(", "))
     }
     for (name in enabledNames) {
         if (!archiveChildStaysInside(archiveDir, name, EXTRA_PAYLOAD_SUFFIX)) {
-            throw IOException(name)
+            throw ExtraItemNameException(name)
         }
     }
     enabledNames.forEach(requireAllowedPath)
     enabledNames.forEach(compress)
 }
+
+/** An enabled extra item name repeats another, reuses a built-in key or leaves the archive. */
+internal class ExtraItemNameException(val names: String) : IOException(names)

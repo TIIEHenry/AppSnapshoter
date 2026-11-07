@@ -62,6 +62,16 @@
 - 处置：后续。实例结果要经 `instance-sdk` 契约告诉外部调用方，批量存档要改完成对话框，两者都是接口或界面改动；本轮只把 AS-03.1 的措辞收窄到事实。
 - 本轮：AS-03.1 改为「备份时 SSAID 或权限读取失败，写进清单，不当成「没有」；单应用快照提示用户，实例备份与批量存档的提示见 r11-2」。
 - 后续落地：`InstanceStore.backup` 的 `validate` 里对读出的 `metadata` 调 `snapshotWarnings`，非空时返回文案追加一行警告，并在 `InstanceResult`（或等价返回结构）加 `warnings: List<String>` 字段，`instance-sdk` 的 AIDL 对应加字段（追加在末尾，不动已有事务号）；`GroupBatchArchiver.Callback.onSuccess` 带上 `List<SnapshotWarning>`，`SuccessSnapshotInfo` 加字段，`showSuccessAppsDialog` 对有警告的条目加后缀。测试：`InstanceStore` 的纯函数部分补「清单带 `read_failed` 时返回文案含警告」。
+
+**落地**（agent:batch-result-fixer，2026-11-07）：
+
+- 告警的来源：`SnapshotWarning` 改为公开枚举；新增 `archive/make/SnapshotWarningText.kt`（`messageRes()`、`snapshotWarningsText()`、`withWarningLines()`），三处提示共用同一套文案。
+- 实例备份：`InstanceStore.backup` 返回待提交清单的 `snapshotWarnings`；`create`、`update` 返回 `InstanceBackupResult(message, warnings)`，`message` 已逐行追加告警，应用内实例面板照常 Toast 这段文字。agent:commit-fixer 同时把提交流程收进 `SnapshotCommitter`，它的 `Published(warnings)` 已沿用这个返回值。
+- 外部调用方：与方案的差别是 AIDL 没有改。`IInstanceControl` 只有 `String call(String)`，没有 Parcelable，结果本来就是 JSON；在 JSON 里加可选字段对旧调用方兼容，加 AIDL 方法反而多一个事务号。`InstanceProtocol.okMessage`、`operation` 加 `warnings` 参数，只在非空时写字段；`warningCodes` 把枚举显式映射成对外码 `SSAID_READ_FAILED`、`PERMISSIONS_READ_FAILED`（实例备份不卸载，`UNINSTALL_FAILED` 不对外）；网关的 `resultOperation` 挪成 `InstanceProtocol.completedOperation`，把 `warnings` 带进 `getOperation` 的终态。MCP 原样转发网关结果，无需另改。`INSTANCE.md` 与 `instance-sdk/README.md` 已写明字段和「只加 JSON 可选字段」的扩展规则。
+- 批量存档：`SnapshotCreator.Callback.onSuccess` 改为 `onSuccess(warnings)`，`SnapshotCreator` 不再自己弹告警 Toast。单应用快照（`GroupItemAdapter`）没有告警时提示成功，有告警时改弹原来的「快照已保存，但：…」，不再两条 Toast 叠在一起；批量存档把告警存进 `SuccessSnapshotInfo.warnings`，完成时进度框的包名行写「N 个有告警，见成功列表」（这一行单行、从开头省略，所以文案压短；新文案 `group_batch_archive_warning_summary`，三语），成功列表条目下用错误色列出告警（`item_success_app.xml` 新增 `warningInfo`，默认隐藏，时间线批量复用该布局不受影响）。
+- 测试：`ExternalAccessTest.backup_warnings_reach_the_finished_operation`（对外码映射、`completedOperation` 带出 `warnings`、无告警或失败时没有该字段）；`SnapshotSideStateTest` 新增 `instance backup message carries warning lines only when present`。
+- 需求：AS-03.1 改写为三条路径各自如何提示；新增 AS-03.6（外部结果的 `warnings` 字段）。
+- 未验证：三处界面提示都没有在真机上制造 SSAID 或权限读取失败来看效果；批量完成时进度框包名行在窄屏或英文下是否仍被截断，未看。
 ## r11-3 现行文档仍说 `AppManagerImpl` 的异常一律由 `safeCall` 换成默认值，`api` 的布尔返回清单也没有 `setPackageSsaidAsUser`
 
 状态：成立。

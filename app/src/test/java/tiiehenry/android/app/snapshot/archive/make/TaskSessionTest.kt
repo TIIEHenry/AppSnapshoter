@@ -12,8 +12,7 @@ class TaskSessionTest {
     private class CountingTask(private val failCancel: Boolean = false) : ITaskHandler {
         var cancels = 0
         override fun id() = "t"
-        override fun state() = 0
-        override fun start() {}
+        override fun start() = 0
         override fun cancel() {
             cancels++
             if (failCancel) throw IllegalStateException("binder died")
@@ -55,6 +54,17 @@ class TaskSessionTest {
         session.startAttached(task)
         session.cancel(force = true)
         assertEquals(0, task.cancels)
+    }
+
+    @Test fun `startAttached returns the task's code`() {
+        val session = TaskSession()
+        val task = object : ITaskHandler {
+            override fun id() = "t"
+            override fun start() = -5
+            override fun cancel() {}
+            override fun asBinder(): IBinder? = null
+        }
+        assertEquals(-5, session.startAttached(task))
     }
 
     @Test fun `failing cancel on a dead task does not escape`() {

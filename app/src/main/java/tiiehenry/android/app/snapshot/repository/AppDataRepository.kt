@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.app.AppInfo
+import tiiehenry.android.app.snapshot.archive.manage.PackageDirSweeper
 import tiiehenry.android.app.snapshot.config.GlobalConfig
 import tiiehenry.android.app.snapshot.group.AddAppItemResult
 import tiiehenry.android.app.snapshot.group.AddAppsResult
@@ -24,6 +25,7 @@ import tiiehenry.android.app.snapshot.group.MoveAppResult
 import tiiehenry.android.app.snapshot.group.PackageOpGuard
 import tiiehenry.android.app.snapshot.group.SetMembershipModeResult
 import tiiehenry.android.app.snapshot.group.UninstallAppResult
+import tiiehenry.android.app.snapshot.group.busyReason
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.group.SnapGroupSet
 import tiiehenry.android.app.snapshot.instance.InstanceCatalog
@@ -85,9 +87,10 @@ class AppDataRepository private constructor() {
     val appsList = MutableLiveData<Map<UserInfoHide, List<AppInfo>>>(emptyMap())
 
     /**
-     * 已安装应用 catalog 的加载态 SSOT。
+     * 已安装应用 catalog 的加载态 SSOT。只由 [appsLoading] 写，入口经 `appsLoading.track` 进出。
      */
     val isAppsLoading = MutableLiveData(false)
+    private val appsLoading = LoadingCounter { isAppsLoading.postValue(it) }
 
     /**
      * 是否已成功拉取过用户列表。与 [appsList] 初值 `emptyMap()` 区分「尚未加载」。
@@ -98,23 +101,17 @@ class AppDataRepository private constructor() {
 
     fun loadData(deps: RootDeps) {
         scope.launch {
-            isAppsLoading.postValue(true)
-            // loadApps 返回后已在自己的 finally 里清加载态。提前失败或取消时必须在这里清掉，
-            // 否则 isAppsLoading 一直为 true，目录重试条件 !isAppsLoading 永不成立。
-            var appsLoadFinished = false
-            try {
-                val (context, fileSystem, appManager) = deps.resolve()
-                val groups = loadGroups(context, fileSystem, appManager)
-                reconcileInstances(fileSystem, groups)
-                loadApps(fileSystem, appManager)
-                appsLoadFinished = true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "loadData failed", e)
-            } finally {
-                if (!appsLoadFinished) {
-                    isAppsLoading.postValue(false)
+            // 分组阶段也算目录加载中：启动时应用页在分组读完前就要显示进度。
+            appsLoading.track {
+                try {
+                    val (context, fileSystem, appManager) = deps.resolve()
+                    val groups = loadGroups(context, fileSystem, appManager)
+                    reconcileInstances(fileSystem, groups)
+                    loadApps(fileSystem, appManager)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "loadData failed", e)
                 }
             }
         }
@@ -145,7 +142,7 @@ class AppDataRepository private constructor() {
         groups: List<SnapGroup>,
     ) {
         val liveDirs = groups.flatMap { group ->
-            synchronized(group.apps) { group.apps.map { it.packageDir } }
+            group.apps.map { it.packageDir }
         }.toSet()
         // A removed group can later be re-registered with the same path; drop
         // stale marks so its instances are reconciled again.
@@ -166,7 +163,13 @@ class AppDataRepository private constructor() {
                 } catch (e: Exception) {
                     Log.w(TAG, "instance reconcile failed: $dir", e)
                 } finally {
-                    packageOpGuard.endPackageOp(dir)
+                    try {
+                        PackageDirSweeper.sweep(fileSystem, dir)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "package dir sweep failed: $dir", e)
+                    } finally {
+                        packageOpGuard.endPackageOp(dir)
+                    }
                 }
             }
         }
@@ -193,13 +196,16 @@ class AppDataRepository private constructor() {
 
     fun scheduleLoadApps(deps: RootDeps) {
         scope.launch {
-            isAppsLoading.postValue(true)
-            try {
-                val (_, fileSystem, appManager) = deps.resolve()
-                loadApps(fileSystem, appManager)
-            } catch (e: Exception) {
-                Log.e(TAG, "scheduleLoadApps failed", e)
-                isAppsLoading.postValue(false)
+            // 解析依赖之前就计入，排队等 loadAppsMutex 期间界面也看到「在加载」。
+            appsLoading.track {
+                try {
+                    val (_, fileSystem, appManager) = deps.resolve()
+                    loadApps(fileSystem, appManager)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "scheduleLoadApps failed", e)
+                }
             }
         }
     }
@@ -212,7 +218,8 @@ class AppDataRepository private constructor() {
     ) {
         scope.launch {
             if (packageOpGuard.isGlobalBatchRunning() || packageOpGuard.isBusy()) {
-                withContext(Dispatchers.Main) { onComplete(UninstallAppResult.Busy) }
+                val reason = packageOpGuard.busyReason(packageScoped = false)
+                withContext(Dispatchers.Main) { onComplete(UninstallAppResult.Busy(reason)) }
                 return@launch
             }
             val (_, fileSystem, appManager) = try {
@@ -224,7 +231,6 @@ class AppDataRepository private constructor() {
             }
             val ok = appManager.uninstallApk(packageName, userId)
             if (ok) {
-                isAppsLoading.postValue(true)
                 loadApps(fileSystem, appManager)
                 withContext(Dispatchers.Main) { onComplete(UninstallAppResult.Success) }
             } else {
@@ -390,10 +396,9 @@ class AppDataRepository private constructor() {
         }
     }
 
-    suspend fun loadApps(fileSystem: IFileSystem, appManager: IAppManager) {
+    suspend fun loadApps(fileSystem: IFileSystem, appManager: IAppManager): Unit = appsLoading.track {
         loadAppsMutex.withLock {
             Log.i(TAG, "loadApps")
-            isAppsLoading.postValue(true)
             var succeeded = false
             try {
                 val catalog = withContext(Dispatchers.IO) {
@@ -447,7 +452,6 @@ class AppDataRepository private constructor() {
                 if (!succeeded && !appsCatalogLoaded) {
                     Log.w(TAG, "loadApps: catalog still unloaded")
                 }
-                isAppsLoading.postValue(false)
             }
         }
     }
@@ -981,7 +985,7 @@ class AppDataRepository private constructor() {
                         val packageName = appInfo.packageName
                         val packageDir = Paths.get(group.path, packageName).absolutePathString()
                         if (packageOpGuard.isBusy(packageDir) || packageOpGuard.isGlobalBatchRunning()) {
-                            resultItems[packageName] = AddAppItemResult.Busy
+                            resultItems[packageName] = AddAppItemResult.Busy(packageOpGuard.busyReason())
                             continue
                         }
                         if (GroupMembershipResolver.containsPackage(group, packageName)) {
@@ -1068,7 +1072,7 @@ class AppDataRepository private constructor() {
                     }
                     if (mode == GroupMembershipMode.EXCLUSIVE) {
                         val conflicts = mutableListOf<String>()
-                        val members = synchronized(group.apps) { group.apps.toList() }
+                        val members = group.apps
                         for (app in members) {
                             val pkg = GroupMembershipResolver.packageNameOf(app)
                             val others = GroupMembershipResolver.findExclusiveOwners(
@@ -1170,12 +1174,12 @@ class AppDataRepository private constructor() {
             targetDir = dirs.second
 
             if (!packageOpGuard.tryBeginPackageOp(sourceDir!!)) {
-                return MoveAppResult.Busy
+                return MoveAppResult.Busy(packageOpGuard.busyReason())
             }
             beganSource = true
             if (sourceDir != targetDir) {
                 if (!packageOpGuard.tryBeginPackageOp(targetDir!!)) {
-                    return MoveAppResult.Busy
+                    return MoveAppResult.Busy(packageOpGuard.busyReason())
                 }
                 beganTarget = true
             }

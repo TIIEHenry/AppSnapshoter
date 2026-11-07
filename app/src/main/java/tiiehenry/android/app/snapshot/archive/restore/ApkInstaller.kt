@@ -1,7 +1,6 @@
 package tiiehenry.android.app.snapshot.archive.restore
 
 import android.util.Log
-import kotlinx.coroutines.delay
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.SharedApks
@@ -12,7 +11,7 @@ import tiiehenry.android.app.snapshot.main.launch.exception.MissingDataFileExcep
 import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.ICompressCallback
 import tiiehenry.android.snapshot.file.IFileSystem
-import tiiehenry.android.snapshot.fs.CompressState
+import tiiehenry.android.snapshot.fs.CompressErrorCode
 import tiiehenry.android.snapshot.fs.IFileType
 import java.io.IOException
 import java.nio.file.Paths
@@ -64,7 +63,7 @@ object ApkInstaller {
                 callback.onDone(dataItem, originSize, targetSize, md5)
             }
 
-            override fun onError(msg: String?) {
+            override fun onError(code: Int, msg: String?) {
                 errorMsg = msg
                 callback.onError(dataItem, tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, errorMsg))
             }
@@ -74,15 +73,7 @@ object ApkInstaller {
             val decompressor = fs.compressor
             val algorithm = dataItem.algorithm.orEmpty().ifEmpty { decompressor.detectAlgorithm(archivedApksFile) }
             val task = decompressor.decompress(algorithm, archivedApksFile, tempDir, compressCallback)
-            session.startAttached(task)
-
-            var state = task.state()
-            while (state == CompressState.COMPRESS_STATE_RUNNING || state == CompressState.COMPRESS_STATE_NONE) {
-                delay(100)
-                state = task.state()
-            }
-
-            if (state != CompressState.COMPRESS_STATE_COMPLETE) {
+            if (session.startAttached(task) != CompressErrorCode.OK) {
                 throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, errorMsg)
             }
 

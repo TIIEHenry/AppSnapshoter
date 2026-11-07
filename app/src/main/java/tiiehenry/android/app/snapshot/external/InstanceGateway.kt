@@ -8,6 +8,7 @@ import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.SnapGroup
+import tiiehenry.android.app.snapshot.instance.InstanceBackupResult
 import tiiehenry.android.app.snapshot.instance.InstanceError
 import tiiehenry.android.app.snapshot.instance.InstanceException
 import tiiehenry.android.app.snapshot.instance.InstanceStore
@@ -117,7 +118,7 @@ class InstanceGateway(private val context: Context) {
             } catch (e: Exception) {
                 InstanceProtocol.error(ExternalAccess.FAILED, "operation failed")
             }
-            putOperation(id, caller, resultOperation(id, result))
+            putOperation(id, caller, InstanceProtocol.completedOperation(id, result))
         }
         return InstanceProtocol.operation(id, "running")
     }
@@ -130,8 +131,10 @@ class InstanceGateway(private val context: Context) {
             val progress = NoProgress
             val worker = InstanceStore(context, app, progress)
             when (request.method) {
-                "createInstance" -> worker.create(request.name, request.account, request.note, request.externalId)
-                "updateInstance" -> updateOwned(worker, request)
+                "createInstance" -> backupJson(
+                    worker.create(request.name, request.account, request.note, request.externalId),
+                )
+                "updateInstance" -> backupJson(worker.update(request.instanceId, request.externalId))
                 "deleteInstance" -> deleteOwned(worker, request)
                 "bindInstance" -> worker.bind(request.instanceId, request.externalId)
                 "unbindInstance" -> worker.unbind(request.instanceId, request.externalId)
@@ -162,9 +165,8 @@ class InstanceGateway(private val context: Context) {
         else -> e.message.orEmpty()
     }
 
-    private suspend fun updateOwned(worker: InstanceStore, request: InstanceRequest): String {
-        return worker.update(request.instanceId, request.externalId)
-    }
+    private fun backupJson(result: InstanceBackupResult): String =
+        InstanceProtocol.okMessage(result.message, InstanceProtocol.warningCodes(result.warnings))
 
     private suspend fun deleteOwned(worker: InstanceStore, request: InstanceRequest): String {
         return worker.delete(request.instanceId, request.externalId)
@@ -175,20 +177,6 @@ class InstanceGateway(private val context: Context) {
             ?.let { InstanceProtocol.error(it) }
         if (denied != null) return denied
         return poll(id, caller)
-    }
-
-    private fun resultOperation(id: String, result: String): String {
-        val parsed = runCatching { org.json.JSONObject(result) }.getOrNull()
-            ?: return InstanceProtocol.operation(id, "error", "", ExternalAccess.FAILED)
-        if (parsed.optBoolean("ok", false)) {
-            return InstanceProtocol.operation(id, "done", parsed.optString("message"))
-        }
-        return InstanceProtocol.operation(
-            id,
-            "error",
-            parsed.optString("message"),
-            parsed.optString("code").ifEmpty { ExternalAccess.FAILED },
-        )
     }
 
     private suspend fun locate(request: InstanceRequest): Located {
@@ -219,7 +207,7 @@ class InstanceGateway(private val context: Context) {
         return groups
             .filter { it.userId == userId && (groupId.isEmpty() || it.id == groupId) }
             .flatMap { group ->
-                synchronized(group.apps) { group.apps.toList() }.mapNotNull { item ->
+                group.apps.mapNotNull { item ->
                     val name = try {
                         item.appInfo.packageName
                     } catch (e: UninitializedPropertyAccessException) {

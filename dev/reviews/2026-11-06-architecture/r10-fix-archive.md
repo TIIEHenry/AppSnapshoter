@@ -58,6 +58,8 @@
 - 不采纳：把 APK 引用写进快照目录里单独的引用文件。它解决的只是回收，恢复侧仍要靠清单里的摘要，多一份要同步的文件而问题没少。
 
 **落地**（agent:r10-fixer，2026-11-06）：`SharedApks.kt` 的 `sharedApkReferencedOnDisk` 在 `Read` 分支按方案改为 `pkg.versionCode == versionCode && (stem(pkg) == stem || (pkg.apkDigest.isNullOrBlank() && stem.startsWith("${pkg.size}-")))`。`SharedApksTest` 原用例「legacy manifest references only the bare size name」改为 `manifest without digest of the same version and size keeps content-keyed APKs too`，新增 `manifest without digest of another size or version does not keep content-keyed APKs`。`docs/systems/snapshot/INDEX.md` 加「多设备共享目录要一起升级」一段（同时写了 r10-4 的「第一次勾 APK 的快照之前仅数据快照不能独立重装」）；AS-02.1 收窄为「恢复时只找 `{size}`」，AS-02.2 写明回收时的保守匹配。未做：清单 `formatVersion` 或把锁定状态挪出清单（后续，和 r05-2 一起）。
+
+**落地（余项）**（agent:storage-fixer，2026-11-07）：和 r05-2 一起做，决策见 [快照清单的格式版本与原子更新](../../../docs/decisions/snapshot-manifest-format-version.md)。`MetaInfo` 加 `formatVersion`，`MetaInfoHelper.writePendingMetaInfo` 写 `SnapshotManifests.FORMAT_VERSION = 1`，旧清单缺省为 0。改写经 `SnapshotManifests.update`，直接改原始 JSON 对象里的目标键，其余键（包括本版本不认识的）原样写回，不再经 `MetaInfo` 整份序列化。读到 `formatVersion` 高于本版本的清单时只读不写，没有选「只改已知字段并保留未知字段」：保留未知字段只能保证字段不丢，不能保证新版本可能加的跨字段约束（例如整体校验值、`locked` 挪位）仍然成立，改坏的清单还会被同步到所有设备；拒绝写的代价只是落后的设备锁不了新快照，提示里说明了原因。锁定状态留在清单里，没有挪成标记文件：旧版本看不到标记文件，会按保留策略删掉新设备上锁定的快照。`docs/systems/snapshot/INDEX.md` 多设备一段补了从本版本起的行为，`storage.md` 新增「清单的格式版本与改写」。`SnapshotManifestsTest` 的 `locking patches only the flag and keeps fields this version does not model`、`manifest of a newer format is never rewritten`、`manifest without a format version stays version 0 after an update`、`new manifests carry the current format version` 覆盖，需求 AS-29.2。早于本版本的设备仍会整份重写，多设备仍要一起升级。
 ## r10-3 「列目录失败按引用处理」在真实文件系统上不生效：`listDir` 失败返回空表，`fileType` 失败返回不存在
 
 状态：成立。
@@ -134,6 +136,8 @@
 - 处置：后续，进入加固计划（性能项）。不影响正确性。
 - 落地方向按作者建议：`SharedApks` 加 MMKV 缓存，键 `"$path|$size|$lastUpdateTime"`，值为 md5；`contentDigest` 先查缓存，未命中才经 root 读；不勾 APK 且缓存未命中时在后台任务里算，算完再写清单（清单已是 pending 阶段写，可以晚一点）。复用判断命中后，`SnapshotCreator` 的提交前预检对 APK 项只比对大小不重算 md5。`deleteArchive` 加一个「批量模式」重载，调用方传入已读好的清单表，`RetentionPolicyExecutor` 和时间线批删同包只扫一次。
 - 验收：`SharedApksTest` 加缓存命中/失效用例；真机对一款数 GB 游戏比较勾与不勾 APK 的快照耗时。
+
+**落地**（agent:commit-fixer，2026-11-07）：`SharedApks.installedDigest` 逐个 APK 先查 `ApkDigestCache`，键 `{路径}|{大小}|{修改时间}`（`apkFileKey`，大小或时间读不到时不缓存）；生产实现 `MmkvApkDigestCache` 放本机 MMKV（不进同步目录），超过 2000 条整份清空。与方案的差异：键用每个文件自己的大小和修改时间，不用包的 `lastUpdateTime`；不勾 APK 时缓存未命中照样现算，没有改成「只读缓存」，因为 r10-4 要求不含 APK 的快照也记下摘要。可取消：`makeSnapshot` 新增 `checkCancelled`，`installedDigest` 在每个需要现算的文件之前调用它；`SnapshotCreator` 传入「强制取消或协程已取消就抛 `SnapshotCancelledException`」，此时待提交目录已删、按未创建结束。单个文件的 md5 仍是一次阻塞的 root 调用，中途打断不了。批量删除：`ArchiveManager.deleteArchive` 增加可选的 `SharedApkReclaim`，传入时只记下被删快照的 APK 键，调用方删完后调 `reclaimSharedApks` 一次；`sharedApksReferencedOnDisk` 对多个键只列一次目录、每份清单最多读一次，全部键都已确认被引用就停止；`RetentionPolicyExecutor` 和时间线批量删除按包目录各用一个。保守规则不变（列目录失败或任一清单读不到时全部保留）。测试：`SharedApkDigestTest` 8 条（缓存命中、大小变化重算、键读不到不缓存、算失败不缓存、取消停在下一个需现算的文件前、批量检查各读一次、失败全保留、全部确认后停止）。需求 AS-28.3、AS-28.4。未做：复用命中后提交前预检跳过 APK 包的 md5；摘要计算的进度显示；真机对数 GB 游戏的耗时对比。
 ## r10-6 旧快照的 `permissions.json` 存在但解析失败时整份快照不能恢复，也没有跳过权限的入口
 
 状态：收窄。
@@ -182,3 +186,5 @@
 
 - 处置：后续，并入 r05-6 的清扫入口，不单独修。
 - 落地时：在持包级锁的清扫里删除 mtime 超过 24 小时、且没有任何清单的 `.snapshot-*.pending`；`cleanupArchivedApks` 在因 `Unreadable` 保留时打 `Log.w` 列出挡住回收的目录名；`SharedApksTest` 已有 `unparsable manifest keeps the APK`，补一条「空目录（无清单）保留」固定现状。
+
+**落地**（agent:storage-fixer，2026-11-07）：并入 r05-6 的清扫入口 `PackageDirSweeper`，在 `reconcileInstances` 的包级锁内运行：删除目录本身和直接子项都超过 24 小时没有改动的 `.snapshot-*.pending`（不论有没有清单，修改时间读不到或在未来时不删），删除超过 24 小时的空目录，补完两步改名中断的快照。非空且没有可用清单的目录不删，清扫时记一条 `Log.w` 列出这些目录名，说明它们让该应用的共享 APK 保留；没有按方案在 `cleanupArchivedApks` 里打日志，因为 agent:commit-fixer 同时在把回收改成按包一次扫描（r10-5），日志放在清扫里不和那边交叉。「空目录保留」的现状用例写在 `PackageDirSweeperTest` 的 `manifest-less directory keeps shared APKs until the sweep removes it`（清扫前保留、清扫后可回收），没有改 `SharedApksTest`。需求 AS-30.2、AS-30.3。

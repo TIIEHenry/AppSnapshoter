@@ -30,7 +30,7 @@ class TimelineRepositoryTest {
         val appInfo = AppInfo(StubFileSystem, StubAppManager, packageName, userId)
         appInfo.archiveLabel = label
         app.appInfo = appInfo
-        group.apps.add(app)
+        group.replaceApps(group.apps + app)
         return app
     }
 
@@ -42,7 +42,7 @@ class TimelineRepositoryTest {
         val pkgInfo = MetaPackageInfo(app.appInfo.label, app.appInfo.packageName, 1L, "1.0", 0L, 0, 0L, 0L)
         val metaInfo = MetaInfo(pkgInfo, app.appInfo.userId, "", emptyList(), null, emptyList(), makeTime, false)
         val item = ArchiveItem(metaInfo, app.appInfo, name, "/data/${app.appInfo.packageName}/$name", emptyList())
-        app.archives[name] = item
+        app.replaceArchives(app.archives + (name to item))
         return item
     }
 
@@ -227,6 +227,7 @@ private object StubFileSystem : IFileSystem {
     override fun createTempFile(prefix: String, suffix: String) = ""
     override fun createTarArchive(sourceDir: String, targetFile: String, excludes: MutableList<String>, excludeFiles: MutableList<String>, stdErr: String, stdOut: String) {}
     override fun createTarArchiveForMultiple(files: MutableList<String>, targetFile: String, stdErr: String, stdOut: String) {}
+    override fun stopTar(stdOut: String) {}
     override fun getCompressor(): IFileCompressor? = null
     override fun mkfifo(path: String, mode: Int) = false
     override fun isFifo(path: String) = false

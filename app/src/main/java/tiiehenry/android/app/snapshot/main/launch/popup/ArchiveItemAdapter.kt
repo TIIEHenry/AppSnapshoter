@@ -26,7 +26,9 @@ import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
+import tiiehenry.android.app.snapshot.archive.ManifestUpdate
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
+import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.databinding.ItemArchiveBinding
@@ -402,34 +404,27 @@ class ArchiveItemAdapter(
 
             (binding.root.context as? LifecycleOwner)?.lifecycleScope?.launch {
                 val guard = AppDataRepository.getInstance().packageOpGuard
-                val success = withContext(Dispatchers.IO) {
-                    guard.withPackageOp(packageDir, busy = null) {
-                        try {
-                            item.metaInfo.setLocked(newLockState)
-                            MetaInfoHelper.writeToArchive(
-                                SnapshotApp.getInstance().fileSystem, item.metaInfo, item.path, true
-                            )
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            false
-                        }
-                    }
-                }
+                val result = ArchiveManager.setArchiveLocked(packageDir, item, newLockState)
 
                 withContext(Dispatchers.Main) {
-                    if (success == null) {
-                        Toast.makeText(context, guard.busyMessageRes(), Toast.LENGTH_SHORT).show()
-                    } else if (success) {
-                        updateLockButtonUI(item)
-                        val message = if (newLockState) {
-                            context.getString(R.string.archive_locked_no_auto_cleanup)
-                        } else {
-                            context.getString(R.string.archive_unlocked)
+                    when (result) {
+                        null -> Toast.makeText(context, guard.busyMessageRes(), Toast.LENGTH_SHORT).show()
+                        is ManifestUpdate.Updated -> {
+                            item.metaInfo.setLocked(result.meta.isLocked)
+                            updateLockButtonUI(item)
+                            val message = if (newLockState) {
+                                context.getString(R.string.archive_locked_no_auto_cleanup)
+                            } else {
+                                context.getString(R.string.archive_unlocked)
+                            }
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                         }
-                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                    } else {
-                        item.metaInfo.setLocked(!newLockState)
-                        Toast.makeText(context, R.string.archive_lock_save_failed, Toast.LENGTH_SHORT).show()
+                        is ManifestUpdate.NewerFormat -> Toast.makeText(
+                            context, R.string.archive_manifest_newer_format, Toast.LENGTH_LONG
+                        ).show()
+                        ManifestUpdate.Failed -> Toast.makeText(
+                            context, R.string.archive_lock_save_failed, Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
             }

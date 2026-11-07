@@ -1,10 +1,10 @@
-package tiiehenry.android.snapshot.app
+package tiiehenry.android.snapshot.provider.service.bean
 
 import android.os.Parcelable
 import kotlinx.parcelize.Parcelize
 
 /**
- *应用详细信息数据类
+ * `RemoteAppInfo` 的详情
  */
 @Parcelize
 data class AppDetail(

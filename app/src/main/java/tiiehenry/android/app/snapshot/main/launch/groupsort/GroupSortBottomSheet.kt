@@ -5,13 +5,11 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
-import androidx.fragment.app.activityViewModels
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import tiiehenry.android.app.snapshot.R
-import tiiehenry.android.app.snapshot.SingletonViewModelFactory
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.config.GlobalConfig
@@ -29,9 +27,7 @@ class GroupSortBottomSheet : BottomSheetDialogFragment() {
 
     private var _binding: BottomSheetGroupSortBinding? = null
     private val binding get() = _binding!!
-    private val snapshotViewModel: SnapshotViewModel by activityViewModels {
-        SingletonViewModelFactory(SnapshotApp.getViewModel())
-    }
+    private val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
     private lateinit var adapter: GroupSortAdapter
     /** 集内顺序暂存：展开后拖动写入，折叠后仍保留直至保存 */
     private val pendingMemberOrders = mutableMapOf<String, List<String>>()

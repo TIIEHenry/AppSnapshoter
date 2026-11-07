@@ -1,6 +1,5 @@
 package tiiehenry.android.app.snapshot.archive.restore
 
-import android.app.AppOpsManagerHidden
 import android.os.RemoteException
 import android.util.Log
 import com.alibaba.fastjson2.JSON
@@ -11,6 +10,7 @@ import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaPermission
+import tiiehenry.android.snapshot.app.AppPermission
 import tiiehenry.android.snapshot.app.IAppManager
 import java.io.File
 
@@ -144,7 +144,7 @@ internal fun writeArchivedPermissions(
     isUnchangeable: (Throwable) -> Boolean = { error ->
         isUnchangeablePermissionType(error is RemoteException, error.message)
     },
-    opNone: Int = AppOpsManagerHidden.OP_NONE,
+    opNone: Int = AppPermission.OP_NONE,
 ): List<String> {
     if (permissions.isEmpty()) return emptyList()
     if (uid == -1 || !userPresent) {

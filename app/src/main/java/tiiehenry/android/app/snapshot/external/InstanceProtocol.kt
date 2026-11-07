@@ -2,6 +2,7 @@ package tiiehenry.android.app.snapshot.external
 
 import org.json.JSONArray
 import org.json.JSONObject
+import tiiehenry.android.app.snapshot.archive.make.SnapshotWarning
 import tiiehenry.android.app.snapshot.instance.AppInstance
 
 data class InstanceRequest(
@@ -59,8 +60,39 @@ object InstanceProtocol {
         )
     }
 
-    fun okMessage(message: String): String =
-        JSONObject().put("ok", true).put("message", message).toString()
+    fun okMessage(message: String, warnings: List<String> = emptyList()): String =
+        JSONObject().put("ok", true).put("message", message).putWarnings(warnings).toString()
+
+    /** 对外的告警码是契约的一部分，不随内部枚举改名。实例备份不执行卸载，没有对应的码。 */
+    fun warningCodes(warnings: List<SnapshotWarning>): List<String> = warnings.mapNotNull {
+        when (it) {
+            SnapshotWarning.SSAID_READ_FAILED -> "SSAID_READ_FAILED"
+            SnapshotWarning.PERMISSIONS_READ_FAILED -> "PERMISSIONS_READ_FAILED"
+            SnapshotWarning.UNINSTALL_FAILED -> null
+        }
+    }
+
+    /** 旧调用方不认识 `warnings`，没有告警时不写这个字段。 */
+    private fun JSONObject.putWarnings(warnings: List<String>): JSONObject =
+        if (warnings.isEmpty()) this else put("warnings", JSONArray(warnings))
+
+    /** 后台操作结束时把 [result]（`perform` 的返回）转成终态操作记录。 */
+    fun completedOperation(id: String, result: String): String {
+        val parsed = runCatching { JSONObject(result) }.getOrNull()
+            ?: return operation(id, "error", "", ExternalAccess.FAILED)
+        if (parsed.optBoolean("ok", false)) {
+            val warnings = parsed.optJSONArray("warnings")
+                ?.let { array -> List(array.length()) { array.optString(it) } }
+                .orEmpty()
+            return operation(id, "done", parsed.optString("message"), warnings = warnings)
+        }
+        return operation(
+            id,
+            "error",
+            parsed.optString("message"),
+            parsed.optString("code").ifEmpty { ExternalAccess.FAILED },
+        )
+    }
 
     fun error(code: String, message: String = "", operationId: String = ""): String =
         JSONObject().put("ok", false).put("code", code).put("message", message).put("operationId", operationId).toString()
@@ -83,7 +115,13 @@ object InstanceProtocol {
      * 挂起态（running / confirm）用 ok:false + code（RUNNING / CONFIRM_REQUIRED）+ operationId，
      * 调用方拿 operationId 轮询 getOperation，直到 done 或 error，避免把「已受理」当成「已完成」。
      */
-    fun operation(id: String, state: String, message: String = "", code: String = ""): String {
+    fun operation(
+        id: String,
+        state: String,
+        message: String = "",
+        code: String = "",
+        warnings: List<String> = emptyList(),
+    ): String {
         val resolvedCode = when {
             code.isNotEmpty() -> code
             state == "confirm" -> ExternalAccess.CONFIRM_REQUIRED
@@ -97,6 +135,7 @@ object InstanceProtocol {
             .put("state", state)
             .put("message", message)
             .put("code", resolvedCode)
+            .putWarnings(warnings)
             .toString()
     }
 

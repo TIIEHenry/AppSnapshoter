@@ -79,14 +79,20 @@ graph LR
 | 入口 | `FileSystemImpl` 调 `rootService.callTarCli` | `FileSystemImpl` 调 `extractTarFromFd` / `extractTar` |
 | 启动方式 | `FileSystemHandler.callTarCli` 用 Java `ProcessBuilder(tarCliCommand(...))`，标准流用 `Redirect.to(File)` 接到调用方给的路径（FIFO） | `TarJNI.callCliWithInputFd` / `callCli`（`io-tar/.../jni.cpp`）：`fork()`，子进程 `dup2()` 好 STDIN/STDOUT/STDERR 后 `execve` |
 | 父进程死亡信号 | 没有。Root 服务进程被杀时，tar 会被 init 收养并继续运行 | `prctl(PR_SET_PDEATHSIG, SIGTERM)` |
-| 超时 | 没有；取消靠关掉 FIFO 读端让 tar 写失败 | 没有 |
+| 超时 | 没有。取消或读端失败时，app 关掉 FIFO 读端并调用 `stopTar(stdOut)`：Root 侧 `TarProcesses` 按 stdout 路径找到这个 tar，先 SIGTERM，2 秒后 SIGKILL，`callTarCli` 返回 `TAR_STOPPED`（-3）；`stopTar` 早于启动到达时拒绝那次启动（AS-25.2） | 没有 |
 | 输入 | `pipeFile` 为空时是 `/dev/null` | 已打开的描述符（匿名管道）或文件路径 |
 | 参数校验 | 启动前先过 `TarArgvValidator`（只收 `tar -cpf - …` 形状）和 `TarIoPaths`（`stdOut`、`stdErr` 只能是 FIFO 或尚不存在，`pipeFile` 只能是 FIFO 或普通文件，三者规范化后都在 Root 进程上下文的 `cacheDir` 内、本身不是符号链接）；被拒时不启动 tar，返回 `TAR_REJECTED`（-2），无法启动仍返回 -1 | `extractTarArgv` 固定为 `tar -xpf - -C <目标>`，同样过 `TarArgvValidator`；目标目录在建目录前后各经 `RootExtractTargets` 判断一次 |
 | 调用方 | `SnapshotRootService.Impl.onTransact` 经 `RootCallers` 只接受本应用 uid，其他 uid 得到 `SecurityException` | 同左（`extractTar*` 也是 `ISnapShotRootService` 方法） |
 
 app 进程在自己的缓存目录用 `createTempFile` 建 FIFO；libsu 按客户端用户建 Root 进程的包上下文，所以两边的 `cacheDir` 是同一个目录。参数规则的全文见 [Root 服务架构 · 安全隔离](root-service.md#安全隔离)，需求见 AS-13。校验与 `ProcessBuilder` 按路径打开之间有竞态窗口（缓存目录归 app uid 所有），这是已知残余。
 
-改压缩侧的取消、退出码或标准流处理，要改 `FileSystemHandler.callTarCli` 与 `TarCliLaunch.kt`，改 `jni.cpp` 对压缩没有作用。压缩侧缺少的终止保证由 [r03-5](../../dev/reviews/2026-11-06-architecture/r03-compression-pipeline.md) 跟踪。
+改压缩侧的取消、退出码或标准流处理，要改 `FileSystemHandler.callTarCli` 与 `TarCliLaunch.kt`，改 `jni.cpp` 对压缩没有作用。压缩侧仍没有父进程死亡信号，两条启动路径的收敛见 [r03-5](../../dev/reviews/2026-11-06-architecture/r03-compression-pipeline.md)。
+
+### 任务契约与错误码
+
+四个压缩器都经 `TaskRun`（`provider/.../filesystem/TaskRun.kt`）实现 `ITaskHandler`，`ArchiveMaker` 的清单与卸载两步经 app 侧的 `LocalTaskRun`。契约以 `ITaskHandler.aidl` 注释为准：`int start()` 阻塞到终态，返回 `CompressErrorCode`，至多执行一次；返回时恰好已有一次终态回调，`onError` 的错误码与返回值相同，终态之后不再有 `onProgress`；`cancel()` 让正在运行的 `start()` 返回 `ERR_CANCELLED`，取消优先于它引起的其他失败（tar 被 SIGPIPE 或 SIGTERM 结束的非零退出码不会盖过取消）。结果已经发布（压缩写完并交出 MD5、解压已替换目标）之后到达的取消不推翻结果。
+
+压缩失败的归因：tar 自己失败时，错误码是 `ERR_TAR_FAILED`（Root 拒绝参数是 `ERR_ARGV_REJECTED`），错误文本带 tar stderr 的前 512 个字符；被 `stopTar` 结束的 tar 不算原因，这时报读端的错误（zstd 写失败是 `ERR_ZSTD_FAILED`）。解压一侧 Root 返回的只有成败，失败统一是 `ERR_TAR_FAILED`，tar 的 stderr 仍只在 Root 进程日志里。调用方只看返回值；`state()` 已删除，调用方也不再轮询。
 
 ### ZSTD 压缩
 

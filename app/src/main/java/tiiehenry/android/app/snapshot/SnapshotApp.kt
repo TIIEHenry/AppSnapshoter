@@ -3,12 +3,16 @@ package tiiehenry.android.app.snapshot
 import android.app.Application
 import android.content.Context
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.tencent.mmkv.MMKV
 import com.topjohnwu.superuser.Shell
 import tiiehenry.android.app.snapshot.external.ExternalRuntime
+import tiiehenry.android.app.snapshot.repository.AppDataRepository
 import tiiehenry.android.app.snapshot.utils.AppShell
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
+import tiiehenry.android.app.snapshot.utils.AppSuspendTracker
 import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.provider.Providers
@@ -27,6 +31,10 @@ class SnapshotApp : Application() {
         private set
 
     private lateinit var _providers: Providers
+
+    /** 判断 root 与绑定 Root 服务的唯一入口；界面重试也走它。 */
+    lateinit var rootSession: RootSession
+        private set
 
     val fileSystem: IFileSystem get() = _providers.fileSystem
     val appManager: IAppManager get() = _providers.appManager
@@ -51,25 +59,33 @@ class SnapshotApp : Application() {
         // 初始化 Providers（统一管理 Service 和 Provider）
         _providers = ProvidersImpl(this)
 
-        try {
-            val isRoot = Shell.getShell().isRoot
-            Log.i("SnapShotApp", "isRoot $isRoot")
-            if (isRoot) {
-                _providers.bindRootService()
-                Thread {
-                    try {
-                        if (_providers.waitForConnection()) {
-                            AppStatusHelper.recoverOrphanedSuspensions()
-                        }
-                    } catch (e: Exception) {
-                        Log.w("SnapShotApp", "Failed to recover orphaned suspensions", e)
-                    }
-                }.start()
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        val orphanedSuspensions = AppSuspendTracker.pendingEntries()
+        val mainHandler = Handler(Looper.getMainLooper())
+        rootSession = RootSession(
+            isRoot = {
+                val isRoot = Shell.getShell().isRoot
+                Log.i("SnapShotApp", "isRoot $isRoot")
+                isRoot
+            },
+            bindRootService = { mainHandler.post { _providers.bindRootService() } },
+            waitForConnection = { _providers.waitForConnection() },
+            afterConnection = { recoverSuspensionsUnlessBusy(orphanedSuspensions) },
+        )
+        rootSession.checkInBackground()
         ExternalRuntime.refresh(this)
+    }
+
+    /** 占住全局批处理锁再解冻，避免和刚开始的快照或恢复交错；被占用时返回 false，等下一次 root 检查重试。 */
+    private fun recoverSuspensionsUnlessBusy(entries: List<Pair<String, Int>>): Boolean {
+        if (entries.isEmpty()) return true
+        val guard = AppDataRepository.getInstance().packageOpGuard
+        if (!guard.tryBeginGlobalBatch()) return false
+        try {
+            AppStatusHelper.recoverOrphanedSuspensions(entries)
+        } finally {
+            guard.endGlobalBatch()
+        }
+        return true
     }
 
     /**

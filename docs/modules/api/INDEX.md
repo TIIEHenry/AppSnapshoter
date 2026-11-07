@@ -14,7 +14,7 @@ summary: "进程内接口、压缩器 AIDL 类型和数据类；IServiceClient �
 
 ## 概述
 
-契约层，定义 app 侧使用的进程内接口、压缩器 AIDL 类型和数据类。主服务的 `ISnapShotRootService.aidl` 不在这里，在 `provider`。规则是只放接口和数据类、不写实现；`IServiceClient` 是已知例外，见下文「设计约束」。
+契约层，定义 app 侧使用的进程内接口、压缩器 AIDL 类型和数据类。主服务的 `ISnapShotRootService.aidl` 不在这里，在 `provider`；只被它使用的线格式 Parcelable（`RemoteAppInfo`、`AppDetail`、`AppStorage`、`AppStorageDetail`）也在 `provider` 的 `service/bean/`，和 `StatFsResult` 放在一起。`:app` 也要用的 `AppPermission` 留在这里。规则是只放接口和数据类、不写实现；`IServiceClient` 是已知例外，见下文「设计约束」。
 
 ## AIDL 接口
 
@@ -23,10 +23,7 @@ summary: "进程内接口、压缩器 AIDL 类型和数据类；IServiceClient �
 | `IFileCompressor.aidl` | 压缩/解压入口，返回可取消的 `ITaskHandler`；实现在 app 进程，直接调用，不跨 Binder |
 | `ICompressCallback.aidl` | 压缩进度回调（onProgress、onComplete、onError） |
 | `ITaskHandler.aidl` | 任务控制（cancel、isCancelled） |
-| `AppInfo.aidl` | 应用信息 Parcelable 声明 |
-| `AppDetail.aidl` | 应用详情 Parcelable 声明 |
-| `AppPermission.aidl` | 应用权限 Parcelable 声明 |
-| `AppStorage.aidl` | 存储信息 Parcelable 声明 |
+| `AppPermission.aidl` | 应用权限 Parcelable 声明（`ISnapShotRootService` 也用它，`:app` 经 `IPermissionManager` 用它） |
 
 ## 纯接口
 
@@ -47,14 +44,11 @@ summary: "进程内接口、压缩器 AIDL 类型和数据类；IServiceClient �
 
 | 文件 | 职责 |
 |------|------|
-| `AppInfo.kt` | 应用信息（包名、用户 ID、详情） |
-| `AppDetail.kt` | 应用详细信息 |
-| `AppPermission.java` | 应用权限（Parcelable，含授权状态、模式、操作码） |
-| `AppStorage.kt`, `AppStorageDetail.kt` | 存储信息 |
+| `AppPermission.java` | 应用权限（Parcelable，含授权状态、模式、操作码）；`OP_NONE`（-1，与 `AppOpsManager.OP_NONE` 相同）表示该权限没有对应的 AppOp，`:app` 用它而不依赖 `hiddenapi` |
 | `UserInfoHide.kt` | 隐藏用户信息。不可变 `data class`，作 `appsList` 的 Map 键 |
 | `IFileType.java` | 文件类型常量（NONE=-1, FILE=0, DIR=1, SYMLINK=2, OTHER=3） |
 | `CompressorAlgorithms.java` | 压缩算法常量（TAR, ZSTD） |
-| `CompressState.kt` | 压缩状态追踪 |
+| `CompressErrorCode.kt` | 任务错误码：`ITaskHandler.start()` 的返回值与 `ICompressCallback.onError` 的 `code`（`OK=0`，失败为负，`ERR_CANCELLED` 优先于其他失败） |
 
 ## 设计约束
 
@@ -63,6 +57,8 @@ summary: "进程内接口、压缩器 AIDL 类型和数据类；IServiceClient �
 - 会改系统状态的调用返回 `boolean`，失败不再用 `void` 吞掉。目前包括 `forceStopPackage`、`suspendPackage`、`unsuspendPackage`、`setAppPermission`、`setAppPermissions`、`setOpsMode`、`resetAppOps`、`setPackageSsaidAsUser`。
 - `getPermissions`、`getPackageSsaidAsUser` 读不到时抛异常，不返回空列表或 null 冒充「没有」；返回空才表示确实没有。
 - `IFileSystem.extractTarFromFd(ParcelFileDescriptor, String)` 从已经打开的描述符解压 tar。调用方保留自己的那份描述符。
+- 任务契约写在 `ITaskHandler.aidl` 的注释里：`int start()` 同步阻塞到终态并返回 `CompressErrorCode`，至多执行一次；返回时恰好已有一次终态回调（`onDone`，或带同一错误码的 `onError`），之后不再有 `onProgress`；`cancel()` 线程安全，正在运行的 `start()` 返回 `ERR_CANCELLED`。没有 `state()`，调用方只看返回值。
+- `IFileSystem.stopTar(stdOut)` 结束以该 stdout 启动的 Root 侧 tar（tar 阻塞在读源、不再写输出时也能结束）；在 tar 启动之前调用则拒绝那次启动。
 - `IFileSystem.listDir` 在路径不存在、不是目录或远端失败时也返回空表；要据列表删除或注销东西的调用方用 `listDirOrNull`，它只在可读的空目录返回空表，读不到返回 null。
 - `IFileSystem.chownRecursive`、`getFileSecurityContext`、`setFileSecurityContext` 由 Root 进程执行；`chownRecursive` 用 argv `chown -hR`，不可用时逐项 `Os.lchown`，都不跟随符号链接。`chownRecursive` 和 `setFileSecurityContext` 返回空串表示成功，否则返回失败原因；`getFileSecurityContext` 读不到时返回空串。
 

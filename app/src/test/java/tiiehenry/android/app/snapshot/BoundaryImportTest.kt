@@ -59,7 +59,8 @@ class BoundaryImportTest {
         """.trimIndent()
         assertEquals(emptyList<String>(), boundary.violations("x/Probe.kt", accepted))
         val rootCheck = "import $LIBSU.Shell\nval isRoot = Shell.getShell().isRoot"
-        assertEquals(emptyList<String>(), boundary.violations("main/MainActivity.kt", rootCheck))
+        assertEquals(emptyList<String>(), boundary.violations("SnapshotApp.kt", rootCheck))
+        assertTrue(boundary.violations("main/MainActivity.kt", rootCheck).isNotEmpty())
     }
 
     private class Boundary(val apiClasses: Set<String>, val foreignProviderPackages: Set<String>) {
@@ -125,13 +126,12 @@ class BoundaryImportTest {
 
         /**
          * Paths are relative to the app package root. `AppShell` configures the libsu main shell,
-         * which `RootService.bind` uses to launch the root services; `SnapshotApp` and
-         * `MainActivity` only ask whether that shell is root.
+         * which `RootService.bind` uses to launch the root services; `SnapshotApp` only asks
+         * whether that shell is root, inside the `RootSession` it hands to the UI.
          */
         val LIBSU_IMPORTS = mapOf(
             APP_SHELL to setOf("$LIBSU.Shell"),
             "SnapshotApp.kt" to setOf("$LIBSU.Shell"),
-            "main/MainActivity.kt" to setOf("$LIBSU.Shell"),
         )
 
         val APP_SHELL_MEMBERS = setOf("Initializer", "Builder", "FLAG_MOUNT_MASTER", "enableVerboseLogging", "setDefaultBuilder")

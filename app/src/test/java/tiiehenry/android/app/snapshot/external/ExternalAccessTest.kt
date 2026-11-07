@@ -189,6 +189,34 @@ class ExternalAccessTest {
         assertEquals(ExternalAccess.CANCELLED, org.json.JSONObject(failed).getString("code"))
     }
 
+    /** 验收：AS-03.6。 */
+    @Test
+    fun backup_warnings_reach_the_finished_operation() {
+        val codes = InstanceProtocol.warningCodes(
+            listOf(
+                tiiehenry.android.app.snapshot.archive.make.SnapshotWarning.SSAID_READ_FAILED,
+                tiiehenry.android.app.snapshot.archive.make.SnapshotWarning.PERMISSIONS_READ_FAILED,
+                tiiehenry.android.app.snapshot.archive.make.SnapshotWarning.UNINSTALL_FAILED,
+            ),
+        )
+        assertEquals(listOf("SSAID_READ_FAILED", "PERMISSIONS_READ_FAILED"), codes)
+
+        val done = org.json.JSONObject(InstanceProtocol.completedOperation("op", InstanceProtocol.okMessage("ok", codes)))
+        assertEquals(true, done.getBoolean("ok"))
+        assertEquals("done", done.getString("state"))
+        val warnings = done.getJSONArray("warnings")
+        assertEquals(listOf("SSAID_READ_FAILED", "PERMISSIONS_READ_FAILED"), List(warnings.length()) { warnings.getString(it) })
+
+        val clean = org.json.JSONObject(InstanceProtocol.completedOperation("op", InstanceProtocol.okMessage("ok")))
+        assertEquals(false, clean.has("warnings"))
+        val failed = org.json.JSONObject(
+            InstanceProtocol.completedOperation("op", InstanceProtocol.error(ExternalAccess.BUSY, "busy")),
+        )
+        assertEquals("error", failed.getString("state"))
+        assertEquals(ExternalAccess.BUSY, failed.getString("code"))
+        assertEquals(false, failed.has("warnings"))
+    }
+
     @Test
     fun ambiguous_card_lists_candidate_groups() {
         val json = org.json.JSONObject(InstanceProtocol.ambiguous(listOf("g1" to "工作", "g2" to "生活")))

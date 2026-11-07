@@ -1,17 +1,16 @@
 package tiiehenry.android.app.snapshot.archive.restore
 
 import android.util.Log
-import kotlinx.coroutines.delay
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.make.TaskSession
-import tiiehenry.android.app.snapshot.config.CompressItems
+import tiiehenry.android.app.snapshot.archive.DataItemKinds
 import tiiehenry.android.app.snapshot.main.launch.exception.MissingDataFileException
 import tiiehenry.android.app.snapshot.main.launch.exception.MissingUidException
 import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.ICompressCallback
 import tiiehenry.android.snapshot.file.IFileSystem
-import tiiehenry.android.snapshot.fs.CompressState
+import tiiehenry.android.snapshot.fs.CompressErrorCode
 import java.nio.file.Paths
 import java.util.UUID
 import tiiehenry.android.snapshot.fs.IFileType
@@ -89,7 +88,7 @@ object DataRestorer {
                 callback.onDone(dataItem, originSize, targetSize, md5)
             }
 
-            override fun onError(msg: String?) {
+            override fun onError(code: Int, msg: String?) {
                 errorMsg = msg
                 callback.onError(dataItem, tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, errorMsg))
             }
@@ -98,20 +97,19 @@ object DataRestorer {
         val decompressor = fs.compressor
         val algorithm = dataItem.algorithm.orEmpty().ifEmpty { decompressor.detectAlgorithm(dataFile) }
         val task = decompressor.decompress(algorithm, dataFile, targetDir, compressCallback)
-        session.startAttached(task)
-
-        var state = task.state()
-        while (state == CompressState.COMPRESS_STATE_RUNNING || state == CompressState.COMPRESS_STATE_NONE) {
-            delay(100)
-            state = task.state()
-        }
-        val isSuccess = state == CompressState.COMPRESS_STATE_COMPLETE
+        val isSuccess = session.startAttached(task) == CompressErrorCode.OK
 
         if (!isSuccess) {
             throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, errorMsg)
         } else {
             val errors = mutableListOf<String>()
             fs.chownRecursive(targetDir, uid, ownership.gid).orEmpty().takeIf { it.isNotEmpty() }?.let(errors::add)
+            if (errors.isEmpty()) {
+                for ((dir, gid) in cacheDirOwnership(dataItem.name in EXTERNAL_ITEMS, uid, targetDir)) {
+                    if (fs.fileType(dir) != IFileType.TYPE_DIR) continue
+                    fs.chownRecursive(dir, uid, gid).orEmpty().takeIf { it.isNotEmpty() }?.let(errors::add)
+                }
+            }
             if (ownership.context.isNotEmpty()) {
                 fs.setFileSecurityContext(targetDir, ownership.context, true).orEmpty()
                     .takeIf { it.isNotEmpty() }?.let(errors::add)
@@ -161,7 +159,7 @@ object DataRestorer {
                 callback.onDone(dataItem, originSize, targetSize, md5)
             }
 
-            override fun onError(msg: String?) {
+            override fun onError(code: Int, msg: String?) {
                 errorMsg = msg
                 callback.onError(dataItem, tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, errorMsg))
             }
@@ -177,13 +175,7 @@ object DataRestorer {
         var isSuccess: Boolean
         try {
             val task = decompressor.decompress(algorithm, dataFile, staging ?: targetPath, compressCallback)
-            session.startAttached(task)
-            var state = task.state()
-            while (state == CompressState.COMPRESS_STATE_RUNNING || state == CompressState.COMPRESS_STATE_NONE) {
-                delay(100)
-                state = task.state()
-            }
-            isSuccess = state == CompressState.COMPRESS_STATE_COMPLETE
+            isSuccess = session.startAttached(task) == CompressErrorCode.OK
             if (isSuccess && staging != null) {
                 val expectedName = Paths.get(targetPath).fileName.toString()
                 val children = fs.listDir(staging)
@@ -216,11 +208,7 @@ object DataRestorer {
     }
 }
 
-private val EXTERNAL_ITEMS = setOf(
-    CompressItems.COMPRESS_ITEM_DATA,
-    CompressItems.COMPRESS_ITEM_OBB,
-    CompressItems.COMPRESS_ITEM_MEDIA,
-)
+private val EXTERNAL_ITEMS = DataItemKinds.externalItems
 
 internal data class RestoreOwnership(val gid: Int, val context: String)
 
@@ -246,6 +234,34 @@ internal fun resolveRestoreOwnership(
     !externalItem -> RestoreOwnership(uid, if (targetExists) targetContext() else "")
     targetExists -> RestoreOwnership(targetGid(), targetContext())
     else -> RestoreOwnership(parentGid(), parentContext())
+}
+
+private const val PER_USER_RANGE = 100_000
+private const val FIRST_APPLICATION_UID = 10_000
+private const val LAST_APPLICATION_UID = 19_999
+private const val FIRST_APP_CACHE_GID = 20_000
+
+/** `UserHandle.getCacheAppGid`: -1 when [uid] is not an application uid. */
+internal fun cacheAppGid(uid: Int): Int {
+    if (uid < 0) return -1
+    val appId = uid % PER_USER_RANGE
+    if (appId !in FIRST_APPLICATION_UID..LAST_APPLICATION_UID) return -1
+    return (uid / PER_USER_RANGE) * PER_USER_RANGE + appId - FIRST_APPLICATION_UID + FIRST_APP_CACHE_GID
+}
+
+internal val CACHE_SUBDIRS = listOf("cache", "code_cache")
+
+/**
+ * Group to re-apply to the `cache` and `code_cache` children of an internal data directory
+ * after the tree was chowned to the app gid. The system gives them the cache gid (setgid
+ * directories), which is how new cache files count toward the cache quota. External items and
+ * non-application uids get nothing.
+ */
+internal fun cacheDirOwnership(externalItem: Boolean, uid: Int, targetDir: String): List<Pair<String, Int>> {
+    if (externalItem) return emptyList()
+    val gid = cacheAppGid(uid)
+    if (gid < 0) return emptyList()
+    return CACHE_SUBDIRS.map { Paths.get(targetDir, it).toString() to gid }
 }
 
 /** Replace only the requested file; preserve the previous file if publishing fails. */

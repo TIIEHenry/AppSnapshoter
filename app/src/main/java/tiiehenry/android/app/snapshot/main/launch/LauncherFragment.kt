@@ -16,7 +16,6 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import tiiehenry.android.app.snapshot.R
-import tiiehenry.android.app.snapshot.SingletonViewModelFactory
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.databinding.FragmentLauncherBinding
@@ -31,9 +30,7 @@ class LauncherFragment : Fragment() {
     private var _binding: FragmentLauncherBinding? = null
     private val binding get() = _binding!!
     private val viewModel: LauncherViewModel by activityViewModels()
-    private val snapshotViewModel: SnapshotViewModel by activityViewModels {
-        SingletonViewModelFactory(SnapshotApp.getViewModel())
-    }
+    private val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
     private lateinit var groupsAdapter: GroupsAdapter
     private var stickySetHeader: GroupSetStickyHeader? = null
     private var searchController: CollapsibleSearchController? = null

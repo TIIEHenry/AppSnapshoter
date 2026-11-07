@@ -10,10 +10,8 @@ import android.widget.GridLayout
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.widget.ImageViewCompat
-import androidx.fragment.app.activityViewModels
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import tiiehenry.android.app.snapshot.R
-import tiiehenry.android.app.snapshot.SingletonViewModelFactory
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.databinding.FragmentGroupSetSettingBinding
@@ -27,9 +25,7 @@ class GroupSetSettingFragment : BottomSheetDialogFragment() {
 
     private var _binding: FragmentGroupSetSettingBinding? = null
     private val binding get() = _binding!!
-    private val snapshotViewModel: SnapshotViewModel by activityViewModels {
-        SingletonViewModelFactory(SnapshotApp.getViewModel())
-    }
+    private val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
     private lateinit var setId: String
     private var selectedAccent: Int = GroupSetColors.PRESETS[0]
 

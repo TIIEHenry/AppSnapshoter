@@ -21,5 +21,11 @@ enum class PackageStatus {
      * 可更新 - 应用已安装但有更新版本（存档版本高于已安装版本）
      * 显示蓝色更新图标
      */
-    CAN_UPDATE
+    CAN_UPDATE,
+
+    /**
+     * 未知 - Root 服务未连接或查询失败，不能当成未安装
+     * 显示灰色问号
+     */
+    UNKNOWN
 }

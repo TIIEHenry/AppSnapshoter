@@ -4,6 +4,7 @@ import android.util.Log
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
+import tiiehenry.android.app.snapshot.archive.resolveSnapshotConfig
 import tiiehenry.android.app.snapshot.config.AppConfig
 import tiiehenry.android.app.snapshot.config.GroupConfig
 import tiiehenry.android.app.snapshot.config.VersionRetentionConfig
@@ -69,10 +70,11 @@ object RetentionPolicyExecutor {
 
             // 4. 执行删除
             var deletedCount = 0
+            val reclaim = SharedApkReclaim(item.packageDir)
             for (archive in toDelete) {
                 try {
                     // applyPolicy runs inside SnapshotCreator's package op.
-                    if (ArchiveManager.deleteArchive(item, archive, packageOpHeld = true).succeeded) {
+                    if (ArchiveManager.deleteArchive(item, archive, packageOpHeld = true, reclaim = reclaim).succeeded) {
                         deletedCount++
                         Log.d(TAG, "已删除存档: ${archive.name}")
                     } else {
@@ -82,6 +84,7 @@ object RetentionPolicyExecutor {
                     Log.e(TAG, "删除存档异常: ${archive.name}", e)
                 }
             }
+            ArchiveManager.reclaimSharedApks(reclaim)
 
             // 5. 重新加载存档列表
             ArchiveManager.reloadArchives(item, true)
@@ -103,16 +106,7 @@ object RetentionPolicyExecutor {
         groupConfig: GroupConfig,
         appConfig: AppConfig
     ): VersionRetentionConfig {
-        // 应用单独配置优先（如果启用）
-        val appRetention = appConfig.shotConfig.getVersionRetentionConfig()
-        if (appRetention.enabled) {
-            Log.d(TAG, "使用应用单独保留策略配置")
-            return appRetention
-        }
-
-        // 否则使用组配置
-        Log.d(TAG, "使用组默认保留策略配置")
-        return groupConfig.shotConfig.getVersionRetentionConfig()
+        return resolveSnapshotConfig(groupConfig, appConfig).retention
     }
 
     /**

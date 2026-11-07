@@ -13,6 +13,7 @@ import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
+import tiiehenry.android.app.snapshot.archive.resolveSnapshotConfig
 import tiiehenry.android.app.snapshot.config.AppConfigManager
 import tiiehenry.android.app.snapshot.main.launch.exception.ArchiveFailedException
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
@@ -20,13 +21,17 @@ import tiiehenry.android.app.snapshot.databinding.ItemErrorAppBinding
 import tiiehenry.android.app.snapshot.databinding.ItemSuccessAppBinding
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.SnapGroup
+import tiiehenry.android.app.snapshot.group.BusyReason
 import tiiehenry.android.app.snapshot.group.appOpKey
-import tiiehenry.android.app.snapshot.group.busyMessageRes
+import tiiehenry.android.app.snapshot.archive.make.SnapshotWarning
+import tiiehenry.android.app.snapshot.archive.make.snapshotWarningsText
+import tiiehenry.android.app.snapshot.main.launch.batch.ItemPackageOp
+import tiiehenry.android.app.snapshot.main.launch.batch.archiveSequentially
+import tiiehenry.android.app.snapshot.archive.make.TaskSession
 import tiiehenry.android.app.snapshot.main.launch.makearchive.SnapshotCreator
 import tiiehenry.android.app.snapshot.main.launch.makearchive.SuccessSnapshotInfo
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.GroupItemsProgressDialog
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
-import java.util.concurrent.atomic.AtomicBoolean
 
 class GroupBatchArchiver(
     private val context: Context,
@@ -36,17 +41,13 @@ class GroupBatchArchiver(
 ) {
 
     fun archiveAllApps(group: SnapGroup) {
-        val installedApps = group.apps.filter { AppStatusHelper.isAppInstalled(it) }.filter {
+        val members = group.apps
+        val installedApps = members.filter { AppStatusHelper.isAppInstalled(it) }.filter {
             val appConfig = AppConfigManager.getInstance().getConfig(
                 it.appInfo.packageName,
                 it.appInfo.userId
             )
-            val actionConfig = if (appConfig.actionConfig.enabled) {
-                appConfig.actionConfig
-            } else {
-                group.config.actionConfig
-            }
-            actionConfig.isAutoSnapshot
+            resolveSnapshotConfig(group.config, appConfig).action.isAutoSnapshot
         }
         if (installedApps.isEmpty()) {
             Toast.makeText(context, R.string.group_batch_no_installed_apps, Toast.LENGTH_SHORT).show()
@@ -60,7 +61,7 @@ class GroupBatchArchiver(
                     R.string.group_batch_archive_confirm,
                     group.name,
                     installedApps.size,
-                    group.apps.size
+                    members.size
                 )
             )
             .setPositiveButton(R.string.confirm) { _, _ ->
@@ -72,12 +73,11 @@ class GroupBatchArchiver(
                 loadingDialog.setTotalProgress(installedApps.size)
                 val erroredList = mutableMapOf<ArchivedApp, Exception>()
                 val succeedList = mutableListOf<SuccessSnapshotInfo>()
-                val isCancelled = AtomicBoolean(false)
-                val isForceCancelled = AtomicBoolean(false)
+                val session = TaskSession()
                 val startTime = System.currentTimeMillis()
                 loadingDialog.setOnCancelListener {
-                    isCancelled.set(true)
-                    loadingDialog.setFinishButtonAsForceCancel { isForceCancelled.set(true) }
+                    session.cancel()
+                    loadingDialog.setFinishButtonAsForceCancel { session.cancel(force = true) }
                     loadingDialog.setLabel(context.getString(R.string.group_batch_archive_stopping))
                 }
                 loadingDialog.setOnFailListener {
@@ -94,7 +94,7 @@ class GroupBatchArchiver(
                 }
                 createSnapshotsSequentially(
                     loadingDialog, installedApps, group, erroredList, succeedList,
-                    isCancelled, isForceCancelled, 0, startTime
+                    session, startTime
                 )
                 loadingDialog.show()
             }
@@ -108,76 +108,49 @@ class GroupBatchArchiver(
         group: SnapGroup,
         erroredList: MutableMap<ArchivedApp, Exception>,
         succeedList: MutableList<SuccessSnapshotInfo>,
-        isCancelled: AtomicBoolean,
-        isForceCancelled: AtomicBoolean,
-        currentIndex: Int,
+        session: TaskSession,
         totalStartTime: Long
     ) {
-        if (isCancelled.get() || !coroutineScope.isActive) {
-            finishBatch(
-                loadingDialog, group, erroredList, succeedList,
-                totalStartTime, cancelled = true,
-            )
-            return
-        }
-        if (currentIndex >= apps.size) {
-            finishBatch(
-                loadingDialog, group, erroredList, succeedList,
-                totalStartTime, cancelled = false,
-            )
-            return
-        }
-        val item = apps[currentIndex]
-        loadingDialog.setProgress(currentIndex + 1)
-        loadingDialog.setLabel(item.appInfo.label)
-        loadingDialog.setPackageName(item.appInfo.packageName)
-        val startTime = System.currentTimeMillis()
-        val packageDir = item.packageDir
-        val appKey = appOpKey(item.appInfo.userId, item.appInfo.packageName)
-        val guard = AppDataRepository.getInstance().packageOpGuard
-        if (!guard.tryBeginPackageOpWhileBatch(packageDir, appKey)) {
-            erroredList[item] = ArchiveFailedException(
-                context.getString(guard.busyMessageRes())
-            )
-            createSnapshotsSequentially(
-                loadingDialog, apps, group, erroredList, succeedList,
-                isCancelled, isForceCancelled, currentIndex + 1, totalStartTime
-            )
-            return
-        }
-        val snapshotCreator = SnapshotCreator(context, coroutineScope)
-        snapshotCreator.createSnapshot(
-            loadingDialog, item, group, isForceCancelled,
-            object : SnapshotCreator.Callback {
-                override fun onSuccess() {
-                    val timeMillis = System.currentTimeMillis() - startTime
-                    val archiveSize = calculateArchiveSize(item)
-                    synchronized(succeedList) {
-                        succeedList.add(SuccessSnapshotInfo(item, timeMillis, archiveSize))
-                    }
-                }
-
-                override fun onError(e: Exception) {
-                    erroredList[item] = e
-                }
-
-                // SnapshotCreator delivers this even when coroutineScope is cancelled; it is the only release point.
-                override fun onFinish() {
-                    guard.endPackageOp(packageDir, appKey)
-                    if (isCancelled.get() && currentIndex < apps.size) {
-                        finishBatch(
-                            loadingDialog, group, erroredList, succeedList,
-                            totalStartTime, cancelled = true,
-                        )
-                    } else {
-                        createSnapshotsSequentially(
-                            loadingDialog, apps, group, erroredList, succeedList,
-                            isCancelled, isForceCancelled, currentIndex + 1, totalStartTime
-                        )
-                    }
-                }
+        archiveSequentially(
+            items = apps,
+            guard = AppDataRepository.getInstance().packageOpGuard,
+            packageOp = { ItemPackageOp(it.packageDir, appOpKey(it.appInfo.userId, it.appInfo.packageName)) },
+            isCancelled = { session.isCancelled || !coroutineScope.isActive },
+            onItem = { index, item ->
+                loadingDialog.setProgress(index + 1)
+                loadingDialog.setLabel(item.appInfo.label)
+                loadingDialog.setPackageName(item.appInfo.packageName)
             },
-            callerHoldsPackageOp = true
+            onBusy = { item ->
+                erroredList[item] = ArchiveFailedException(context.getString(BusyReason.PACKAGE.messageRes))
+            },
+            startSnapshot = { item, release ->
+                val startTime = System.currentTimeMillis()
+                SnapshotCreator(context, coroutineScope).createSnapshot(
+                    loadingDialog, item, group, session,
+                    object : SnapshotCreator.Callback {
+                        override fun onSuccess(warnings: List<SnapshotWarning>) {
+                            val timeMillis = System.currentTimeMillis() - startTime
+                            val archiveSize = calculateArchiveSize(item)
+                            synchronized(succeedList) {
+                                succeedList.add(SuccessSnapshotInfo(item, timeMillis, archiveSize, warnings))
+                            }
+                        }
+
+                        override fun onError(e: Exception) {
+                            erroredList[item] = e
+                        }
+
+                        // SnapshotCreator delivers this even when coroutineScope is cancelled; it is the only release point.
+                        override fun onFinish() = release()
+                    },
+                    callerHoldsPackageOp = true
+                )
+            },
+            endBatch = snapshotViewModel::endBatchOperation,
+            onFinished = { cancelled ->
+                finishBatch(loadingDialog, group, erroredList, succeedList, totalStartTime, cancelled)
+            },
         )
     }
 
@@ -189,13 +162,16 @@ class GroupBatchArchiver(
         totalStartTime: Long,
         cancelled: Boolean,
     ) {
-        snapshotViewModel.endBatchOperation()
         onRefresh(group)
         snapshotViewModel.loadGroups()
         updateDialogFinishState(
             loadingDialog, System.currentTimeMillis() - totalStartTime,
             succeedList.size, erroredList.size, cancelled,
         )
+        val warned = succeedList.count { it.warnings.isNotEmpty() }
+        if (warned > 0) {
+            loadingDialog.setPackageName(context.getString(R.string.group_batch_archive_warning_summary, warned))
+        }
         Toast.makeText(
             context,
             if (cancelled) R.string.group_batch_archive_cancelled else R.string.group_batch_archive_complete,
@@ -275,6 +251,8 @@ class GroupBatchArchiver(
                     timeStr,
                     Formatter.formatFileSize(context, info.archiveSize)
                 )
+                itemBinding.warningInfo.text = snapshotWarningsText(context, info.warnings)
+                itemBinding.warningInfo.visibility = if (info.warnings.isEmpty()) View.GONE else View.VISIBLE
                 return itemBinding.root
             }
         }
@@ -305,12 +283,13 @@ class GroupBatchArchiver(
     }
 
     fun showGroupStatistics(group: SnapGroup) {
-        val totalApps = group.apps.size
-        val installedApps = group.apps.count { AppStatusHelper.isAppInstalled(it) }
-        val archivedApps = group.apps.count { it.archives.isNotEmpty() }
-        val totalArchives = group.apps.sumOf { it.archives.size }
+        val apps = group.apps
+        val totalApps = apps.size
+        val installedApps = apps.count { AppStatusHelper.isAppInstalled(it) }
+        val archivedApps = apps.count { it.archives.isNotEmpty() }
+        val totalArchives = apps.sumOf { it.archives.size }
         val fs = SnapshotApp.getInstance().fileSystem
-        val totalSize = group.apps.sumOf { app ->
+        val totalSize = apps.sumOf { app ->
             MetaInfoHelper.storedSize(app.archives.values.toList()) {
                 MetaInfoHelper.readSharedApkDataItem(fs, it.metaInfo, app.packageDir)
             }

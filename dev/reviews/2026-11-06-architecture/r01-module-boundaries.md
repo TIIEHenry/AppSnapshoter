@@ -106,6 +106,8 @@
 - 把 `api/README.md:3` 改成准确描述：`api` 是进程内门面接口加压缩管线 AIDL，Root 服务的主 AIDL 在 `provider`。
 - 这一步和 [加固计划 Phase E](../../plans/2026-08-arch-hardening.md) 里“app `AppInfo` 去掉服务引用”的任务（即 r04-6）互不依赖。验收：`assembleDebug` 通过，`api/src/main` 里不再有这 4 个类型。
 
+**落地**（agent:module-fixer，2026-11-07）：`AppInfo`、`AppDetail`、`AppStorage`、`AppStorageDetail` 的 Kotlin 类移到 `provider/src/main/java/.../provider/service/bean/`，包名 `tiiehenry.android.snapshot.provider.service.bean`，和 `StatFsResult` 同处；AIDL 声明只重建签名里直接出现的 `RemoteAppInfo.aidl`、`AppStorage.aidl`，放在 `provider/src/main/aidl/.../service/bean/`，`api` 的 `AppDetail.aidl` 没有任何签名用到，删除不重建。Root 侧的 `AppInfo` 改名 `RemoteAppInfo`，另外三个不和 app 撞名，保留原名。`AppPermission` 留在 `api`。`ISnapShotRootService.aidl`、`SnapshotRootService`、`AppManagementHandler`、`PackageManagerDelegate` 改 import，`AppManagerImpl` 删掉没用的 `AppStorage` import。keep 规则从 `api/consumer-rules.pro` 移到 `provider/consumer-rules.pro`（`service.bean.**`）。`api/README.md` 第 3 行改成「app 侧用的契约…Root 服务的主 AIDL 及只有它用的 Parcelable 在 `provider`」，`docs/modules/api/INDEX.md`、provider 模块页（公开面表与 `service` 包表）同步。`BoundaryImportTest` 的允许类从 `api/src/main` 读，挪走后这 4 个类不再被放行，`:app` 对它们的引用本来就是 0，测试通过。`api/src/main` 里已没有这 4 个类型；`assembleDebug` 未单独跑，`:app:compileDebugKotlin` 通过。
+
 ## r01-5 `systemapi` 和 `provider` 用字符串和反射反向绑定 app 身份，`BuildConfigUtil` 的反射目标写错
 
 状态：成立。
@@ -129,6 +131,8 @@
 - 去掉反射：`SettingsStateApi26`、`SettingsStateApi31` 是否记历史改成构造参数，由 root 侧的 `SsaidManagementHandler` 传入（它在 `provider` 里，可以直接读 `provider` 自己的 `BuildConfig.DEBUG`，需要在 `provider` 打开 `buildConfig`），然后删除 `BuildConfigUtil.kt` 和 `proguard-rules.pro:31-32` 的两条 keep。如果想先止血，只把 `:8` 的类名改成 `tiiehenry.android.app.snapshot.BuildConfig` 也能修好 bug，但向上依赖还在。
 - `SnapShotRootServiceClient.getInstance()` 改为由 `ProvidersImpl` 传入 `context.packageName`；它目前是唯一的调用方（`ProvidersImpl.kt:18`）。
 - 验收：如果先采用止血修法，在 `app/src/test` 加一个 JVM 单测，断言 `BuildConfigUtil.DEBUG == BuildConfig.DEBUG`；彻底修法则检查 `systemapi/src/main` 和 `provider/src/main` 里不再出现 `tiiehenry.android.app.snapshot"` 这个字面量。加固计划没有覆盖这一条。
+
+**落地**（agent:module-fixer，2026-11-07）：按彻底修法做。`SettingsStateApi26`、`SettingsStateApi31` 的构造函数加 `boolean recordHistory`，`SsaidManagementHandler` 传 `provider` 自己的 `BuildConfig.DEBUG`（`provider/build.gradle.kts` 打开 `buildConfig`，类名 `snapshot.provider.appmanager.BuildConfig`）；删除 `systemapi/.../BuildConfigUtil.kt` 和 `app/proguard-rules.pro` 里两条相关 keep。行为差异：debug 构建的 Root 进程现在会在内存里保留最近 20 次 SSAID 操作（原来因反射失败恒为关），不落盘，也不传出进程。`SnapShotRootServiceClient` 写死包名的无参 `getInstance()` 删除，`ProvidersImpl` 改传 `context.packageName`；`instancesMap` 的清理留给 r02-6。检查：`app/src/test/.../ModuleDependencyGraphTest` 的 `modules under provider do not name the app package` 按 Gradle 图求 `provider` 及其全部依赖，扫描它们的 `src/main`，不得出现 `tiiehenry.android.app.snapshot`（比方案说的字面量更严，import 也算）。`docs/modules/systemapi/INDEX.md` 与 `systemapi/README.md` 写明身份由上层传入。
 
 ## r01-6 “新代码用 Kotlin”没有检查，规则生效后 `:app` 仍新增了 Java 配置类
 
@@ -156,6 +160,8 @@
 - 加检查：在 `docs/wiki.json` 的 `verify` 里登记一个小脚本或单测，列出 `app/src/main` 与 `provider/src/main` 下的 `.java`，和允许列表（当前 20 个）比对，出现新增就失败。
 - 不要为了消除例外顺手把这些 bean 迁到 Kotlin。真要迁，先补 `group.json`、`groupset.json`、`items.json` 的读写回归测试，覆盖字段名、默认值和缺字段的情况。加固计划没有覆盖这一条。
 
+**落地**（agent:module-fixer，2026-11-07）：方案第二条完成。新增 `app/src/test/.../JavaSourceBaselineTest.kt`，列出 `app/src/main`、`provider/src/main` 下的 `.java`，和测试里的基线比对。基线现为 19 个：`:app` 15 个（`config/` 10 个、`archive/bean/` 5 个；`ArchivedApks.java` 已不存在），`provider` 4 个（`SnapShotRootServiceClient` 和 `nota.*` 下 3 个）。出现基线外的 `.java` 就失败；基线里的文件被删或转成 Kotlin 后测试也失败，要求从基线删掉，所以清单只减不增。经 `./gradlew test` 进入 `verify` 的 `unit-tests`，不另登记命令。`docs/standards/development.md` 写明三项结构检查和基线规则，包括 bean 转 Kotlin 前先补文件格式的读写回归测试。方案第一条（fastjson2 bean 是否定为长期例外、改 AGENTS.md 的规则句）要人决定，没有动，开发规范里写的是「还没有定」。提醒：r01-3 如果把 `IServiceClient.java` 原样搬进 `provider`，本测试会失败，搬迁时一并转成 Kotlin。
+
 ## r01-7 声明的模块依赖图与 Gradle 实际不一致：漏了 `app → instance-sdk`，`app → hiddenapi` 只为一个常量
 
 状态：成立。
@@ -179,3 +185,5 @@
 - 文档：在 `AGENTS.md:20` 和 `overview.md:24-32` 的依赖图里补上 `app → instance-sdk`，`overview.md:127` 改为 9，和 r06-7 的统计修正放在同一次改动里。改 AGENTS.md 需要人确认。
 - 收掉 `app → hiddenapi`：在 `api` 里加一个常量（例如放在 `AppPermission` 旁边，值与 `AppOpsManager.OP_NONE` 相同，即 -1），`PermissionRestorer.kt:131` 改用它，再删掉 `app/build.gradle.kts:82`，同时更新 AGENTS.md 的依赖规则。
 - 机械检查：加一个小脚本，解析各模块 `build.gradle.kts` 里的 `project(":x")`，和文档声明的依赖表比对，登记进 `docs/wiki.json` 的 `verify`；以后新增模块或依赖边时会报错。加固计划没有覆盖这一条。
+
+**落地**（agent:module-fixer，2026-11-07）：`api` 的 `AppPermission` 加 `OP_NONE = -1`（与 `AppOpsManager.OP_NONE` 相同），`PermissionRestorer` 改用它；删除 `app/build.gradle.kts` 的 `implementation(project(":hiddenapi"))`，`:app` 编译期不再看得到隐藏 API 桩，运行时这些类仍经 `provider` 打进 APK。AGENTS.md「模块依赖」一句去掉 `hiddenapi`（`app → instance-sdk` 此前已补，`overview.md` 的模块数此前已是 9），并写明改依赖边要同步哪两处；`overview.md` 依赖图删掉 `app --> hiddenapi`，图下说明检查；`docs/guides/getting-started/build.md` 的项目结构同步。机械检查没有另写脚本，而是新增 `app/src/test/.../ModuleDependencyGraphTest.kt`，经 `./gradlew test` 进入 `verify` 的 `unit-tests`：从 `settings.gradle.kts` 取模块，解析各模块 `build.gradle.kts` 里的 `<配置>(project(":x"))`（跳过 `test*`、`androidTest*` 配置），分别和 `overview.md`「模块依赖图」mermaid 里的边、AGENTS.md「模块依赖：」一句里的边比对，三处必须一致，文档里出现 `settings.gradle.kts` 没有的模块也失败。顺带改正 `docs/modules/systemapi/INDEX.md` 和 `systemapi/README.md`「供 `hiddenapi` 引用」的说法：`hiddenapi` 没有任何 project 依赖。

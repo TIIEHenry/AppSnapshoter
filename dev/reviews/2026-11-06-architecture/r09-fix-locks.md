@@ -94,6 +94,14 @@
 - `SnapshotViewModel` 加 `batchBusyMessageRes()`（委托 `packageOpGuard.busyMessageRes()`）。改用占用提示的共 8 处：`SnapshotCreator` 取锁被拒、`InstanceStore.guarded`、`GroupBatchArchiver` 逐项取锁被拒用 `guard.busyMessageRes()`；`GroupBatchArchiver.archiveAllApps`、`TimelineBatchOperator` 三个入口、`GroupBatchRestorer.execute` 在 `tryBeginBatchOperation()` 失败时用 `batchBusyMessageRes()`。方案说七处，观察里列的 `GroupBatchArchiver.kt:63-64` 入口也是同类，一起改了。
 - 未改：`GroupActionsController.kt:134` 以 `isBatchRunning` 为条件，固定提示批处理是对的；`AppsFragment` 卸载和 `AddAppsResultUi` 的两处 `Busy` 来自 `AppDataRepository` 的返回值（可能是单应用占用），属于别人正在改的文件的结果语义，不在本条范围，留待后续。
 - 无新增文案、无新增测试。
+
+**落地**（agent:batch-result-fixer，2026-11-07）：上面留待后续的三处。
+
+- `PackageOpGuard.kt` 新增 `enum class BusyReason(messageRes)`：`BATCH`、`PACKAGE`、`ANY_PACKAGE`，以及 `busyReason(packageScoped = true)`；`busyMessageRes()` 改为委托它，行为不变。
+- `UninstallAppResult.Busy`、`AddAppItemResult.Busy`、`MoveAppResult.Busy` 改为带 `reason` 的数据类。`AppDataRepository` 在被拒的地方填原因：加入分组和移动按目录判断，用 `busyReason()`；卸载挡的是任意目录的占用（`isBusy()` 不带目录），用 `busyReason(packageScoped = false)`，非批处理时是新文案 `package_operation_busy_any`「有备份、恢复或存档操作正在进行，请稍后再试」，三语已加。
+- `AppsFragment` 卸载、`AddAppsResultUi` 的加入提示（`Notice.Busy` 也带原因）和移动失败提示都改用 `reason.messageRes`。
+- 顺带：`GroupBatchArchiver` 逐项取锁被拒时原来用 `guard.busyMessageRes()`，但批处理期间它总返回「批处理进行中」；改为固定 `BusyReason.PACKAGE`，因为挡住这一项的是该应用的占用，不是批处理本身。
+- 测试：`PackageOpGuardLockTest` 新增 `busy reason names batch, this app, or any app`；`AddAppsResultUiTest` 改用带原因的 `Busy` 并断言 `Notice.Busy(reason)`。
 ## r09-4 新测试只覆盖拆出来的辅助函数，AS-05 声称的接线行为没有测试
 
 状态：收窄。
@@ -136,3 +144,12 @@
 - 本轮三：`restoreArchiveSuspend` 开头改调 `internal fun requirePackageOpHeld(guard, packageDir)`；`PackageOpGuardLockTest` 新增一条：未持锁、持另一目录锁都抛 `IllegalStateException`，持该目录锁或全局锁通过。
 - 需求：AS-05 的验收说明已按方案改写，并加上 r11-1 的 `ArchiveMutationUiTest`。
 - 后续未做：`GroupBatchArchiver.createSnapshotsSequentially` 的抽取和测试；本轮没有写进加固计划（计划由 agent:main 维护），请汇总时登记。
+
+**落地**（agent:batch-result-fixer，2026-11-07）：`GroupBatchArchiver` 的抽取与测试。
+
+- 新增 `main/launch/batch/BatchArchiveSequence.kt`：`internal fun <T> archiveSequentially(items, guard, packageOp, isCancelled, onItem, onBusy, startSnapshot, endBatch, onFinished)`，不依赖 Android。每项先查取消再取包级锁；取不到记 `onBusy` 并跳过；取到后交给 `startSnapshot`，锁只在它的 `onFinish` 里释放；同一次启动的重复 `onFinish` 被忽略；结束或取消时先 `endBatch` 再 `onFinished(cancelled)`，恰好一次。
+- `GroupBatchArchiver.createSnapshotsSequentially` 只做接线：`isCancelled` 是 `isCancelled.get() || !coroutineScope.isActive`，`startSnapshot` 建 `SnapshotCreator` 并把 `Callback.onFinish` 交回，`endBatch` 是 `snapshotViewModel::endBatchOperation`，`finishBatch` 不再自己调 `endBatchOperation()`。
+- 与原实现的差别：全部项做完后才收到的停止请求，现在报「完成」而不是「已中止」，因为确实没有项被跳过；重复 `onFinish` 原来会开出第二条推进链，现在被忽略。
+- 测试 `BatchArchiveSequenceTest`（7 条，`startSnapshot` 用真实的 `launchWithFinish`）：正常跑完逐项持锁且全局锁先于 `onFinished` 释放；作用域在第一项前已取消；作用域已取消但仍逐项启动（`launchWithFinish` 跳过主体仍回调）；执行中取消；停止请求在当前项结束后生效；被占用项跳过且不释放占用者的锁；重复 `onFinish` 不开第二条链。每条都断言全局锁、目录锁和应用键全部释放、`onFinished` 恰好一次。
+- 方案列的回退里，「删掉 `onFinish` 里的 `endPackageOp`」「`endBatchOperation()` 挪到 UI 之后」「删掉作用域检查」「两次 `onFinish`」现在都会让测试失败，前提是改动发生在 `archiveSequentially` 里；`GroupBatchArchiver` 自己的接线（比如不把 `Callback.onFinish` 交回）仍只靠代码阅读。`SnapshotViewModel.endBatchOperation()` 的线程分支仍归真机。
+- 需求：AS-05 的验收说明改为由 `BatchArchiveSequenceTest` 覆盖逐项释放链。

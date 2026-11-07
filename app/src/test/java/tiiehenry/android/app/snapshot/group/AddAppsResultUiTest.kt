@@ -31,11 +31,11 @@ class AddAppsResultUiTest {
                 linkedMapOf(
                     "com.here" to AddAppItemResult.AlreadyHere,
                     "com.move" to AddAppItemResult.Conflict("owner"),
-                    "com.busy" to AddAppItemResult.Busy,
+                    "com.busy" to AddAppItemResult.Busy(BusyReason.PACKAGE),
                 )
             )
         )
-        assertEquals(AddAppsResultUi.Notice.Busy, plan.notice)
+        assertEquals(AddAppsResultUi.Notice.Busy(BusyReason.PACKAGE), plan.notice)
         assertTrue(plan.openMoveDialog)
     }
 
@@ -45,7 +45,7 @@ class AddAppsResultUiTest {
             AddAppsResult(
                 linkedMapOf(
                     "com.bad" to AddAppItemResult.Error("disk"),
-                    "com.busy" to AddAppItemResult.Busy,
+                    "com.busy" to AddAppItemResult.Busy(BusyReason.BATCH),
                     "com.move" to AddAppItemResult.Conflict("owner"),
                     "com.corrupt" to AddAppItemResult.CorruptMultiOwner,
                 )
@@ -81,27 +81,27 @@ class AddAppsResultUiTest {
     @Test
     fun movedThenBusyStopsLaterPackagesAndRefreshesOnce() {
         val run = runMoves(linkedMapOf("a" to "src", "b" to "src", "c" to "src")) { pkg ->
-            if (pkg == "b") MoveAppResult.Busy else MoveAppResult.Moved
+            if (pkg == "b") MoveAppResult.Busy(BusyReason.PACKAGE) else MoveAppResult.Moved
         }
         assertEquals(listOf("a", "b"), run.attempted)
         assertEquals(1, run.refreshes)
-        assertEquals(listOf("b" to MoveAppResult.Busy), run.failures)
+        assertEquals(listOf("b" to MoveAppResult.Busy(BusyReason.PACKAGE)), run.failures)
     }
 
     @Test
     fun busyFirstDoesNotRefreshMembership() {
         val run = runMoves(linkedMapOf("a" to "src", "b" to "src", "c" to "src")) { pkg ->
-            if (pkg == "a") MoveAppResult.Busy else MoveAppResult.Moved
+            if (pkg == "a") MoveAppResult.Busy(BusyReason.PACKAGE) else MoveAppResult.Moved
         }
         assertEquals(listOf("a"), run.attempted)
         assertEquals(0, run.refreshes)
-        assertEquals(listOf("a" to MoveAppResult.Busy), run.failures)
+        assertEquals(listOf("a" to MoveAppResult.Busy(BusyReason.PACKAGE)), run.failures)
     }
 
     @Test
     fun alreadyAtTargetThenBusyDoesNotRefresh() {
         val run = runMoves(linkedMapOf("a" to "src", "b" to "src", "c" to "src")) { pkg ->
-            if (pkg == "a") MoveAppResult.AlreadyAtTarget else MoveAppResult.Busy
+            if (pkg == "a") MoveAppResult.AlreadyAtTarget else MoveAppResult.Busy(BusyReason.PACKAGE)
         }
         assertEquals(listOf("a", "b"), run.attempted)
         assertEquals(0, run.refreshes)

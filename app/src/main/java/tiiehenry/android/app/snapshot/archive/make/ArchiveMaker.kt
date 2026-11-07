@@ -8,13 +8,20 @@ import tiiehenry.android.app.snapshot.config.AppConfig
 import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.config.GroupConfig
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
+import tiiehenry.android.app.snapshot.archive.PackageDirLayout
 import tiiehenry.android.app.snapshot.archive.SharedApks
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
+import tiiehenry.android.app.snapshot.archive.ExtraItemNameException
 import tiiehenry.android.app.snapshot.archive.ExtraItemPathRejectedException
+import tiiehenry.android.app.snapshot.archive.MmkvApkDigestCache
+import tiiehenry.android.app.snapshot.archive.PlannedSnapshotItem
+import tiiehenry.android.app.snapshot.archive.dataItemDir
+import tiiehenry.android.app.snapshot.archive.planSnapshotItems
 import tiiehenry.android.app.snapshot.archive.prepareExtraItemCompression
 import tiiehenry.android.app.snapshot.archive.requireExtraItemTarget
-import tiiehenry.android.app.snapshot.main.launch.exception.ArchiveFailedException
+import tiiehenry.android.app.snapshot.archive.resolveSnapshotConfig
+import kotlinx.coroutines.CancellationException
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPackageInfo
@@ -26,7 +33,6 @@ import tiiehenry.android.app.snapshot.utils.ApksUtil
 import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.ICompressCallback
 import tiiehenry.android.snapshot.file.IFileSystem
-import tiiehenry.android.snapshot.fs.CompressState
 import tiiehenry.android.snapshot.fs.IFileType
 import tiiehenry.android.snapshot.task.ITaskHandler
 import java.nio.file.Paths
@@ -35,7 +41,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.absolutePathString
 
 object ArchiveMaker {
@@ -48,8 +53,9 @@ object ArchiveMaker {
         callback: ICompressCallback,
         groupConfig: GroupConfig,
         appConfig: AppConfig,
-        archiveName: String? = null
-    ): SnapshotTasks? {
+        archiveName: String? = null,
+        checkCancelled: () -> Unit = {},
+    ): SnapshotTasks {
         var pendingDir: String? = null
         try {
             val rootPath = groupConfig.rootPath
@@ -75,7 +81,10 @@ object ArchiveMaker {
                             "ArchiveMaker",
                             "refuse mkdir for exclusive conflict: ${appInfo.packageName} in ${group.id}"
                         )
-                        return null
+                        throw SnapshotPrepareException(
+                            SnapshotPrepareReason.EXCLUSIVE_CONFLICT,
+                            SnapshotApp.getInstance().getString(R.string.snapshot_exclusive_conflict, appInfo.packageName),
+                        )
                     }
                 }
                 fileSystem.mkdirs(packageDir)
@@ -85,37 +94,23 @@ object ArchiveMaker {
             val name = archiveName ?: generateArchiveName()
             val finalDir = Paths.get(packageDir, name).absolutePathString()
             if (fileSystem.exists(finalDir)) throw IOException(finalDir)
-            val archiveDir = Paths.get(packageDir, ".snapshot-${UUID.randomUUID()}.pending").absolutePathString()
+            val archiveDir = Paths.get(packageDir, PackageDirLayout.newPendingName()).absolutePathString()
             if (!fileSystem.mkdirs(archiveDir)) throw IOException(archiveDir)
             pendingDir = archiveDir
-            val shotConfig = if (appConfig.shotConfig.enabled) {
-                appConfig.shotConfig
-            } else {
-                groupConfig.shotConfig
-            }
-            val actionConfig = if (appConfig.actionConfig.enabled) {
-                appConfig.actionConfig
-            } else {
-                groupConfig.actionConfig
-            }
-            val excludeConfig = if (appConfig.shotConfig.enabled) {
-                appConfig.excludeConfig
-            } else {
-                groupConfig.excludeConfig
-            }
-            // 获取要压缩的项目
-            val compressItems = shotConfig.items
+            val effective = resolveSnapshotConfig(groupConfig, appConfig)
+            val actionConfig = effective.action
             val compressAlgorithm = actionConfig.compressAlgorithm
 
             val compressLevel = actionConfig.compressLevel
             val tasks = LinkedHashMap<String, ITaskHandler>()
-            val applicationInfo =
-                appInfo.getApplicationInfo(appManager) ?: throw IllegalStateException(
-                    "ApplicationInfo is null"
+            val appInfoUnavailable = {
+                SnapshotPrepareException(
+                    SnapshotPrepareReason.APP_INFO_UNAVAILABLE,
+                    SnapshotApp.getInstance().getString(R.string.snapshot_app_info_unavailable, appInfo.packageName),
                 )
-            val packageInfo = appInfo.getPackageInfo(appManager) ?: throw IllegalStateException(
-                "PackageInfo is null"
-            )
+            }
+            val applicationInfo = appInfo.getApplicationInfo(appManager) ?: throw appInfoUnavailable()
+            val packageInfo = appInfo.getPackageInfo(appManager) ?: throw appInfoUnavailable()
             val compressor = fileSystem.compressor
             val algorithm = compressAlgorithm.ifEmpty {
                 compressor.supportedAlgorithms().first()
@@ -123,16 +118,19 @@ object ArchiveMaker {
             val dataItems = mutableListOf<MetaDataItem>()
             val extraItemsMap = mutableMapOf<String, String>()
 
-            // 获取排除模式映射（优先使用应用配置，否则使用组配置）
-            val excludePatternsMap = excludeConfig.getItemExcludePatternsMap()
-
             val realCompressItems = mutableSetOf<String>()
             val installedApks = ApksUtil.installedApkPaths(applicationInfo)
             // Recorded even when the APK item is off: an APK-less snapshot still installs
             // the shared APK of the same content when the app is missing.
-            val apkDigest = SharedApks.contentDigest(installedApks.map { apk ->
-                try { fileSystem.md5(apk) } catch (_: Exception) { null }
-            })
+            val apkDigest = SharedApks.installedDigest(
+                installedApks,
+                fileKey = { apk ->
+                    SharedApks.apkFileKey(apk, fileSystem.length(apk), fileSystem.getLastModifiedTime(apk))
+                },
+                md5 = fileSystem::md5,
+                cache = MmkvApkDigestCache,
+                checkCancelled = checkCancelled,
+            )
             if (apkDigest == null) Log.w("ArchiveMaker", "cannot hash installed APKs of ${appInfo.packageName}")
             var stagedApk: StagedSharedApk? = null
             val handler =
@@ -148,7 +146,6 @@ object ArchiveMaker {
                     archiveDir,
                     beforeManifest = { stagedApk?.let { publishStagedSharedApk(fileSystem, it) } },
                 )
-            tasks["meta-info"] = handler
             // 处理额外压缩项目。重名、会逃出存档目录的名称和允许域外的路径在压缩前失败。
             val enabledExtras = appConfig.extraItems.filter { it.isEnabled }
             prepareExtraItemCompression(
@@ -190,9 +187,16 @@ object ArchiveMaker {
                 }
             }
 
-            for (item in compressItems) {
-                when (item) {
-                    CompressItems.COMPRESS_ITEM_APK -> {
+            val plan = planSnapshotItems(
+                effective.items,
+                effective.excludePatterns,
+                sourceOf = { appInfo.dataItemDir(it) },
+                exists = { fileSystem.fileType(it) != IFileType.TYPE_NONE },
+            )
+            for (planned in plan) {
+                val item = planned.item
+                when (planned) {
+                    PlannedSnapshotItem.Apk -> {
                         val apkDataItemDir = SharedApks.dir(
                             archivedApp.packageDir,
                             packageInfo.longVersionCode
@@ -255,175 +259,66 @@ object ArchiveMaker {
                         realCompressItems.add(item)
                     }
 
-                    CompressItems.COMPRESS_ITEM_DATA -> {
-                        val dataPath = appInfo.getPackageDataDir()
-                        if (fileSystem.fileType(dataPath) != IFileType.TYPE_NONE) {
-                            val extension = compressor.fileExtension(algorithm, item, dataPath)
-                            val fileName = "data$extension"
-                            val excludes = excludePatternsMap[CompressItems.COMPRESS_ITEM_DATA]
-                                ?: arrayListOf()
-                            val task = compressor.compress(
+                    is PlannedSnapshotItem.Directory -> {
+                        val extension = compressor.fileExtension(algorithm, item, planned.source)
+                        val fileName = "$item$extension"
+                        val task = compressor.compress(
+                            algorithm,
+                            planned.source,
+                            Paths.get(archiveDir, fileName).absolutePathString(),
+                            ArrayList(planned.excludes),
+                            arrayListOf(),
+                            compressLevel,
+                            createCompressCallback(
+                                fileSystem,
+                                callback,
+                                dataItems,
                                 algorithm,
-                                dataPath,
-                                Paths.get(archiveDir, fileName).absolutePathString(),
-                                excludes,
-                                arrayListOf(),
                                 compressLevel,
-                                createCompressCallback(
-                                    fileSystem,
-                                    callback,
-                                    dataItems,
-                                    algorithm,
-                                    compressLevel,
-                                    fileName,
-                                    item,
-                                    archiveDir
-                                )
+                                fileName,
+                                item,
+                                archiveDir
                             )
-                            tasks[item] = task
-                            realCompressItems.add(item)
-                        }
-                    }
-
-                    CompressItems.COMPRESS_ITEM_USER -> {
-                        val userPath = appInfo.getUserDir()
-                        if (fileSystem.fileType(userPath) != IFileType.TYPE_NONE) {
-                            val extension = compressor.fileExtension(algorithm, item, userPath)
-                            val fileName = "user$extension"
-                            val excludes = excludePatternsMap[CompressItems.COMPRESS_ITEM_USER]
-                                ?: arrayListOf()
-                            val task = compressor.compress(
-                                algorithm,
-                                userPath,
-                                Paths.get(archiveDir, fileName).absolutePathString(),
-                                excludes,
-                                arrayListOf(),
-                                compressLevel,
-                                createCompressCallback(
-                                    fileSystem,
-                                    callback,
-                                    dataItems,
-                                    algorithm,
-                                    compressLevel,
-                                    fileName,
-                                    item,
-                                    archiveDir
-                                )
-                            )
-                            tasks[item] = task
-                            realCompressItems.add(item)
-                        }
-                    }
-
-                    CompressItems.COMPRESS_ITEM_USER_DE -> {
-                        val userDePath = appInfo.getUserDeDir()
-                        if (fileSystem.fileType(userDePath) != IFileType.TYPE_NONE) {
-                            val extension =
-                                compressor.fileExtension(algorithm, item, userDePath)
-                            val fileName = "user_de$extension"
-                            val excludes = excludePatternsMap[CompressItems.COMPRESS_ITEM_USER_DE]
-                                ?: arrayListOf()
-                            val task = compressor.compress(
-                                algorithm,
-                                userDePath,
-                                Paths.get(archiveDir, fileName).absolutePathString(),
-                                excludes,
-                                arrayListOf(),
-                                compressLevel,
-                                createCompressCallback(
-                                    fileSystem,
-                                    callback,
-                                    dataItems,
-                                    algorithm,
-                                    compressLevel,
-                                    fileName,
-                                    item,
-                                    archiveDir
-                                )
-                            )
-                            tasks[item] = task
-                            realCompressItems.add(item)
-                        }
-                    }
-
-                    CompressItems.COMPRESS_ITEM_OBB -> {
-                        val obbPath = appInfo.getPackageObbDir()
-                        if (fileSystem.fileType(obbPath) != IFileType.TYPE_NONE) {
-                            val extension = compressor.fileExtension(algorithm, item, obbPath)
-                            val fileName = "obb$extension"
-                            val excludes =
-                                excludePatternsMap[CompressItems.COMPRESS_ITEM_OBB] ?: arrayListOf()
-                            val task = compressor.compress(
-                                algorithm,
-                                obbPath,
-                                Paths.get(archiveDir, fileName).absolutePathString(),
-                                excludes,
-                                arrayListOf(),
-                                compressLevel,
-                                createCompressCallback(
-                                    fileSystem,
-                                    callback,
-                                    dataItems,
-                                    algorithm,
-                                    compressLevel,
-                                    fileName,
-                                    item,
-                                    archiveDir
-                                )
-                            )
-                            tasks[item] = task
-                            realCompressItems.add(item)
-                        }
-                    }
-
-                    CompressItems.COMPRESS_ITEM_MEDIA -> {
-                        val externalDataPath = appInfo.getPackageMediaDir()
-                        if (fileSystem.fileType(externalDataPath) != IFileType.TYPE_NONE) {
-                            val extension =
-                                compressor.fileExtension(algorithm, item, externalDataPath)
-                            val fileName = "media$extension"
-                            val excludes = excludePatternsMap[CompressItems.COMPRESS_ITEM_MEDIA]
-                                ?: arrayListOf()
-                            val task = compressor.compress(
-                                algorithm,
-                                externalDataPath,
-                                Paths.get(archiveDir, fileName).absolutePathString(),
-                                excludes,
-                                arrayListOf(),
-                                compressLevel,
-                                createCompressCallback(
-                                    fileSystem,
-                                    callback,
-                                    dataItems,
-                                    algorithm,
-                                    compressLevel,
-                                    fileName,
-                                    item,
-                                    archiveDir
-                                )
-                            )
-                            tasks[item] = task
-                            realCompressItems.add(item)
-                        }
+                        )
+                        tasks[item] = task
+                        realCompressItems.add(item)
                     }
                 }
             }
 
-            if (!groupConfig.isLocked(appInfo.packageName) && actionConfig.isUninstallArchived) {
-                val uninstallTask = createUninstallAppTask(appInfo, appManager)
-                tasks["uninstall-app"] = uninstallTask
+            val uninstall = if (!groupConfig.isLocked(appInfo.packageName) && actionConfig.isUninstallArchived) {
+                createUninstallAppTask(appInfo, appManager)
+            } else {
+                null
             }
 
-            return SnapshotTasks(archiveDir, tasks, finalDir, stagedApk)
+            return SnapshotTasks(archiveDir, tasks, finalDir, stagedApk, meta = handler, uninstall = uninstall)
         } catch (e: Exception) {
             e.printStackTrace()
             pendingDir?.let { fileSystem.delete(it) }
-            if (e is ExtraItemPathRejectedException) {
-                throw ArchiveFailedException(
-                    SnapshotApp.getInstance().getString(R.string.extra_item_path_not_allowed, e.itemName, e.path)
-                )
-            }
-            return null
+            throw snapshotPrepareFailure(e)
+        }
+    }
+
+    private fun snapshotPrepareFailure(e: Exception): Exception {
+        val app = SnapshotApp.getInstance()
+        return when (e) {
+            is SnapshotPrepareException, is SnapshotCancelledException, is CancellationException -> e
+            is ExtraItemPathRejectedException -> SnapshotPrepareException(
+                SnapshotPrepareReason.EXTRA_ITEM_PATH,
+                app.getString(R.string.extra_item_path_not_allowed, e.itemName, e.path),
+                e,
+            )
+            is ExtraItemNameException -> SnapshotPrepareException(
+                SnapshotPrepareReason.EXTRA_ITEM_NAME,
+                app.getString(R.string.snapshot_extra_item_name_invalid, e.names),
+                e,
+            )
+            else -> SnapshotPrepareException(
+                SnapshotPrepareReason.OTHER,
+                app.getString(R.string.snapshot_prepare_failed, e.message ?: e.javaClass.simpleName),
+                e,
+            )
         }
     }
 
@@ -438,85 +333,61 @@ object ArchiveMaker {
         extraItemsMap: Map<String, String>,
         archiveDir: String,
         beforeManifest: () -> Unit,
-    ): ITaskHandler.Stub {
+    ): ITaskHandler {
         val makeTime = System.currentTimeMillis()
-        val handler = object : ITaskHandler.Stub() {
-            var state = CompressState.COMPRESS_STATE_NONE
-            var isCancel = AtomicBoolean(false)
-            override fun id(): String {
-                return "meta-info"
+        return localTask("meta-info") {
+            // 这里只创建meta-info.json
+            val metaPackageInfo = MetaPackageInfo(
+                appInfo.loadLabel(appManager) ?: appInfo.packageName,
+                appInfo.packageName,
+                packageInfo.longVersionCode,
+                packageInfo.versionName,
+                packageInfo.firstInstallTime,
+                applicationInfo.flags,
+                packageInfo.lastUpdateTime,
+                ApksUtil.calculateInstalledApkSize(appInfo.fs, applicationInfo)
+            )
+            metaPackageInfo.apkDigest = apkDigest
+            val logReadFailure = { what: String, e: Exception ->
+                Log.e("SnapShotMaker", "$what read failed for ${appInfo.packageName}", e)
+            }
+            val permissions = readPermissionsForSnapshot({ logReadFailure("permissions", it) }) {
+                appManager.getPermissions(appInfo.packageName, appInfo.userId)
+                    .filterNotNull()
+                    .map { MetaPermission.fromAppPermission(it) }
+            }
+            val dataItems = compressItems.map { "${it}.json" }
+            val ssaid = readSsaidForSnapshot(
+                readUid = { appManager.getPackageUid(appInfo.packageName, appInfo.userId) },
+                onError = { logReadFailure("ssaid", it) },
+            ) { uid ->
+                appManager.getPackageSsaidAsUser(appInfo.packageName, uid, appInfo.userId)
+            }
+            val metaInfo = MetaInfo(
+                metaPackageInfo,
+                appInfo.userId,
+                ssaid.value,
+                dataItems,
+                extraItemsMap,
+                permissions,
+                makeTime,
+                false
+            )
+            metaInfo.ssaidState = ssaid.state
+            metaInfo.permissionsState = if (permissions != null) {
+                MetaInfoHelper.SIDE_STATE_SAVED
+            } else {
+                MetaInfoHelper.SIDE_STATE_READ_FAILED
             }
 
-            override fun state(): Int {
-                return state
+            beforeManifest()
+            // 分别保存 meta-info.json（使用 compressItems）、permissions.json 和各个 data-item.json
+            MetaInfoHelper.writePendingMetaInfo(fileSystem, metaInfo, archiveDir)
+            if (permissions != null) {
+                MetaInfoHelper.writePermissions(fileSystem, permissions, archiveDir)
             }
-
-            override fun start() {
-                state = CompressState.COMPRESS_STATE_RUNNING
-                try {
-                    // 这里只创建meta-info.json
-                    val metaPackageInfo = MetaPackageInfo(
-                        appInfo.loadLabel(appManager) ?: appInfo.packageName,
-                        appInfo.packageName,
-                        packageInfo.longVersionCode,
-                        packageInfo.versionName,
-                        packageInfo.firstInstallTime,
-                        applicationInfo.flags,
-                        packageInfo.lastUpdateTime,
-                        ApksUtil.calculateInstalledApkSize(appInfo.fs, applicationInfo)
-                    )
-                    metaPackageInfo.apkDigest = apkDigest
-                    val logReadFailure = { what: String, e: Exception ->
-                        Log.e("SnapShotMaker", "$what read failed for ${appInfo.packageName}", e)
-                    }
-                    val permissions = readPermissionsForSnapshot({ logReadFailure("permissions", it) }) {
-                        appManager.getPermissions(appInfo.packageName, appInfo.userId)
-                            .filterNotNull()
-                            .map { MetaPermission.fromAppPermission(it) }
-                    }
-                    val dataItems = compressItems.map { "${it}.json" }
-                    val ssaid = readSsaidForSnapshot(
-                        readUid = { appManager.getPackageUid(appInfo.packageName, appInfo.userId) },
-                        onError = { logReadFailure("ssaid", it) },
-                    ) { uid ->
-                        appManager.getPackageSsaidAsUser(appInfo.packageName, uid, appInfo.userId)
-                    }
-                    val metaInfo = MetaInfo(
-                        metaPackageInfo,
-                        appInfo.userId,
-                        ssaid.value,
-                        dataItems,
-                        extraItemsMap,
-                        permissions,
-                        makeTime,
-                        false
-                    )
-                    metaInfo.ssaidState = ssaid.state
-                    metaInfo.permissionsState = if (permissions != null) {
-                        MetaInfoHelper.SIDE_STATE_SAVED
-                    } else {
-                        MetaInfoHelper.SIDE_STATE_READ_FAILED
-                    }
-
-                    beforeManifest()
-                    // 分别保存 meta-info.json（使用 compressItems）、permissions.json 和各个 data-item.json
-                    MetaInfoHelper.writePendingMetaInfo(fileSystem, metaInfo, archiveDir)
-                    if (permissions != null) {
-                        MetaInfoHelper.writePermissions(fileSystem, permissions, archiveDir)
-                    }
-                    state = CompressState.COMPRESS_STATE_COMPLETE
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    Log.e("SnapShotMaker", "MetaInfo task error: ${e.message}", e)
-                    state = CompressState.COMPRESS_STATE_ERROR
-                }
-            }
-
-            override fun cancel() {
-                isCancel.set(true)
-            }
+            true
         }
-        return handler
     }
 
     private fun generateArchiveName(): String {
@@ -572,8 +443,8 @@ object ArchiveMaker {
                 MetaInfoHelper.saveDataItem(fileSystem, dataItem, archiveDir)
             }
 
-            override fun onError(msg: String?) {
-                callback.onError(msg)
+            override fun onError(code: Int, msg: String?) {
+                callback.onError(code, msg)
             }
         }
     }
@@ -581,45 +452,10 @@ object ArchiveMaker {
     private fun createUninstallAppTask(
         appInfo: AppInfo,
         appManager: IAppManager
-    ): ITaskHandler.Stub {
-        val handler = object : ITaskHandler.Stub() {
-            var state = CompressState.COMPRESS_STATE_NONE
-            var isCancel = AtomicBoolean(false)
-
-            override fun id(): String {
-                return "uninstall-app"
-            }
-
-            override fun state(): Int {
-                return state
-            }
-
-            override fun start() {
-                state = CompressState.COMPRESS_STATE_RUNNING
-                try {
-                    // 执行卸载操作
-                    val success = appManager.uninstallApk(appInfo.packageName, appInfo.userId)
-                    if (success) {
-                        state = CompressState.COMPRESS_STATE_COMPLETE
-                    } else {
-                        Log.e(
-                            "SnapShotMaker",
-                            "Uninstall app failed: ${appInfo.packageName}"
-                        )
-                        state = CompressState.COMPRESS_STATE_ERROR
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    Log.e("SnapShotMaker", "Uninstall app error: ${e.message}", e)
-                    state = CompressState.COMPRESS_STATE_ERROR
-                }
-            }
-
-            override fun cancel() {
-                isCancel.set(true)
-            }
+    ): ITaskHandler = localTask("uninstall-app") {
+        appManager.uninstallApk(appInfo.packageName, appInfo.userId).also { success ->
+            if (!success) Log.e("SnapShotMaker", "Uninstall app failed: ${appInfo.packageName}")
         }
-        return handler
     }
 
 }
@@ -682,7 +518,7 @@ internal fun snapshotWarnings(meta: MetaInfo): List<SnapshotWarning> = buildList
     if (meta.permissionsState == MetaInfoHelper.SIDE_STATE_READ_FAILED) add(SnapshotWarning.PERMISSIONS_READ_FAILED)
 }
 
-internal enum class SnapshotWarning { SSAID_READ_FAILED, PERMISSIONS_READ_FAILED, UNINSTALL_FAILED }
+enum class SnapshotWarning { SSAID_READ_FAILED, PERMISSIONS_READ_FAILED, UNINSTALL_FAILED }
 
 /**
  * Post-publication actions of a snapshot. The snapshot is already on disk, so neither a

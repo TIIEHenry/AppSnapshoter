@@ -4,7 +4,6 @@ import android.content.Context
 import android.view.LayoutInflater
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.databinding.DialogMultiItemLoadingBinding
-import java.util.concurrent.atomic.AtomicBoolean
 
 class GroupItemsProgressDialog(
     context: Context,
@@ -135,6 +134,3 @@ internal enum class GroupItemsSystemCancelEffect {
 
 internal fun groupItemsSystemCancelEffect(closeOnly: Boolean): GroupItemsSystemCancelEffect =
     if (closeOnly) GroupItemsSystemCancelEffect.Dismiss else GroupItemsSystemCancelEffect.Stop
-
-internal fun shouldStartNextBatchSnapshot(isCanceled: AtomicBoolean): Boolean =
-    !isCanceled.get()

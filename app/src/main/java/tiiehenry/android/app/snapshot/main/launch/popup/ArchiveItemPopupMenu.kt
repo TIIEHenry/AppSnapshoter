@@ -3,6 +3,7 @@ package tiiehenry.android.app.snapshot.main.launch.popup
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.view.LayoutInflater
 import android.view.View
@@ -92,7 +93,9 @@ class ArchiveItemPopupMenu(
         popupWindow.elevation = 16f * context.resources.displayMetrics.density
 
         // 设置存档列表
-        val archiveItemAdapter = setupArchiveList(popupBinding, item, callback, popupWindow)
+        val archiveItemAdapter = setupArchiveList(popupBinding, item, callback, popupWindow) {
+            reposition(popupWindow, popupBinding, anchor)
+        }
 
         // 设置按钮点击事件
         setupButtonListeners(
@@ -104,8 +107,43 @@ class ArchiveItemPopupMenu(
             callback
         )
 
-        // 显示弹窗
-        popupWindow.showAsDropDown(anchor)
+        val placement = measurePlacement(popupBinding, anchor)
+        popupWindow.height = placement.height
+        popupWindow.showAsDropDown(anchor, 0, dropDownYOffset(anchor, placement))
+    }
+
+    /** 列表异步重载后高度会变，重新决定朝向和列表高度。 */
+    private fun reposition(popupWindow: PopupWindow, popupBinding: LayoutPopupMenuBinding, anchor: View) {
+        if (!popupWindow.isShowing || !anchor.isAttachedToWindow) return
+        val placement = measurePlacement(popupBinding, anchor)
+        popupWindow.update(anchor, 0, dropDownYOffset(anchor, placement), -1, placement.height)
+    }
+
+    private fun dropDownYOffset(anchor: View, placement: PopupPlacement): Int =
+        if (placement.above) -(anchor.height + placement.height) else 0
+
+    private fun measurePlacement(popupBinding: LayoutPopupMenuBinding, anchor: View): PopupPlacement {
+        val frame = Rect()
+        anchor.getWindowVisibleDisplayFrame(frame)
+        val location = IntArray(2)
+        anchor.getLocationOnScreen(location)
+        val list = popupBinding.archiveList
+        list.layoutParams = list.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+        val content = popupBinding.root
+        val widthSpec = View.MeasureSpec.makeMeasureSpec(frame.width(), View.MeasureSpec.AT_MOST)
+        val heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        content.measure(widthSpec, heightSpec)
+        val placement = placePopup(
+            contentHeight = content.measuredHeight,
+            listHeight = list.measuredHeight,
+            spaceAbove = location[1] - frame.top,
+            spaceBelow = frame.bottom - (location[1] + anchor.height),
+            minListHeight = (MIN_LIST_HEIGHT_DP * context.resources.displayMetrics.density).toInt(),
+        )
+        placement.listHeight?.let { fixed ->
+            list.layoutParams = list.layoutParams.apply { height = fixed }
+        }
+        return placement
     }
 
     /**
@@ -205,7 +243,8 @@ class ArchiveItemPopupMenu(
         popupBinding: LayoutPopupMenuBinding,
         item: ArchivedApp,
         callback: Callback,
-        popupWindow: PopupWindow
+        popupWindow: PopupWindow,
+        onArchivesReloaded: () -> Unit,
     ): ArchiveItemAdapter {
         lateinit var archiveAdapter: ArchiveItemAdapter
 
@@ -236,7 +275,7 @@ class ArchiveItemPopupMenu(
         archiveAdapter.submitList(ArchiveManager.getSortedArchives(item))
         coroutineScope.launch {
             ArchiveManager.reloadArchives(item, true)
-            archiveAdapter.submitList(ArchiveManager.getSortedArchives(item))
+            archiveAdapter.submitList(ArchiveManager.getSortedArchives(item)) { onArchivesReloaded() }
         }
         return archiveAdapter
     }
@@ -271,5 +310,9 @@ class ArchiveItemPopupMenu(
                 callback.onDeleteApp(item, onDismiss)
             }
             .show()
+    }
+
+    private companion object {
+        const val MIN_LIST_HEIGHT_DP = 56
     }
 }

@@ -10,6 +10,10 @@ import java.util.Map;
  * 对应 meta-info.json 文件结构
  */
 public class MetaInfo {
+    /** See SnapshotManifests.FORMAT_VERSION; 0 in manifests written before the field existed. */
+    @JSONField(name = "formatVersion")
+    private int formatVersion;
+
     @JSONField(name = "packageInfo")
     private MetaPackageInfo packageInfo;
 
@@ -67,6 +71,14 @@ public class MetaInfo {
     }
 
     // Getter和Setter方法
+    public int getFormatVersion() {
+        return formatVersion;
+    }
+
+    public void setFormatVersion(int formatVersion) {
+        this.formatVersion = formatVersion;
+    }
+
     public MetaPackageInfo getPackageInfo() {
         return packageInfo;
     }
@@ -150,7 +162,8 @@ public class MetaInfo {
     @Override
     public String toString() {
         return "MetaInfo{" +
-               "packageInfo=" + packageInfo +
+               "formatVersion=" + formatVersion +
+               ", packageInfo=" + packageInfo +
                ", userId=" + userId +
                ", ssaid='" + ssaid + '\'' +
                ", dataItems=" + dataItems +

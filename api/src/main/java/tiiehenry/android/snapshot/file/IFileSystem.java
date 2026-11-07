@@ -74,6 +74,13 @@ public interface IFileSystem {
 
     void createTarArchiveForMultiple(List<String> files, String targetFile, String stdErr, String stdOut);
 
+    /**
+     * Ends the root-side tar started with {@code stdOut} as its stdout, even while tar is not
+     * writing (e.g. blocked reading a source). Called before that tar starts, the start is
+     * refused instead. Never blocks on tar exiting.
+     */
+    void stopTar(String stdOut);
+
     IFileCompressor getCompressor();
 
     // FIFO管道操作

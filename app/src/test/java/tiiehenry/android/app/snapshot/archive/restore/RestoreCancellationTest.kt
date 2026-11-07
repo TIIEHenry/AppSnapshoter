@@ -16,6 +16,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tiiehenry.android.app.snapshot.archive.make.TaskSession
+import tiiehenry.android.snapshot.fs.CompressErrorCode
 import tiiehenry.android.snapshot.task.ITaskHandler
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -42,10 +43,11 @@ class RestoreCancellationTest {
         private val cancelled = CountDownLatch(1)
         @Volatile var published = false
         override fun id() = "fake"
-        override fun state() = 0
-        override fun start() {
+        override fun start(): Int {
             started.countDown()
-            if (!cancelled.await(5, TimeUnit.SECONDS)) published = true
+            if (cancelled.await(5, TimeUnit.SECONDS)) return CompressErrorCode.ERR_CANCELLED
+            published = true
+            return CompressErrorCode.OK
         }
         override fun cancel() = cancelled.countDown()
         override fun asBinder(): IBinder? = null

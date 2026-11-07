@@ -128,6 +128,7 @@
     <!-- Group 批量操作 -->
     <string name="batch_operation_in_progress">已有批量任务进行中</string>
     <string name="package_operation_busy">该应用正在进行其他操作，请稍后再试</string>
+    <string name="package_operation_busy_any">有备份、恢复或存档操作正在进行，请稍后再试</string>
     <string name="group_batch_menu_title">批量操作</string>
     <string name="group_batch_menu_archive">全部归档</string>
     <string name="group_batch_menu_restore">批量恢复…</string>
@@ -230,6 +231,7 @@
     <string name="archive_locked_no_auto_cleanup">存档已锁定，不会被自动清理</string>
     <string name="archive_unlocked">存档已解锁</string>
     <string name="archive_lock_save_failed">锁定状态保存失败</string>
+    <string name="archive_manifest_newer_format">这份快照由更新版本的应用创建，升级本应用后才能修改</string>
     <string name="archive_advanced_restore_not_configured">高级恢复功能未配置</string>
     <string name="archive_no_restorable_data">没有可恢复的数据项</string>
     <string name="archive_select_data_to_restore">选择要恢复的数据</string>
@@ -258,6 +260,8 @@
     <string name="group_delete_archive_success">删除存档成功</string>
     <string name="group_delete_app_success">删除应用成功</string>
     <string name="group_cannot_launch_app">无法启动应用</string>
+    <string name="group_install_state_unknown">Root 服务未连接，无法确认应用是否已安装，未执行恢复</string>
+    <string name="group_install_state_unknown_no_snapshot">Root 服务未连接，无法确认应用是否已安装</string>
     <string name="group_add_title">添加分组</string>
     <string name="group_set_add_title">添加分组集</string>
     <string name="group_set_settings_title">分组集设置</string>
@@ -326,6 +330,7 @@
     <string name="group_batch_archive_stopping">正在停止</string>
     <string name="group_batch_archive_complete">全部归档完成</string>
     <string name="group_batch_archive_cancelled">已中止归档</string>
+    <string name="group_batch_archive_warning_summary">%d 个有告警，见成功列表</string>
     <string name="group_batch_no_installed_apps">没有已安装的应用可归档</string>
     <string name="snapshot_create_failed_title">创建快照失败 (%d个)</string>
     <string name="snapshot_single_success">快照创建成功</string>
@@ -489,6 +494,10 @@
     <string name="archive_stop_failed">无法停止 %1$s，已取消恢复。</string>
     <string name="snapshot_metadata_failed">无法保存快照元数据</string>
     <string name="snapshot_payload_failed">快照数据校验失败</string>
+    <string name="snapshot_exclusive_conflict">%1$s 归属其他独占分组，未在本组创建存档目录</string>
+    <string name="snapshot_app_info_unavailable">无法读取 %1$s 的应用信息</string>
+    <string name="snapshot_extra_item_name_invalid">额外项目名称重复、与内置项目同名或无效：%1$s</string>
+    <string name="snapshot_prepare_failed">无法准备快照：%1$s</string>
     <string name="snapshot_saved_with_warnings">%1$s 的快照已保存，但：\n%2$s</string>
     <string name="snapshot_warning_ssaid_read_failed">未能读取 SSAID，这份快照不含 SSAID，恢复后应用的设备标识可能改变</string>
     <string name="snapshot_warning_permissions_read_failed">未能读取权限，这份快照不含权限</string>

@@ -7,6 +7,9 @@ import android.os.Parcelable;
  * 应用权限信息
  */
 public class AppPermission implements Parcelable {
+    /** {@link #getOp()} of a permission without an app op; equals {@code AppOpsManager.OP_NONE}. */
+    public static final int OP_NONE = -1;
+
     private boolean isGranted;
     private int mode;
     private String name;

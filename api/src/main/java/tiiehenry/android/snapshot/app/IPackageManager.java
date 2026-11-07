@@ -26,6 +26,10 @@ public interface IPackageManager {
 
     String getDir(String packageName, int userId, int type);
 
+    /**
+     * false only when the package is known to be absent; throws when the state cannot be read
+     * (for example the root service is not connected).
+     */
     boolean isInstalled(String packageName, int userId);
 
     // ========== 安装/卸载 ==========

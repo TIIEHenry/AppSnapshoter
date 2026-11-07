@@ -17,10 +17,10 @@ import android.os.UserHandle
 import android.os.UserManagerHidden
 import com.topjohnwu.superuser.ipc.RootService
 import nota.android.hiddenapi.castTo
-import tiiehenry.android.snapshot.app.AppInfo
 import tiiehenry.android.snapshot.app.AppPermission
-import tiiehenry.android.snapshot.app.AppStorage
 import tiiehenry.android.snapshot.provider.root.PackageNames
+import tiiehenry.android.snapshot.provider.service.bean.AppStorage
+import tiiehenry.android.snapshot.provider.service.bean.RemoteAppInfo
 import tiiehenry.android.snapshot.provider.service.bean.StatFsResult
 import tiiehenry.android.snapshot.provider.service.handler.AppManagementHandler
 import tiiehenry.android.snapshot.provider.service.handler.FileSystemHandler
@@ -76,7 +76,7 @@ class SnapshotRootService : RootService() {
 
         // ==================== 应用管理 ====================
 
-        override fun getInstalledAppInfos(): List<AppInfo> = appManager.getInstalledAppInfos()
+        override fun getInstalledAppInfos(): List<RemoteAppInfo> = appManager.getInstalledAppInfos()
 
         override fun getInstalledAppStorages(): List<AppStorage> = appManager.getInstalledAppStorages()
 
@@ -204,6 +204,8 @@ class SnapshotRootService : RootService() {
         override fun callTarCli(
             pipeFile: String?, stdOut: String, stdErr: String, argv: Array<String>
         ): Int = fileSystem.callTarCli(pipeFile, stdOut, stdErr, argv)
+
+        override fun stopTar(stdOut: String) = fileSystem.stopTar(stdOut)
 
         override fun mkdirs(path: String): Boolean = fileSystem.mkdirs(path)
 

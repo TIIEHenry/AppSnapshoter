@@ -24,13 +24,11 @@ object AppStatusHelper {
         val packageName = item.appInfo.packageName
         val userId = item.appInfo.userId
 
-        // 检查应用是否安装
-        val isInstalled = try {
-            appManager.isInstalled(packageName, userId)
-        } catch (e: Exception) {
-            false
+        when (installState(item)) {
+            InstallState.NOT_INSTALLED -> return PackageStatus.NOT_INSTALLED
+            InstallState.UNKNOWN -> return PackageStatus.UNKNOWN
+            InstallState.INSTALLED -> Unit
         }
-        if (!isInstalled) return PackageStatus.NOT_INSTALLED
 
         val latestArchiveVersion = item.latestArchive?.metaInfo?.packageInfo?.versionCode
             ?: return PackageStatus.INSTALLED
@@ -54,21 +52,15 @@ object AppStatusHelper {
         else -> PackageStatus.INSTALLED
     }
 
-    /**
-     * 检查应用是否已安装
-     * @param item 应用快照项
-     * @return 是否已安装
-     */
-    fun isAppInstalled(item: ArchivedApp): Boolean {
-        return try {
-            item.appInfo.appManager.isInstalled(
-                item.appInfo.packageName,
-                item.appInfo.userId
-            )
-        } catch (e: Exception) {
-            false
-        }
-    }
+    /** 查不到（Root 服务未连接、调用失败）时为 [InstallState.UNKNOWN]。主线程上未连接会立即得到 UNKNOWN。 */
+    fun installState(item: ArchivedApp): InstallState =
+        installState(item.appInfo.appManager, item.appInfo.packageName, item.appInfo.userId)
+
+    fun installState(appManager: IAppManager, packageName: String, userId: Int): InstallState =
+        installStateOf { appManager.isInstalled(packageName, userId) }
+
+    /** 只有确认已安装才为 true；状态未知也是 false，需要区分时用 [installState]。 */
+    fun isAppInstalled(item: ArchivedApp): Boolean = installState(item) == InstallState.INSTALLED
 
     /**
      * 检查应用是否正在运行
@@ -107,8 +99,8 @@ object AppStatusHelper {
      */
     fun preparePackageForSnapshot(packageName: String, userId: Int): Boolean {
         val appManager = SnapshotApp.getInstance().appManager
-        if (!isInstalledSafe(appManager, packageName, userId)) {
-            Log.w(TAG, "preparePackageForSnapshot skipped, not installed: $packageName user=$userId")
+        if (installState(appManager, packageName, userId) != InstallState.INSTALLED) {
+            Log.w(TAG, "preparePackageForSnapshot skipped, not installed or unknown: $packageName user=$userId")
             return false
         }
 
@@ -132,7 +124,7 @@ object AppStatusHelper {
         }
 
         val appManager = SnapshotApp.getInstance().appManager
-        if (!isInstalledSafe(appManager, packageName, userId)) {
+        if (installState(appManager, packageName, userId) == InstallState.NOT_INSTALLED) {
             AppSuspendTracker.markReleased(packageName, userId)
             return true
         }
@@ -148,11 +140,13 @@ object AppStatusHelper {
     }
 
     /**
-     * 启动时兜底：尝试解冻上次异常退出时遗留的挂起记录。
+     * 兜底解冻上次异常退出时遗留的挂起记录。[entries] 应在进程启动时取得：之后再读会混进本进程正在快照的包。
      */
-    fun recoverOrphanedSuspensions(): Int {
+    fun recoverOrphanedSuspensions(
+        entries: List<Pair<String, Int>> = AppSuspendTracker.pendingEntries(),
+    ): Int {
         var recovered = 0
-        for ((packageName, userId) in AppSuspendTracker.pendingEntries()) {
+        for ((packageName, userId) in entries) {
             if (releasePackageAfterSnapshot(packageName, userId)) {
                 recovered++
             }
@@ -162,14 +156,27 @@ object AppStatusHelper {
         }
         return recovered
     }
+}
 
-    private fun isInstalledSafe(
-        appManager: IAppManager,
-        packageName: String,
-        userId: Int
-    ): Boolean {
-        return runCatching { appManager.isInstalled(packageName, userId) }.getOrDefault(false)
-    }
+enum class InstallState { INSTALLED, NOT_INSTALLED, UNKNOWN }
+
+internal inline fun installStateOf(query: () -> Boolean): InstallState = try {
+    if (query()) InstallState.INSTALLED else InstallState.NOT_INSTALLED
+} catch (e: Exception) {
+    InstallState.UNKNOWN
+}
+
+/** 分组批量恢复的「未安装」范围只收确认未安装的应用。 */
+internal val InstallState.countsAsInstalledForRestoreScope: Boolean
+    get() = this != InstallState.NOT_INSTALLED
+
+internal enum class GridClickAction { LAUNCH, RESTORE_LATEST, REPORT_UNKNOWN }
+
+/** 单击存档页格子：确认未安装才恢复最新快照。 */
+internal fun gridClickAction(state: InstallState): GridClickAction = when (state) {
+    InstallState.INSTALLED -> GridClickAction.LAUNCH
+    InstallState.NOT_INSTALLED -> GridClickAction.RESTORE_LATEST
+    InstallState.UNKNOWN -> GridClickAction.REPORT_UNKNOWN
 }
 
 /**

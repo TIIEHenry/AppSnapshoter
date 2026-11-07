@@ -20,17 +20,14 @@ import tiiehenry.android.app.snapshot.config.AppConfigManager
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
 import tiiehenry.android.app.snapshot.archive.manage.RetentionPolicyExecutor
 import tiiehenry.android.app.snapshot.archive.make.ArchiveMaker
-import tiiehenry.android.app.snapshot.archive.make.commitSnapshot
+import tiiehenry.android.app.snapshot.archive.make.TaskSession
+import tiiehenry.android.app.snapshot.archive.make.SnapshotCancelledException
+import tiiehenry.android.app.snapshot.archive.make.SnapshotCommitException
+import tiiehenry.android.app.snapshot.archive.make.SnapshotCommitOutcome
+import tiiehenry.android.app.snapshot.archive.make.SnapshotCommitStage
+import tiiehenry.android.app.snapshot.archive.make.SnapshotCommitter
 import tiiehenry.android.app.snapshot.archive.make.SnapshotWarning
-import tiiehenry.android.app.snapshot.archive.make.StagedSharedApk
-import tiiehenry.android.app.snapshot.archive.make.afterSnapshotPublished
-import tiiehenry.android.app.snapshot.archive.make.snapshotWarnings
-import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
-import tiiehenry.android.app.snapshot.archive.restore.RestorePreflight
-import tiiehenry.android.app.snapshot.config.CompressItems
-import tiiehenry.android.snapshot.fs.IFileType
-import java.nio.file.Paths
-import java.io.IOException
+import kotlinx.coroutines.job
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.appOpKey
@@ -41,7 +38,7 @@ import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.ItemProgr
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
 import tiiehenry.android.app.snapshot.utils.releaseSuspensionThenEndOp
 import tiiehenry.android.snapshot.file.ICompressCallback
-import tiiehenry.android.snapshot.fs.CompressState
+import tiiehenry.android.snapshot.fs.CompressErrorCode
 import tiiehenry.android.snapshot.task.ITaskHandler
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -64,7 +61,8 @@ class SnapshotCreator(
      * 创建快照的回调接口
      */
     interface Callback {
-        fun onSuccess()
+        /** [warnings] 只经这里交给调用方，由调用方决定逐项提示还是汇总。 */
+        fun onSuccess(warnings: List<SnapshotWarning>)
         fun onError(e: Exception)
         fun onFinish()
     }
@@ -80,20 +78,22 @@ class SnapshotCreator(
         loadingDialog.setItemMessage(context.getString(R.string.progress_creating_archive))
         loadingDialog.setItemStatus(context.getString(R.string.ellipsis))
         loadingDialog.showItem()
-        createSnapshot(loadingDialog, item, group, AtomicBoolean(false), callback)
+        createSnapshot(loadingDialog, item, group, TaskSession(), callback)
     }
 
     /**
      * 创建应用快照
      * @param item 应用快照项
      * @param group 所属组
+     * @param session 只看强制取消：它中断正在运行的压缩任务，结果按未创建处理（AS-25）；
+     *   普通取消由批处理在应用之间处理。
      * @param callback 回调
      */
     fun createSnapshot(
         loadingDialog: IItemProgressDialog,
         item: ArchivedApp,
         group: SnapGroup,
-        isCanceled: AtomicBoolean,
+        session: TaskSession,
         callback: Callback? = null,
         callerHoldsPackageOp: Boolean = false
     ) {
@@ -111,7 +111,7 @@ class SnapshotCreator(
 
         launchWithFinish(
             viewModelScope,
-            Dispatchers.Default,
+            Dispatchers.IO,
             Dispatchers.Main,
             onFinish = { callback?.onFinish() },
         ) {
@@ -134,8 +134,6 @@ class SnapshotCreator(
                 }
                 return@launchWithFinish
             }
-            var unfinishedSnapshotDir: String? = null
-            var unpublishedApk: StagedSharedApk? = null
             try {
                 val snapShotApp = SnapshotApp.getInstance()
                 val fs = snapShotApp.fileSystem
@@ -164,171 +162,61 @@ class SnapshotCreator(
                 val compressCallback =
                     createCompressCallback(context, loadingDialog, failed, reportErrorMessage)
 
-                val snapshotTasks = ArchiveMaker.makeSnapshot(
-                    fs, appManager, item, item.appInfo, compressCallback, groupConfig, appConfig
-                )
-                var currentIndex = 0
-                if (snapshotTasks != null) {
-                    unfinishedSnapshotDir = snapshotTasks.dir
-                    unpublishedApk = snapshotTasks.stagedApk
-                    val tasks = snapshotTasks.tasks
-                    val totalTask = tasks.size
-                    fun updateIndex(index: Int) {
-                        loadingDialog.setItemProgress(index * 100 / totalTask)
-                    }
-
-                    suspend fun failAndAbort(reason: String) {
-                        Log.e(TAG, "snapshot aborted: $reason")
-                        fs.delete(snapshotTasks.dir)
-                        withContext(Dispatchers.Main) {
-                            val ex = ArchiveFailedException(
-                                errorMessage.get() ?: reason
-                            )
-                            if (!failed.get()) {
-                                reportError(ex)
-                            } else {
-                                // 已通过回调写入对话框；仍要通知上层
-                                loadingDialog.setItemException(ex)
-                            }
-                            callback?.onError(ex)
-                        }
-                    }
-
-                    val metaHandler = tasks.remove("meta-info")
-                        ?: throw ArchiveFailedException(context.getString(R.string.snapshot_metadata_failed))
-                    val uninstallHandler = tasks.remove("uninstall-app")
-                    // 执行其他任务
-                    for (entry in tasks) {
-                        if (isCanceled.get() || failed.get()) {
-                            break
-                        }
-                        currentIndex++
+                val job = coroutineContext.job
+                val snapshotTasks = try {
+                    ArchiveMaker.makeSnapshot(
+                        fs, appManager, item, item.appInfo, compressCallback, groupConfig, appConfig,
+                        checkCancelled = {
+                            if (session.isForceCancelled || !job.isActive) throw SnapshotCancelledException()
+                        },
+                    )
+                } catch (_: SnapshotCancelledException) {
+                    return@launchWithFinish
+                }
+                val committer = SnapshotCommitter(
+                    fs,
+                    packageDir,
+                    isCancelled = { session.isForceCancelled },
+                    failed = failed::get,
+                    startTask = session::startAttached,
+                    beforeTask = { index, total, name ->
                         withContext(Dispatchers.Main) {
                             if (failed.get()) return@withContext
-                            updateIndex(currentIndex)
-                            loadingDialog.setCurrentItem(entry.key)
-                            loadingDialog.setItemMessage(
-                                context.getString(R.string.progress_processing)
-                            )
+                            loadingDialog.setItemProgress(index * 100 / total)
+                            loadingDialog.setCurrentItem(name)
+                            loadingDialog.setItemMessage(context.getString(R.string.progress_processing))
                             loadingDialog.setItemStatus("...")
                         }
-                        if (failed.get()) {
-                            break
-                        }
-                        entry.value.start()
-                        if (failed.get() ||
-                            entry.value.state() != CompressState.COMPRESS_STATE_COMPLETE
-                        ) {
-                            failAndAbort(
-                                errorMessage.get()
-                                    ?: "task ${entry.key} failed (state=${entry.value.state()})"
-                            )
-                            return@launchWithFinish
-                        }
-                    }
-                    if (failed.get()) {
-                        failAndAbort(errorMessage.get() ?: context.getString(R.string.snapshot_payload_failed))
-                        return@launchWithFinish
-                    }
-                    if (isCanceled.get()) {
-                        fs.delete(snapshotTasks.dir)
-                        return@launchWithFinish
-                    }
-                    var published = false
-                    var backupWarnings = emptyList<SnapshotWarning>()
-                    fun checkCanceled() {
-                        if (isCanceled.get()) {
-                            throw ArchiveFailedException(context.getString(R.string.group_batch_archive_cancelled))
-                        }
-                    }
-                    try {
-                        commitSnapshot(
-                            writeMetadata = {
-                                checkCanceled()
-                                metaHandler.start()
-                                if (metaHandler.state() != CompressState.COMPRESS_STATE_COMPLETE) {
-                                    throw ArchiveFailedException(context.getString(R.string.snapshot_metadata_failed))
-                                }
-                            },
-                            validate = {
-                                checkCanceled()
-                                val pending = Paths.get(snapshotTasks.dir, MetaInfoHelper.PENDING_META_INFO_FILE_NAME).toString()
-                                val meta = MetaInfoHelper.read(fs, pending) ?: throw IOException(pending)
-                                RestorePreflight.prepare(
-                                    meta, snapshotTasks.dir, packageDir, null,
-                                    meta.dataItems.orEmpty().contains("${CompressItems.COMPRESS_ITEM_APK}.json"),
-                                    readItem = { name, dir -> MetaInfoHelper.readDataItem(fs, name, dir) },
-                                    verifyFile = { data, dir ->
-                                        val path = RestorePreflight.childPath(dir, data.file)
-                                        fs.fileType(path) == IFileType.TYPE_FILE &&
-                                            fs.length(path) == data.targetSize &&
-                                            fs.md5(path).equals(data.md5, ignoreCase = true)
-                                    },
-                                    checkPermissions = true,
-                                    readPermissions = { path -> MetaInfoHelper.readPermissions(fs, path) },
-                                )
-                                backupWarnings = snapshotWarnings(meta)
-                            },
-                            publish = {
-                                checkCanceled()
-                                if (!fs.move(snapshotTasks.dir, snapshotTasks.finalDir)) {
-                                    throw IOException(snapshotTasks.finalDir)
-                                }
-                                val pending = Paths.get(snapshotTasks.finalDir, MetaInfoHelper.PENDING_META_INFO_FILE_NAME).toString()
-                                val manifest = Paths.get(snapshotTasks.finalDir, MetaInfoHelper.META_INFO_FILE_NAME).toString()
-                                if (!fs.move(pending, manifest)) {
-                                    fs.delete(snapshotTasks.finalDir)
-                                    throw IOException(manifest)
-                                }
-                                published = true
-                                unfinishedSnapshotDir = null
-                                unpublishedApk = null
-                            },
-                            afterCommit = {
-                                backupWarnings = backupWarnings + afterSnapshotPublished(
-                                    uninstallHandler?.let { handler ->
-                                        {
-                                            handler.start()
-                                            handler.state() == CompressState.COMPRESS_STATE_COMPLETE
-                                        }
-                                    }
-                                )
-                            }
-                        )
-                    } catch (e: Exception) {
-                        if (!published) fs.delete(snapshotTasks.dir)
-                        throw e
-                    }
-                    // 重新加载应用数据
-                    ArchiveManager.reloadArchives(item, true)
-                    // 异步执行保留策略清理（不阻塞UI）
-                    RetentionPolicyExecutor.applyPolicy(item, groupConfig, appConfig)
+                    },
+                )
+                val outcome = try {
+                    committer.commit(snapshotTasks, runUninstall = true)
+                } catch (e: SnapshotCommitException) {
+                    val reason = errorMessage.get() ?: snapshotCommitFailureMessage(context, e)
+                    Log.e(TAG, "snapshot aborted: $reason", e)
                     withContext(Dispatchers.Main) {
-                        callback?.onSuccess()
-                        loadingDialog.dismissItem()
-                        if (backupWarnings.isNotEmpty()) {
-                            val text = backupWarnings.joinToString("\n") { warning ->
-                                context.getString(
-                                    when (warning) {
-                                        SnapshotWarning.SSAID_READ_FAILED -> R.string.snapshot_warning_ssaid_read_failed
-                                        SnapshotWarning.PERMISSIONS_READ_FAILED -> R.string.snapshot_warning_permissions_read_failed
-                                        SnapshotWarning.UNINSTALL_FAILED -> R.string.snapshot_warning_uninstall_failed
-                                    }
-                                )
-                            }
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.snapshot_saved_with_warnings, item.appInfo.packageName, text),
-                                Toast.LENGTH_LONG
-                            ).show()
+                        val ex = ArchiveFailedException(reason)
+                        if (!failed.get()) {
+                            reportError(ex)
+                        } else {
+                            // 已通过回调写入对话框；仍要通知上层
+                            loadingDialog.setItemException(ex)
                         }
-                    }
-                } else {
-                    withContext(Dispatchers.Main) {
-                        val ex = ArchiveFailedException("no task")
-                        reportError(ex)
                         callback?.onError(ex)
                     }
+                    return@launchWithFinish
+                }
+                val backupWarnings = when (outcome) {
+                    is SnapshotCommitOutcome.Published -> outcome.warnings
+                    SnapshotCommitOutcome.Cancelled -> return@launchWithFinish
+                }
+                // 重新加载应用数据
+                ArchiveManager.reloadArchives(item, true)
+                // 异步执行保留策略清理（不阻塞UI）
+                RetentionPolicyExecutor.applyPolicy(item, groupConfig, appConfig)
+                withContext(Dispatchers.Main) {
+                    callback?.onSuccess(backupWarnings)
+                    loadingDialog.dismissItem()
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -337,11 +225,6 @@ class SnapshotCreator(
                     reportError(e)
                 }
             } finally {
-                unfinishedSnapshotDir?.let { pending ->
-                    val fs = SnapshotApp.getInstance().fileSystem
-                    runCatching { fs.delete(pending) }
-                    ArchiveManager.discardUnpublishedSharedApk(fs, packageDir, unpublishedApk)
-                }
                 withContext(NonCancellable) {
                     releaseSuspensionThenEndOp(
                         release = {
@@ -398,7 +281,9 @@ class SnapshotCreator(
                 // 任务完成时的回调
             }
 
-            override fun onError(msg: String?) {
+            override fun onError(code: Int, msg: String?) {
+                // A force cancel is not a failure of this app; the committer reports it as cancelled.
+                if (code == CompressErrorCode.ERR_CANCELLED) return
                 val message = msg ?: "unknown"
                 // 同步标记，避免后续任务继续；UI 更新仍切主线程
                 failed.set(true)
@@ -428,6 +313,14 @@ internal fun launchWithFinish(
     } finally {
         withContext(NonCancellable + mainDispatcher) { onFinish() }
     }
+}
+
+internal fun snapshotCommitFailureMessage(context: Context, e: SnapshotCommitException): String = when (e.stage) {
+    SnapshotCommitStage.PAYLOAD -> e.taskName?.let { "task $it failed (code=${e.taskCode})" }
+        ?: context.getString(R.string.snapshot_payload_failed)
+    SnapshotCommitStage.METADATA -> context.getString(R.string.snapshot_metadata_failed)
+    SnapshotCommitStage.CANCELLED -> context.getString(R.string.group_batch_archive_cancelled)
+    SnapshotCommitStage.VALIDATE, SnapshotCommitStage.PUBLISH -> e.message.orEmpty()
 }
 
 internal sealed class SnapshotPackageOp {

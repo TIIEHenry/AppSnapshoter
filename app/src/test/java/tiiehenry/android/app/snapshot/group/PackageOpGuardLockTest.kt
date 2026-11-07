@@ -111,6 +111,21 @@ class PackageOpGuardLockTest {
         guard.endGlobalBatch()
     }
 
+    /** 验收：AS-05.1。 */
+    @Test
+    fun `busy reason names batch, this app, or any app`() {
+        val guard = PackageOpGuard()
+        assertTrue(guard.tryBeginPackageOp(dir))
+        assertEquals(BusyReason.PACKAGE, guard.busyReason())
+        assertEquals(BusyReason.ANY_PACKAGE, guard.busyReason(packageScoped = false))
+        assertEquals(R.string.package_operation_busy_any, BusyReason.ANY_PACKAGE.messageRes)
+        guard.endPackageOp(dir)
+        assertTrue(guard.tryBeginGlobalBatch())
+        assertEquals(BusyReason.BATCH, guard.busyReason())
+        assertEquals(BusyReason.BATCH, guard.busyReason(packageScoped = false))
+        guard.endGlobalBatch()
+    }
+
     private val sharedDir = "/sdcard/Snapshot/shared/com.example"
     private val app0 = appOpKey(0, "com.example")
 

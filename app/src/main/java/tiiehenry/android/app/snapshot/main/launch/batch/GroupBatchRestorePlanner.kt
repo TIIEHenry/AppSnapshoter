@@ -54,7 +54,7 @@ object GroupBatchRestorePlanner {
         val tasks = mutableListOf<GroupRestoreTask>()
 
         for (app in group.apps) {
-            val archives = synchronized(app.archives) { app.archives.values.toList() }
+            val archives = app.archives.values.toList()
             if (archives.isEmpty()) {
                 skippedNoArchive++
                 continue
@@ -77,9 +77,7 @@ object GroupBatchRestorePlanner {
             it.appInfo.packageName == task.app.appInfo.packageName &&
                 it.appInfo.userId == task.app.appInfo.userId
         } ?: return null
-        val archive = synchronized(app.archives) {
-            app.archives[task.archive.name]
-        } ?: return null
+        val archive = app.archives[task.archive.name] ?: return null
         return task.copy(app = app, archive = archive)
     }
 

@@ -199,7 +199,11 @@ AIDL 只有一个方法：`String call(String requestJson)`。请求是 JSON 信
 
 Provider 只实现 `listInstances` 对应的查询（单行 JSON 信封，列名 `json`）。写操作只走 Service。
 
-调用结果是 JSON：`ok`、`code`、`message`、`operationId`（长操作时）。`ok` 只在终态成功时为 true。挂起态返回 `ok:false` 加码和 `operationId`，调用方拿 `operationId` 轮询 `getOperation` 直到终态：
+调用结果是 JSON：`ok`、`code`、`message`、`operationId`（长操作时）。`ok` 只在终态成功时为 true。挂起态返回 `ok:false` 加码和 `operationId`，调用方拿 `operationId` 轮询 `getOperation` 直到终态。
+
+创建、更新实例成功的终态可另带 `warnings` 字符串数组，表示这份备份缺了什么：`SSAID_READ_FAILED`（读不到 SSAID，恢复后设备标识可能改变）、`PERMISSIONS_READ_FAILED`（读不到权限）。没有告警时不出现这个字段，不认识它的旧调用方照常工作；`message` 里也已按本机语言逐行写上告警。加字段不改 AIDL：契约只有 `call(String)` 一个方法，新字段都放在 JSON 里（AS-03.6）。
+
+`code` 的取值：
 
 | code | 含义 |
 |------|------|

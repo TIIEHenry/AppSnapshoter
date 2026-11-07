@@ -116,7 +116,20 @@ class PackageOpGuard {
 /** 应用级占用键：同一用户下的同一包名。 */
 fun appOpKey(userId: Int, packageName: String): String = "$userId:$packageName"
 
+/** 被占用的原因。界面按它选提示，不把单应用占用说成批量任务。 */
+enum class BusyReason(@StringRes val messageRes: Int) {
+    BATCH(R.string.batch_operation_in_progress),
+    PACKAGE(R.string.package_operation_busy),
+    /** 调用方挡的是任意一个目录的占用，不一定是要操作的这个应用。 */
+    ANY_PACKAGE(R.string.package_operation_busy_any),
+}
+
+fun PackageOpGuard.busyReason(packageScoped: Boolean = true): BusyReason = when {
+    isGlobalBatchRunning() -> BusyReason.BATCH
+    packageScoped -> BusyReason.PACKAGE
+    else -> BusyReason.ANY_PACKAGE
+}
+
 /** 取锁失败时给用户的提示：批处理占用与单应用占用分开说。 */
 @StringRes
-fun PackageOpGuard.busyMessageRes(): Int =
-    if (isGlobalBatchRunning()) R.string.batch_operation_in_progress else R.string.package_operation_busy
+fun PackageOpGuard.busyMessageRes(): Int = busyReason().messageRes

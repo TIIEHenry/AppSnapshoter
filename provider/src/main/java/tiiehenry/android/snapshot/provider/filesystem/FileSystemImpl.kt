@@ -10,8 +10,10 @@ import com.topjohnwu.superuser.nio.ExtendedFile
 import kotlinx.coroutines.runBlocking
 import tiiehenry.android.snapshot.file.IFileCompressor
 import tiiehenry.android.snapshot.file.IFileSystem
+import tiiehenry.android.snapshot.fs.CompressErrorCode
 import tiiehenry.android.snapshot.fs.IFileType
 import tiiehenry.android.snapshot.provider.service.ISnapShotRootService
+import tiiehenry.android.snapshot.provider.service.handler.FileSystemHandler
 import java.io.File
 
 /** Members follow `--`, so a name starting with `-` stays a name. */
@@ -27,6 +29,20 @@ internal fun buildSingleTarCommand(
     excludeFiles.forEach { args += listOf("-X", it) }
     args += listOf("--", member)
     return args
+}
+
+/** Maps a `callTarCli` result to [CompressFailure]; the stopped case is not a cause by itself. */
+internal fun requireTarSucceeded(resultCode: Int) {
+    val failure = when (resultCode) {
+        0 -> return
+        FileSystemHandler.TAR_REJECTED ->
+            CompressFailure(CompressErrorCode.ERR_ARGV_REJECTED, "Root service rejected the tar arguments")
+        FileSystemHandler.TAR_STOPPED -> CompressFailure(CompressErrorCode.ERR_CANCELLED, "tar was stopped")
+        -1 -> CompressFailure(CompressErrorCode.ERR_TAR_FAILED, "tar could not run")
+        else -> CompressFailure(CompressErrorCode.ERR_TAR_FAILED, "Tar command failed with exit code: $resultCode")
+    }
+    Log.e("FileSystemProvider", failure.message.orEmpty())
+    throw failure
 }
 
 internal class FileSystemImpl(
@@ -258,13 +274,7 @@ internal class FileSystemImpl(
             Log.i("FileSystemProvider", "Executing tar command: ${args.joinToString(" ")}")
             // 调用root服务执行tar命令
             val resultCode = rootService.callTarCli(null,stdOut, stdErr, args.toTypedArray())
-
-            // 检查tar命令执行结果
-            if (resultCode != 0) {
-                val errorMsg = "Tar command failed with exit code: $resultCode"
-                Log.e("FileSystemProvider", errorMsg)
-                throw RuntimeException(errorMsg)
-            }
+            requireTarSucceeded(resultCode)
 
 //                // 验证生成的tar文件是否存在且不为空
 //                val tarFile = fileSystemManager.getFile(targetFile)
@@ -302,13 +312,7 @@ internal class FileSystemImpl(
             )
             // 调用root服务执行tar命令
             val resultCode = rootService.callTarCli(null, stdOut, stdErr, args.toTypedArray())
-
-            // 检查tar命令执行结果
-            if (resultCode != 0) {
-                val errorMsg = "Tar command failed with exit code: $resultCode"
-                Log.e("FileSystemProvider", errorMsg)
-                throw RuntimeException(errorMsg)
-            }
+            requireTarSucceeded(resultCode)
 
             Log.i(
                 "FileSystemProvider",
@@ -318,6 +322,10 @@ internal class FileSystemImpl(
             Log.e("FileSystemProvider", "Failed to create tar archive for multiple files", e)
             throw e
         }
+    }
+
+    override fun stopTar(stdOut: String) {
+        getRootService().stopTar(stdOut)
     }
 
     override fun getCompressor(): IFileCompressor {

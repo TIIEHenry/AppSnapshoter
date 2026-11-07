@@ -1,21 +1,29 @@
 package tiiehenry.android.app.snapshot.archive.make
 
+import tiiehenry.android.app.snapshot.archive.PackageDirLayout
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
 import tiiehenry.android.snapshot.task.ITaskHandler
 import java.io.IOException
 import java.nio.file.Paths
 
+/**
+ * @property tasks payload tasks only, in execution order.
+ * @property meta writes the pending manifest; [SnapshotCommitter] runs it after the payload.
+ * @property uninstall set when the configuration uninstalls the app after a published backup.
+ */
 data class SnapshotTasks(
     val dir: String,
     val tasks: LinkedHashMap<String, ITaskHandler>,
     val finalDir: String = dir,
     /** Set when this snapshot packs a new shared APK instead of reusing one. */
     val stagedApk: StagedSharedApk? = null,
+    val meta: ITaskHandler,
+    val uninstall: ITaskHandler? = null,
 )
 
 /** Directory inside the pending snapshot where a new shared APK is packed. */
-internal const val APK_STAGING_DIR = ".apk-staging"
+internal const val APK_STAGING_DIR = PackageDirLayout.APK_STAGING_DIR
 
 data class StagedSharedApk(
     val stagingDir: String,

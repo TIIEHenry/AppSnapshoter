@@ -93,3 +93,46 @@
 | r05-5 | 收窄 | `GroupSetConfig.load()` 在 MMKV 已有 `KEY_ACCENT_COLOR` 时跳过解析 `groupset.json` 的 `accentColor`，外部同步修改或清空颜色后不生效；`ArchiveRoot` 与 `GlobalConfig.groups` 缺少对含逗号 ID 的前置 `require` |
 | r07-6 | 成立 | `MainActivity.scope` 在 `onDestroy` 未取消、从设置授权文件权限返回无 `onResume` 复检且 `savedInstanceState != null` 时跳过权限检查；`TimelineGrouping` 与 `TimelineHeatmapView` 硬编码中文日期格式；`TimelineBatchOperator.showSuccessAppsDialog` 显示内部 UUID `key.groupId` 而非分组名 |
 | r08-6 | 收窄 | `ExtraItemsManager` 与 `ExtraItemEditBottomSheet` 将文件选择器 `rootPath` 硬编码为 `Download` 目录，且 `FilePickerBottomSheet.navigateUp` 用字符串长度限制向上返回（尾斜杠下无法退回根路径） |
+
+## 真机验收（2026-11-07）
+
+（作者：agent:device-verifier，2026-11-07）
+
+设备：Redmi K60 Ultra（23078RKD5C），Android 16，KernelSU。被测构建：提交 `afe7520` 的调试包。原装 1.3.0 是可调试版本，versionCode 同为 6，签名摘要一致（`91c78d78…b71d`），用 `adb install -r` 覆盖安装，用户的 MMKV 哈希在安装前后一致。安装前把本应用私有数据备份到电脑 `/tmp/verify-apk/snapshot-app-backup-{ce,de}.tgz`。toybox `tar` 只认最后一个 `-C`，一条命令带两个 `-C` 会把 `user_de` 打包两次、漏掉 `user`（含 MMKV），所以 CE 和 DE 分成了两个包。
+
+测试对象是手工构建的 `tiiehenry.snapshot.verify.dummy`（`hasCode=false`），内部数据含 300 MB 随机大文件，外部 `files` 两个文件；测试分组 `dvgroup` 建在 `/sdcard/AppSnapshotVerify/group`。
+
+验收做到第 5 项中途就停了。12:33:46 至 12:34:07 的 logcat 里有 `deviceId=5`（真实触摸屏）的触摸，adb 注入的事件是 `deviceId=-1`：有人在同时操作这台手机。这些真人触摸在用户自己的 `snaptest` 分组里给 Alook 浏览器做了一份快照 `AsyncStudio/snaptest/alook.browser/20261107_123403_428`（12:34:02 长按，12:34:03 点菜单「快照」）。保留策略日志为「没有需要删除的存档」，没有删除旧快照。为了不和真人操作冲突，后续界面操作全部停止。
+
+| 项 | 结果 | 依据 |
+|---|---|---|
+| 1 启动、Root 绑定、应用页加载（AS-10） | 通过 | `:root:0` 进程起来，应用页列出全部已安装应用；logcat 里唯一的 FATAL 来自 `com.baidu.input`，与本应用无关 |
+| 2 快照与 FIFO（r03-1） | 通过 | `data`、`user`、`user_de` 三个 `.tar.zst` 非空，md5 与描述文件一致，解压后 6 个文件哈希与原数据一致；`meta-info.json` 可解析，`apk.json` 指向 `apks/1/` |
+| 3 改数据后恢复（r01-1、r08-2、AS-17） | 通过，有新缺陷 | 内容复原，多出的 `junk.txt` 被删；`files`、`shared_prefs` 的属主、`app_data_file:s0:c116,c257,c512,c768` 标签和外部目录 `10372:1078` 与恢复前一致；但 `cache`、`code_cache` 的属组被改，见下方第一条缺陷 |
+| 4 卸载后恢复（r08-1） | 通过 | 日志 `AppManagerImpl: installApk`，走 `/system/bin/cmd package install`；应用装回（新 uid 10382），数据哈希一致，属主和 MLS 类别换成新 uid 的（`c126,…`） |
+| 5 Root 服务被杀后的操作（r04-2、r08-4、r07-3、AS-12） | 部分通过 | 两次 `kill -9` 掉 `:root:0` 之后切换锁定（锁和解锁各一次），都没有崩溃，Root 服务自动重连，`meta-info.json` 可解析；删除和两次导出没做（停止）；发现第二条缺陷 |
+| 6 恢复中强制取消（AS-07） | 未做 | 已停止 |
+| 7 额外项目允许域（AS-06） | 未做 | 已停止 |
+| 8 包名一致性（AS-08） | 未做 | 已停止 |
+| 9 MCP（AS-21） | 未做 | 已停止；没有动外部控制开关 |
+| 10 SSAID（r02-1、AS-03） | 未做 | 已停止；`kill` 前 `ps -T` 里 `ssaid_handler` 只有 1 个线程。测试应用不跑代码，快照的 `ssaidState` 是 `none`，要测写回需要在测试快照副本的清单里填一个 SSAID |
+
+发现的缺陷（未建问题编号，交给负责汇总的人分配）：
+
+- **恢复把 cache 目录的属组改成应用 gid。** 原来是 `drwxrws--x 10372 20372 cache`（`u0_a372_cache`），恢复后变成 `10372 10372`，`code_cache` 也一样；卸载后恢复同样如此。tar 里记录的属组是对的，但 `chownRecursive(path, uid, gid)` 把整棵树统一 chown 成了 uid:uid。目录带 setgid，之后新建的缓存文件都会继承应用 gid，不再计入系统的缓存配额统计。复现：给有 `cache` 目录的应用做快照，再恢复，然后对比 `ls -ln /data/user/0/<pkg>`。
+- **Root 服务断开期间，存档页把已安装应用显示为未安装，单击会走恢复。** `AppStatusHelper.isAppInstalled` 吞掉 `AppManagerImpl.isInstalled` 的异常（`Root service not connected`）并返回 false。用户分组里的应用全部显示红色感叹号，名称退回包名。Root 重连、点分组刷新之后仍然这样，切一次底栏 Tab 才恢复。`GroupItemAdapter.handleItemClick` 对「未安装」直接调用 `performArchiveRestore(UNINSTALLED_GRID)`，在这段时间里单击用户应用，会拿最新快照覆盖正在使用的应用数据。另外 `isInstalled` 在主线程里 `runBlocking`（栈里是 `main` 线程）。复现：`su -c kill -9 $(pidof tiiehenry.android.app.snapshot:root:0)` 后立刻回到存档页。
+- **应用格子靠近屏幕底部时，长按菜单被裁掉。** 菜单不向上翻，存档列表只露出半行或完全看不到，例如 `dvgroup` 在列表末尾时，较早的快照点不到。截图：`/tmp/verify-dummy/shots/popup-with-archive.png`。
+
+现场遗留：测试应用已卸载，`/data/local/tmp` 下的临时文件已删，调试版 AppSnapShotor 保留安装。测试分组 `dvgroup` 和 `/sdcard/AppSnapshotVerify/`（604 MB）还在：删除分组要在应用里操作，等手机空闲时到存档页 `dvgroup` 的设置里删除分组，再执行 `rm -rf /sdcard/AppSnapshotVerify`。本应用私有数据没有异常，没有用备份回滚。
+
+**落地：缓存目录属组（agent:device-defect-fixer，2026-11-07）**：`DataRestorer.restoreData` 在整棵树 `chownRecursive(targetDir, uid, gid)` 成功之后，对内部项（`user`、`user_de`）的直接子目录 `cache`、`code_cache`（`fileType` 为目录才做，符号链接跳过）再递归 chown 成 `uid:cacheGid`；失败计入这一项的错误。缓存属组由纯函数 `cacheAppGid` 按 `UserHandle.getCacheAppGid` 计算（appId 不在 10000–19999 时返回 -1，不改），要改哪些目录由 `cacheDirOwnership` 给出；外部项和 `resolveRestoreOwnership` 不变。没有采用「保留恢复前的属组」：恢复前目录可能不存在（卸载后恢复），计算值在两种情况下都对。需求 AS-33，测试 `RestoreOwnershipTest` 新增 3 个用例。真机待复验：恢复后 `ls -ln /data/user/0/<pkg>` 里 `cache`、`code_cache` 是 `10372 20372` 且仍带 setgid（`chown` 对目录不清 setgid，按内核行为推断，未实测）。
+
+**落地：Root 断开时的安装状态（agent:device-defect-fixer，2026-11-07）**：
+
+- `AppManagerImpl.isInstalled` 不再经 `safeCall(..., false)`，直接调 `rootService().isInstalled`，未连接或调用失败时抛错（`IPackageManager.isInstalled` 的 Javadoc 写明）；`IAppManager` 接口签名不变，测试 fake 不用改。`AppStatusHelper` 新增 `InstallState`（已安装、未安装、未知）和 `installState(...)`，`PackageStatus` 新增 `UNKNOWN`，存档页格子显示灰色问号 `ic_status_unknown`。`isAppInstalled` 保留为「确认已安装」，所以快照按钮、分组批量存档在状态未知时照旧不做。
+- 单击格子改在 `viewModelScope` 里切到 IO 线程查 `installState`（未连接时会等绑定），按 `gridClickAction` 决定：已安装就启动，确认未安装才 `performArchiveRestore(UNINSTALLED_GRID)`，未知只提示 `group_install_state_unknown`。分组批量恢复的「未安装」范围改用 `countsAsInstalledForRestoreScope`，状态未知不计入。`ArchiveRestorer` 两个入口和 `InstanceStore.requireInstalled` 直接调 `isInstalled`，现在 Root 断开时抛错中止，不再把已安装应用当成未安装去装 APK。`releasePackageAfterSnapshot` 在状态未知时照常尝试解冻、失败保留挂起记录，原来会直接 `markReleased` 丢掉记录。
+- 刷新：推测「点分组刷新后仍错」的原因是分组卡片的指纹在 IO 线程算（那时会等到 Root 连上，得到「已安装」），和断开前一样，外层 `DiffUtil` 判定没变化，不重新 bind，内层格子一直留着主线程上算出的错误状态；名称则被 `AppInfo.label` 的 `lazy` 缓存成了包名。现在 `GroupItemAdapter.submitApps` 发现未知角标就在 IO 线程每 1.5 秒查一次，最多 3 次，查到后 `refreshStatuses` 重取整组；分组刷新按钮先 `refreshItemStatuses` 再重载；`AppInfo.label` 只缓存查到的结果，`AppCellSnapshot` 加了名称字段，名称变化也会重新 bind。没有改 `IServiceClient` 加连接成功的回调。
+- 主线程：单击路径已移到 IO 线程。格子角标、名称和长按菜单的按钮启用仍在主线程查（已连接时是一次同步 Binder 调用，未连接时 `RootServiceAwait` 在主线程立即抛错，不阻塞）。要全部移走，需要把状态放进 IO 线程里算好的快照，并让恢复、卸载后的 `updateCurrent` 也走后台，改动面跨仓库加载和分组网格，这次没有做。分组批量恢复对话框统计范围时也仍在主线程查。
+- 需求 AS-34；测试 `InstallStateTest`（3 个用例）、`MetadataReadsPropagateTest` 新增 `isInstalled` 的源码扫描。真机待复验：`kill -9` 掉 `:root:0` 后回到存档页，格子显示灰色问号而不是红色感叹号，单击提示无法确认、不恢复，几秒内自动恢复成绿色勾号和系统名称；点分组刷新也能恢复。
+
+**落地：长按菜单被裁（agent:device-defect-fixer，2026-11-07）**：原因是 `PopupWindow` 的高度为 `WRAP_CONTENT` 时 `showAsDropDown` 不知道菜单多高，不会向上翻；布局里给 `RecyclerView` 写的 `android:maxHeight` 也不生效。`ArchiveItemPopupMenu` 现在在显示前按锚点在可见区域里的上下空间测量内容高度，交给纯函数 `placePopup`：下方放得下就向下，否则朝空间较大的一侧；那一侧也放不下时给快照列表设固定高度（不低于 56dp），列表在菜单里滚动。向上时给 `showAsDropDown` 传负的 `yoff` 并设定菜单高度；快照列表异步重载完再 `reposition`（`PopupWindow.update`）。需求 AS-35；测试 `PopupPlacementTest`（4 个用例）。真机待复验：`dvgroup` 在列表末尾时长按，菜单向上弹出，最早的快照能点到；快照很多时列表可滚动。

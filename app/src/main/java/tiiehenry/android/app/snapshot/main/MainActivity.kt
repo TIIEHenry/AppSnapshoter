@@ -33,7 +33,6 @@ import androidx.navigation.navOptions
 import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.setupWithNavController
 import androidx.lifecycle.lifecycleScope
-import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -396,7 +395,9 @@ class MainActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             try {
-                val isRoot = Shell.getShell().isRoot
+                val isRoot = withContext(Dispatchers.IO) {
+                    SnapshotApp.getInstance().rootSession.check()
+                }
                 if (isRoot) {
                     // 验证 IFileSystem 和 IAppManager 是否可用
                     try {

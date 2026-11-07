@@ -48,6 +48,14 @@
             android:textColor="?android:attr/textColorSecondary"
             android:textSize="12sp" />
 
+        <TextView
+            android:id="@+id/warningInfo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="@color/status_error"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
     </LinearLayout>
 
 </LinearLayout>

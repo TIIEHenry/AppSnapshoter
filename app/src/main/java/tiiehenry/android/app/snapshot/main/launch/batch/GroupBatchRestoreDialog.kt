@@ -10,6 +10,7 @@ import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.databinding.DialogGroupBatchRestoreBinding
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
+import tiiehenry.android.app.snapshot.utils.countsAsInstalledForRestoreScope
 
 object GroupBatchRestoreDialog {
 
@@ -27,7 +28,7 @@ object GroupBatchRestoreDialog {
         val binding = DialogGroupBatchRestoreBinding.inflate(LayoutInflater.from(context))
         val records = RestoreRecordStore.loadAll(group)
         val isInstalled: (tiiehenry.android.app.snapshot.group.ArchivedApp) -> Boolean =
-            { AppStatusHelper.isAppInstalled(it) }
+            { AppStatusHelper.installState(it).countsAsInstalledForRestoreScope }
 
         var dialog: AlertDialog? = null
 

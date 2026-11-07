@@ -5,8 +5,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * 用户对一次批处理或一次恢复的取消意图。普通取消只阻止下一项开始；强制取消还会立即中断已附着的
- * [ITaskHandler]。用户取消只经这里传入，不经协程 `Job.cancel()`（AS-07）。
+ * 用户对一次批处理、一次存档或一次恢复的取消意图。普通取消只阻止下一项开始；强制取消还会立即中断已附着的
+ * [ITaskHandler]。用户取消只经这里传入，不经协程 `Job.cancel()`（AS-07、AS-25），业务层不在它之外另设取消标志。
  */
 class TaskSession {
     private val cancelled = AtomicBoolean(false)
@@ -34,10 +34,13 @@ class TaskSession {
         handler.set(null)
     }
 
-    /** [ITaskHandler.start] 是阻塞调用，期间强制取消经 [attach] 的 handler 中断它。 */
-    fun startAttached(task: ITaskHandler) {
+    /**
+     * [ITaskHandler.start] 是阻塞调用，期间强制取消经 [attach] 的 handler 中断它。
+     * 返回 `start()` 的错误码；被强制取消中断时是 `CompressErrorCode.ERR_CANCELLED`。
+     */
+    fun startAttached(task: ITaskHandler): Int {
         attach(task)
-        try {
+        return try {
             task.start()
         } finally {
             detach()

@@ -22,8 +22,8 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | 类 | 职责 |
 |---|------|
 | `SnapshotApp` | Application 入口，初始化 MMKV → ProvidersImpl → Root 检查 → 绑定服务 |
-| `SnapshotViewModel` | 全局单例 ViewModel；`groupList` / `appsList` / `isAppsLoading` / `isAppsCatalogLoaded` 来自 `AppDataRepository` LiveData；数据变更委托 repository 进程级协程（不用 `viewModelScope`） |
-| `SingletonViewModelFactory` | 将 `SnapshotApp` 预创建的 `SnapshotViewModel` 注入 `activityViewModels()` |
+| `SnapshotViewModel` | `SnapshotApp` 持有的进程级门面，不继承 androidx `ViewModel`，界面经 `SnapshotApp.getViewModel()` 取得；`groupList` / `appsList` / `isAppsLoading` / `isAppsCatalogLoaded` 来自 `AppDataRepository` LiveData；数据变更委托 repository 进程级协程 |
+| `RootSession` | 后台判断 root、首次为 root 时请求绑定、连接后一次性解冻遗留挂起；结果不缓存，`MainActivity` 重试调 `check()` |
 
 ### `app` — 应用模型与过滤
 | 类 | 职责 |
@@ -37,10 +37,10 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 ### `archive` — 存档模型与操作
 | 包 | 关键类 | 职责 |
 |---|--------|------|
-| `archive` | `ArchiveItem`, `MetaInfoHelper` | 存档数据类、元数据读写 |
+| `archive` | `ArchiveItem`, `MetaInfoHelper`, `SnapshotManifests`, `PackageDirLayout`, `SharedApks` | 存档数据类、元数据读写；`SnapshotManifests` 是已提交清单的唯一改写入口（原子替换、`formatVersion`）；`PackageDirLayout` 定义包目录里的保留名、待提交目录名和 APK 路径 |
 | `archive.bean` | `MetaDataItem`, `MetaInfo` | 存档元数据结构 |
-| `archive.make` | `ArchiveMaker`, `SnapshotTasks`, `TaskSession` | 快照创建核心逻辑、异步任务；`TaskSession` 是批处理与恢复的用户取消信号（普通/强制） |
-| `archive.manage` | `ArchiveManager`, `RetentionPolicyExecutor` | 存档管理、保留策略 |
+| `archive.make` | `ArchiveMaker`, `SnapshotTasks`, `SnapshotCommitter`, `TaskSession` | 快照创建核心逻辑、异步任务；`SnapshotCommitter` 是普通存档与实例备份共用的提交协议；`TaskSession` 是批处理、存档与恢复的用户取消信号（普通/强制），`startAttached` 返回任务错误码；`LocalTaskRun` 是清单与卸载两步的 `ITaskHandler` 实现 |
+| `archive.manage` | `ArchiveManager`, `RetentionPolicyExecutor`, `PackageDirSweeper` | 存档管理、保留策略；`PackageDirSweeper` 在包级锁内清扫包目录里的半成品 |
 | `archive.restore` | `ArchiveRestorer`, `ApkInstaller`, `DataRestorer`, `PermissionRestorer`, `RestoreCancellation.kt` | 恢复流程（APK 安装 → 数据恢复 → 权限修复）；改写起点与不可取消区段、部分恢复见 AS-07 |
 
 ### `config` — 配置管理
@@ -62,7 +62,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | 包 | 关键类 | 职责 |
 |---|--------|------|
 | `main` | `MainActivity` | 主 Activity：竖屏锁定、紧凑顶栏、悬浮毛玻璃底栏、权限检查、`floatingNavContentPaddingBottom()` |
-| `main.launch` | `LauncherFragment`, `LauncherViewModel`, `GroupsAdapter`, `GroupItemAdapter`, `GroupActionsController`, `GroupBatchArchiver` | 存档 Tab：分组列表、快照/恢复操作 |
+| `main.launch` | `LauncherFragment`, `LauncherViewModel`, `GroupsAdapter`, `GroupItemAdapter`, `GroupActionsController`, `GroupBatchArchiver` | 存档 Tab：分组列表、快照/恢复操作；格子的安装状态分已安装、未安装、未知（`AppStatusHelper.installState`），单击时在 IO 线程重查，确认未安装才恢复，状态未知时等 Root 服务连上再刷新格子（AS-34） |
 | `main.launch.addgroup` | `AddGroupBottomSheet` | 创建分组 BottomSheet |
 | `main.launch.app` | `AppConfigFragment` | 应用配置 BottomSheet |
 | `main.launch.config` | `ActionConfigManager`, `ExcludePatternsManager`, `ExtraItemsManager`, `ShotOptionsManager`, `VersionRetentionManager` | 配置管理器集合 |
@@ -71,7 +71,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | `main.launch.groupsort` | `GroupSortBottomSheet`, `GroupSortAdapter` | 拖拽排序分组 |
 | `main.launch.makearchive` | `SnapshotCreator`, `SuccessSnapshotInfo` | 快照创建编排 |
 | `main.launch.makearchive.progress` | `AbstractProgressDialog`, `GroupItemsProgressDialog`, `ItemProgressDialog` | 进度对话框 |
-| `main.launch.popup` | `ArchiveItemAdapter`, `ArchiveItemPopupMenu` | 存档弹出菜单 |
+| `main.launch.popup` | `ArchiveItemAdapter`, `ArchiveItemPopupMenu`, `PopupPlacement` | 存档弹出菜单；下方放不下时向上弹出或压缩快照列表高度（`placePopup`，AS-35） |
 | `main.launch.exception` | `ArchiveFailedException`, `RestoreFailedException` 等 | 异常类型 |
 
 ### `main.apps` — 应用列表 Tab
@@ -113,7 +113,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 ### `repository` — 数据仓库
 | 类 | 职责 |
 |---|------|
-| `AppDataRepository` | 单例仓库；`scope`（`SupervisorJob + IO`）执行 `loadGroups` / `addGroup` / `deleteGroup`；`loadGroupsMutex` 防并发 stale；`groupList` / `appsList` / `isAppsLoading` / `isAppsCatalogLoaded` LiveData。`isAppsLoading` 为拉取中；`isAppsCatalogLoaded` 为已成功拿到用户列表（与 `appsList` 初值 `emptyMap()` 区分「尚未加载」）。`loadData` 在 `loadGroups` 前即置 loading true；`loadApps` 在用户列表为空时不标记 loaded（Root 未就绪/IPC 失败），UI 保持 loading 并可 `scheduleLoadApps` 重试。UI 禁止用 `appsList` 排放驱动 loading |
+| `AppDataRepository` | 单例仓库；`scope`（`SupervisorJob + IO`）执行 `loadGroups` / `addGroup` / `deleteGroup`；`loadGroupsMutex` 防并发 stale；`groupList` / `appsList` / `isAppsLoading` / `isAppsCatalogLoaded` LiveData。`isAppsLoading` 为拉取中；`isAppsCatalogLoaded` 为已成功拿到用户列表（与 `appsList` 初值 `emptyMap()` 区分「尚未加载」）。`isAppsLoading` 只由 `LoadingCounter` 写：`loadData`、`scheduleLoadApps`、`loadApps` 经 `appsLoading.track` 进出，计数归零才写 false，前置失败或取消不会卡在 true（AS-32）；`loadData` 在 `loadGroups` 前即计入加载；`loadApps` 在用户列表为空时不标记 loaded（Root 未就绪/IPC 失败），UI 保持 loading 并可 `scheduleLoadApps` 重试。UI 禁止用 `appsList` 排放驱动 loading |
 
 ### `glide` — 图片加载
 | 类 | 职责 |

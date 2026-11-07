@@ -6,8 +6,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import tiiehenry.android.snapshot.file.IFileSystem
+import tiiehenry.android.snapshot.fs.CompressErrorCode
 import java.io.FilterInputStream
-import java.io.IOException
 import java.io.InputStream
 import kotlin.coroutines.coroutineContext
 
@@ -23,18 +23,17 @@ internal const val MIN_TAR_BYTES = 1024L
 
 /**
  * Runs tar with stdout and stderr on FIFOs this process already has open.
- * Root opens those paths for write. Returns false when a FIFO cannot be
- * created; the error is already reported. Throws when tar fails, is
- * cancelled, or its stdout is too short to be an archive.
+ * Root opens those paths for write. Throws [CompressFailure] when a FIFO
+ * cannot be created, and otherwise when tar fails, is cancelled, or its
+ * stdout is too short to be an archive.
  */
 internal suspend fun transferTarFifo(
     fileSystem: IFileSystem,
     cancellation: TaskCancellation,
-    reportError: (String) -> Unit,
     startTar: (stderrPath: String, relayPath: String) -> Unit,
     readStderr: (InputStream) -> Unit,
     consumeRelay: suspend (InputStream) -> Unit
-): Boolean {
+) {
     coroutineContext[Job]?.let(cancellation::bindJob)
     val stderrPath = fileSystem.createTempFile(FIFO_PREFIX, FIFO_SUFFIX)
     fileSystem.delete(stderrPath)
@@ -44,22 +43,20 @@ internal suspend fun transferTarFifo(
     var relay: HeldFifo? = null
     try {
         if (!fileSystem.mkfifo(stderrPath, FIFO_MODE)) {
-            reportError("Failed to create stderr FIFO")
-            return false
+            throw CompressFailure(CompressErrorCode.ERR_IO, "Failed to create stderr FIFO")
         }
         if (!fileSystem.mkfifo(relayPath, FIFO_MODE)) {
-            reportError("Failed to create stdout FIFO")
-            return false
+            throw CompressFailure(CompressErrorCode.ERR_IO, "Failed to create stdout FIFO")
         }
         stderr = openHeldFifo(stderrPath)
         relay = openHeldFifo(relayPath)
         relayTarFifo(
             stderr, relay, cancellation,
             startTar = { startTar(stderrPath, relayPath) },
+            stopTar = { runCatching { fileSystem.stopTar(relayPath) } },
             readStderr = readStderr,
             consumeRelay = consumeRelay
         )
-        return true
     } finally {
         stderr?.close()
         relay?.close()
@@ -72,13 +69,16 @@ internal suspend fun transferTarFifo(
  * Readers see EOF only after [startTar] has returned or thrown, because the
  * placeholder write ends are released only then. Readers keep draining
  * while tar runs, so tar never waits on that EOF. Closing the read ends
- * makes tar's next write fail, so `callTarCli` returns on cancel.
+ * only fails tar's next write; a tar blocked reading its source never
+ * writes again, so cancel and a reader failure also call [stopTar], which
+ * must make [startTar] return.
  */
 internal suspend fun relayTarFifo(
     stderr: HeldFifo,
     relay: HeldFifo,
     cancellation: TaskCancellation,
     startTar: () -> Unit,
+    stopTar: () -> Unit,
     readStderr: (InputStream) -> Unit,
     consumeRelay: suspend (InputStream) -> Unit
 ) {
@@ -86,7 +86,11 @@ internal suspend fun relayTarFifo(
         stderr.close()
         relay.close()
     }
-    cancellation.track { breakPipes() }
+    fun abandonTar() {
+        breakPipes()
+        stopTar()
+    }
+    cancellation.track { abandonTar() }
     cancellation.ensureActive()
     val relayed = CountingInputStream(relay.input)
     coroutineScope {
@@ -105,7 +109,7 @@ internal suspend fun relayTarFifo(
             try {
                 readStderr(stderr.input)
             } catch (error: Exception) {
-                breakPipes()
+                abandonTar()
                 throw error
             }
         }
@@ -113,7 +117,7 @@ internal suspend fun relayTarFifo(
             try {
                 consumeRelay(relayed)
             } catch (error: Exception) {
-                breakPipes()
+                abandonTar()
                 throw error
             }
         }
@@ -125,7 +129,7 @@ internal suspend fun relayTarFifo(
 
 internal fun requireTarOutput(bytes: Long) {
     if (bytes < MIN_TAR_BYTES) {
-        throw IOException("tar wrote $bytes bytes to stdout, not an archive")
+        throw CompressFailure(CompressErrorCode.ERR_TAR_FAILED, "tar wrote $bytes bytes to stdout, not an archive")
     }
 }
 

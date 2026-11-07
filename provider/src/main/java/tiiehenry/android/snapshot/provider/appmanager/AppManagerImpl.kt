@@ -14,7 +14,6 @@ import android.util.Log
 import kotlinx.coroutines.runBlocking
 import tiiehenry.android.snapshot.provider.utils.drawableToBitmap
 import tiiehenry.android.snapshot.app.AppPermission
-import tiiehenry.android.snapshot.app.AppStorage
 import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.app.UserInfoHide
 import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
@@ -31,8 +30,7 @@ internal class AppManagerImpl(
 
     private val packageManager: PackageManager = context.packageManager
 
-    private fun rootService(): ISnapShotRootService =
-        rootServiceClient.client ?: throw IllegalStateException("Root service not connected")
+    private fun rootService(): ISnapShotRootService = rootServiceClient.awaitService(context)
 
     private inline fun <T> safeCall(method: String, default: T, block: ISnapShotRootService.() -> T): T {
         return try {
@@ -213,8 +211,12 @@ internal class AppManagerImpl(
 
     // ==================== 应用控制 ====================
 
+    /**
+     * Throws when the root service is not connected or the call fails: callers must not read an
+     * unanswered query as "not installed" and restore over an app that is in use.
+     */
     override fun isInstalled(packageName: String, userId: Int): Boolean {
-        return runBlocking { safeCall("isInstalled", false) { isInstalled(packageName, userId) } }
+        return rootService().isInstalled(packageName, userId)
     }
 
     override fun installApk(file: String, userId: Int): Boolean {

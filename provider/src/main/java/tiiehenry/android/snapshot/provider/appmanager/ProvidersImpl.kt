@@ -15,7 +15,7 @@ class ProvidersImpl(
     private val context: Context
 ) : Providers {
 
-    private val serviceClient = SnapShotRootServiceClient.getInstance()
+    private val serviceClient = SnapShotRootServiceClient.getInstance(context.packageName)
 
     // 使用 lazy 延迟创建 Provider 实例，共享同一个 serviceClient
     private val appManagerProvider by lazy { AppManagerImpl(context, serviceClient) }

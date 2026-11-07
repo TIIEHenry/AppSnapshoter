@@ -24,6 +24,12 @@ python3 scripts/wiki/wiki.py verify --root .
 
 已知失败要写明命令、复现方式和退出条件。暂不处理时写进对应计划或 `dev/inbox/`。
 
+`unit-tests` 里有三项结构检查，失败时按提示改代码或同步文档，不要放宽检查：
+
+- `app/src/test/.../BoundaryImportTest.kt`：`:app` 对 `provider` 和 libsu 的引用只走允许列表，见 [provider 对 app 的公开面](../modules/provider/INDEX.md#对-app-的公开面)。
+- `app/src/test/.../ModuleDependencyGraphTest.kt`：各模块 `build.gradle.kts` 的 `project(":x")` 必须和 AGENTS.md「模块依赖」一句、[架构总览](../architecture/overview.md#模块依赖图) 的依赖图一致；`provider` 及其依赖的源码不得出现 app 包名。
+- `app/src/test/.../JavaSourceBaselineTest.kt`：`:app`、`:provider` 现有的 Java 文件（fastjson2 持久化 bean、`SnapShotRootServiceClient`、内嵌的 `nota.*`）是基线，只减不增。新增 `.java` 会失败；转成 Kotlin 或删除后从基线去掉。bean 转 Kotlin 前先补对应文件格式（`group.json`、`groupset.json`、`items.json`、快照元数据）的读写回归测试。这些 bean 是否定为长期例外还没有定（[r01-6](../../dev/reviews/2026-11-06-architecture/r01-module-boundaries.md)）。
+
 ## 协作
 
 只暂存本次工作相关的文件。不要为了干净的工作区还原其他人或其他 Agent 的未提交改动。两边都改过的文件做三方合并。

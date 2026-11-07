@@ -368,9 +368,7 @@ class GroupsAdapter(
         fun refresh(group: SnapGroup, recyclerView: RecyclerView) {
             boundGroup = group
             applyGroupTitleHighlight(group)
-            val sortedApps = synchronized(group.apps) {
-                applySorting(group.apps, group.config.sortConfig, group)
-            }
+            val sortedApps = applySorting(group.apps, group.config.sortConfig, group)
             val displayed = filterVisibleApps(sortedApps, visiblePackages)
             val adapter = recyclerView.adapter as GroupItemAdapter
             adapter.group = group
@@ -378,6 +376,11 @@ class GroupsAdapter(
             adapter.submitApps(displayed)
             renderBody(group)
             syncChromeVisibility()
+        }
+
+        /** 分组卡片内容没变时外层不会重新 bind，刷新按钮需要直接让格子重取安装状态。 */
+        fun refreshItemStatuses() {
+            itemAdapter?.refreshStatuses()
         }
 
         fun bindHighlight() {
@@ -425,7 +428,7 @@ class GroupsAdapter(
          */
         private fun renderBody(group: SnapGroup) {
             binding.progressBar.visibility = View.GONE
-            val isEmpty = synchronized(group.apps) { group.apps.isEmpty() }
+            val isEmpty = group.apps.isEmpty()
             when {
                 isEmpty -> {
                     binding.expandGroup.visibility = View.GONE

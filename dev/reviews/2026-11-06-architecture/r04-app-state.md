@@ -84,6 +84,8 @@
 - 验收：抽出的计数器做纯单测；JVM 测试注入抛错的 `fileSystem` lambda，断言 `isAppsLoading` 最终为 false（需要 r04-8 提出的注入点）。
 - 与计划的关系：加固计划没有覆盖，属新增；与 2026-10-24 r13-4 是同一状态机。
 
+**落地**（agent:app-state-fixer，2026-11-07）：按「结构」方案做成计数。新增 `repository/LoadingCounter.kt`：进入加一、离开减一，只在 0 与 1 之间跨越时发布，发布在锁内、顺序与计数一致；`track { }` 用 try/finally 包住入口。`AppDataRepository` 里 `isAppsLoading` 只剩一个写者 `LoadingCounter { isAppsLoading.postValue(it) }`：`loadData`（分组阶段也计入）、`scheduleLoadApps`（解析依赖前就计入，排队等 `loadAppsMutex` 期间保持为真）、`loadApps`（包住 `loadAppsMutex`）各用一次 `track`；`uninstallInstalledApp` 的预置 `postValue(true)` 和 `loadData` 的 `appsLoadFinished` 补丁删除。前置失败、取消和并发覆盖三种情形都由计数收尾。`SnapshotViewModel` 对外的 `isAppsLoading` / `isAppsCatalogLoaded` 改为只读 `LiveData`，界面写不进去。`LoadingCounterTest` 覆盖前置抛错、嵌套、排队期间不提前变假、取消、未进入就离开，并源码扫描 `AppDataRepository` 只有这一个写点。需求 AS-32。未做：仓库没有可注入的构造（r04-8 第二步），没有用抛错的 `RootDeps` 跑真实入口；真机上卸载后进度条按时消失未验证。
+
 ## r04-4 未提交改动给 `loadGroups` 加了 1 秒时间窗去重，写操作后的刷新会被静默丢掉
 
 状态：成立。
@@ -134,6 +136,8 @@
 **方案**
 
 - 按 [加固计划 Phase E](../../plans/2026-08-arch-hardening.md) 第 2、3 项执行，现行位置是 `SnapGroup.kt:71`、`:171-173`、`AppDataRepository.kt:265-270`、`ArchivedApp.kt:21`、`:47-52`；可以先让 `reloadGroupsLocked` 像 `refreshGroup` 一样扫描新实例后整体替换，不改读者就能消除对已发布列表的原地重写。
+
+**落地**（agent:app-state-fixer，2026-11-07）：按 Phase E 第 2、3 项的快照部分做，不加锁。`SnapGroup.apps` 改为 `List<ArchivedApp>`，背后是 `@Volatile` 引用，指向 `Collections.unmodifiableList` 包住的副本；`loadApps` 在私有写锁里扫完一轮后整体替换引用，返回值也是这份快照；删除成员的本地更新改走 `SnapGroup.removeApp`（`GroupItemAdapter.applyDeleteAppResult` 改收分组）。`ArchivedApp.archives` 同样改为只读 `Map`：`loadArchives` 在私有锁里对工作副本增删（非重载时从当前快照复制，保留原来「已完成的不重读、未列出的不删」的语义），读完一轮才发布，读者不再看到重载中途的半空表；`archivesComplete` 加 `@Volatile`，`latestArchive` 直接读快照。读者侧去掉全部 `synchronized(group.apps)` / `synchronized(app.archives)`（`GroupMembershipResolver`、`TimelineRepository`、`LauncherViewModel`、`GroupBatchRestorePlanner`、`GroupsAdapter`、`ArchiveListItem`、`GroupActionsController`、`AppsViewModel`、`InstanceGateway`、`AppDataRepository` 两处），`GroupBatchArchiver` 的确认框和统计改为先取一次局部快照再多次读。测试缝 `replaceApps` / `replaceArchives` 为 `internal`，原来直接 `add` / `[]=` 的 6 个测试改用它们。`SnapshotPublicationTest`：持有的旧快照在重载后不变、快照拒绝修改、`removeApp` 不动旧列表，以及一个写线程交替重载分组和单个应用存档 300 轮、两个读线程无锁遍历，断言没有异常且每次读到的成员数和档数都是完整的一轮。`SnapshotViewModelFacadeTest` 源码扫描禁止再对这两个集合加锁。`reloadGroupsLocked` 仍复用旧 `SnapGroup` 实例（DiffUtil 靠投影快照比较，见 `ArchiveListItem` 注释），扫描迁出 `SnapGroup` 未做；加固计划 Phase E 第 3 项已勾选，第 2 项注明只完成快照部分。
 
 ## r04-6 `AppInfo` 携带服务引用并在惰性属性里发 IPC，IPC 落在哪个线程由第一个读者决定
 
@@ -187,6 +191,8 @@
 - `isBatchRunning`、`navigateToGroup`、`pendingNavigatePackage` 的进程级寿命另行评估，不放进最小修。
 - 与计划的关系：加固计划没有覆盖，属新增；改类型后按 AGENTS.md 的文档规则同步 AGENTS.md 和 `docs/systems/snapshot/add-group-refresh.md` 里禁止 `viewModelScope` 的表述。
 
+**落地**（agent:app-state-fixer，2026-11-07）：按「最小修」做。`SnapshotViewModel` 不再继承 `ViewModel`（类名保留，免得牵动几十处调用），仍由 `SnapshotApp.onCreate` 创建；`SingletonViewModelFactory` 删除，10 个 Fragment / BottomSheet 的 `by activityViewModels { SingletonViewModelFactory(...) }` 换成 `get() = SnapshotApp.getViewModel()`，只为它导入的 `activityViewModels` 一并删掉。单例不再进入 `MainActivity` 或 `SettingsActivity` 的 `ViewModelStore`，`viewModelScope` 写不出来。`SnapshotViewModelFacadeTest` 守住：类声明不含 `ViewModel()`，`app/src/main` 里没有 `SingletonViewModelFactory`，也没有 `SnapshotViewModel by activityViewModels/viewModels`。文档：AGENTS.md 那条规则改写为「进程级门面，不继承 `ViewModel`，经 `SnapshotApp.getViewModel()` 取得」；`docs/modules/app/INDEX.md`、`docs/architecture/overview.md`、时间线 02/05/08 的示例、`add-group-refresh.md`（状态行补一句，第 3 节保留当时结构）同步。`isBatchRunning`、`navigateToGroup`、`pendingNavigatePackage` 的进程级寿命未动，按方案另行评估。
+
 ## r04-8 应用层状态机和批处理收尾因结构原因无法单测，修复只能靠人工核对
 
 状态：成立。
@@ -211,3 +217,5 @@
 - 第二步：`AppDataRepository` 增加 `internal` 构造参数（作用域或 dispatcher、时钟、`GlobalConfig` 读写接口），`getInstance()` 仍用默认值，测试构造独立实例验证 r04-3 的加载态和 r04-4 的刷新合并。
 - 第三步：加载态计数和刷新合并抽成无 Android 依赖的类，像 `AppsCatalogUi` 一样做纯单测。
 - 新测试随 `./gradlew test` 运行，已登记在 `docs/wiki.json` 的 `verify` 里，统一用 `python3 scripts/wiki/wiki.py verify --root .` 跑；与加固计划的关系：Phase E 未覆盖，属新增，可以与 Phase E 同批排期。
+
+**落地**（agent:app-state-fixer，2026-11-07）：随 r04-3、r04-5、r04-7、r02-7 做了能抽的部分，第一步此前已由 r04-1 的 `GlobalBatchRunner` / `GlobalBatchReleaseTest` 完成。新抽出的可测单元：`LoadingCounter`（目录加载态，纯 JVM，`LoadingCounterTest`）；`RootSession`（root 判断、绑定、连接后一次性任务，判断、绑定、等待连接、后台执行和错误上报都由构造参数注入，`RootSessionTest` 用同步队列跑全部分支）；`SnapGroup` / `ArchivedApp` 的快照发布（`SnapshotPublicationTest`，真实多线程）。源码扫描补了三条：`isAppsLoading` 只有计数器一个写点，`SnapshotViewModel` 不是 `ViewModel`，`onCreate` 里 MMKV → `initMainShell` → `ProvidersImpl` → `RootSession` → `isRoot` → `checkInBackground` 的顺序。第二步（`AppDataRepository` 的 `internal` 构造注入作用域、时钟、`GlobalConfig`）未做：仓库正被三路同时修改，这一步要动构造和所有 `GlobalConfig` 读写，留给单独一轮。仍只能人工核对的：各入口确实经 `appsLoading.track` 进出（只有源码扫描兜底写点，不保证每个入口都包了）；`MainActivity` 检查弹窗的重试路径和 `SnapshotApp` 里 `RootSession` 的接线（主线程投递 `bindRootService`、占全局批处理锁后解冻）；`GroupBatchArchiver` 回调递归式的批处理收尾。

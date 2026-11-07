@@ -20,7 +20,7 @@ summary: "Application 单例 SnapshotViewModel 的 viewModelScope 失效导致 a
 | 首次进入仍能看到旧分组 | 启动时 `loadData()` 内部使用 `repository.scope`，不受 `viewModelScope` 影响 | `SnapshotViewModel` 全部数据操作委托 `repository`，不再 `viewModelScope.launch` |
 | 并发刷新偶发回退 | 多处同时 `loadGroups()`，后发先至可能覆盖新列表 | `loadGroupsMutex` 串行化扫描与 `postValue` |
 
-**状态**：已于 2026-06-18 修复（`AppDataRepository.kt`、`SnapshotViewModel.kt`）。
+**状态**：已于 2026-06-18 修复（`AppDataRepository.kt`、`SnapshotViewModel.kt`）。2026-11-07 起 `SnapshotViewModel` 不再继承 androidx `ViewModel`，`SingletonViewModelFactory` 已删除，界面经 `SnapshotApp.getViewModel()` 取得单例，`viewModelScope` 无法再写出来（架构审查 r04-7）。下文第 3 节描述的是当时的结构。
 
 ---
 

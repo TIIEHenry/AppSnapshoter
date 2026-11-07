@@ -22,9 +22,9 @@ summary: "Root 通道与权限管理、IPC 安全、对外控制面、数据安�
 
 ### 授权流程
 
-1. `SnapshotApp.onCreate()` 先调用 `AppShell.initMainShell`，把 libsu 默认 shell 设成 `su` 加 `FLAG_MOUNT_MASTER`，初始化时 `nsenter --mount=/proc/1/ns/mnt sh` 进入全局挂载命名空间；随后创建 `ProvidersImpl`，再检查 `Shell.getShell().isRoot`
+1. `SnapshotApp.onCreate()` 先调用 `AppShell.initMainShell`，把 libsu 默认 shell 设成 `su` 加 `FLAG_MOUNT_MASTER`，初始化时 `nsenter --mount=/proc/1/ns/mnt sh` 进入全局挂载命名空间；随后创建 `ProvidersImpl`，再由 `RootSession` 在后台线程检查 `Shell.getShell().isRoot`，为真才把 `bindRootService()` 投递到主线程
 2. 首次启动通过 libsu 请求 Root 权限
-3. 拒绝后所有 Root 功能不可用，UI 提示用户授权
+3. 拒绝后所有 Root 功能不可用，UI 提示用户授权；检查弹窗里重试经 `rootSession.check()` 重新判断，授权后不重启进程即可绑定
 4. 支持 Magisk、KernelSU、APatch 三种 Root 方案
 
 ### Root 方案差异
@@ -41,7 +41,7 @@ summary: "Root 通道与权限管理、IPC 安全、对外控制面、数据安�
 
 - app 进程里有一条常驻的 libsu 主 shell（`AppShell.initMainShell` 配置，超时 30 秒）。界面代码只用它判断 `isRoot`；libsu 也经它启动两个 Root 服务进程。业务 Root 操作不走这条 shell，只经 `Providers` 进入两个 Root 服务
 - `RootService.bind()`/`unbind()` 控制两个 Root 服务的生命周期
-- Root 进程内的命令经 `RootCommand` 带超时运行：`forceStopPackage`、`suspendPackage` 30 秒，`clearAppData` 60 秒，安装 1800 秒，见 [Root 服务架构](../root-service.md)。压缩侧 `callTarCli` 启动的 tar 没有超时，见 [压缩管线](../compression-pipeline.md)
+- Root 进程内的命令经 `RootCommand` 带超时运行：`forceStopPackage`、`suspendPackage` 30 秒，`clearAppData` 60 秒，安装 1800 秒，见 [Root 服务架构](../root-service.md)。压缩侧 `callTarCli` 启动的 tar 没有超时，但 app 能经 `stopTar` 按 stdout 路径结束它（只接受本应用 uid 的调用），见 [压缩管线](../compression-pipeline.md)
 - Root 服务死亡后的绑定与重绑以 [Root 服务架构 · 连接生命周期](../root-service.md#连接生命周期) 为准：只有经 `IFileSystem` 的调用会触发重绑
 
 ### 中途撤销 Root

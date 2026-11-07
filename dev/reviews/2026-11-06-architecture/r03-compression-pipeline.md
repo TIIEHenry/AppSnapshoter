@@ -55,6 +55,8 @@
 
 **落地**（agent:cancel-fixer，2026-11-07）：恢复一侧接上了。新增 `app/.../archive/make/TaskSession.kt`（普通/强制两级标志加当前 handler，强制时对已附着的 handler 调 `cancel()`，附着时已是强制取消则立即中断）；`DataRestorer.restoreData`、`restoreExtraItem` 与 `ApkInstaller.installApks` 经 `session.startAttached(task)` 启动解压，`GroupBatchRestorer` 与 `TimelineBatchOperator` 的强制取消按钮改为 `session.cancel(force = true)`，不再用协程 `Job.cancel()`。解压被中断时 provider 不发布结果，该项目标保持原样，恢复以 `PartialRestoreException` 结束，语义见 [取消正在进行的恢复](../../../docs/decisions/restore-cancellation.md)。验收：`TaskSessionTest`、`RestoreCancellationTest`「force cancel interrupts the running item and leaves its target unchanged」（阻塞的假 `ITaskHandler`）。未完成：存档一侧 `GroupBatchArchiver.kt:75` 与 `SnapshotCreator.kt:202` 仍把强制取消当普通取消、只在任务之间生效，`ArchiveMaker` 手写 handler 也未接，随第 5 批 D1 余项处理；恢复侧真机验收（强制取消 2 秒内停止、目标目录内容和修改时间不变）未做。
 
+**落地**（agent:task-contract-fixer，2026-11-07）：存档一侧接上了。`GroupBatchArchiver` 的 `isCancelled`、`isForceCancelled` 两个 `AtomicBoolean` 换成一个 `TaskSession`；`SnapshotCreator` 收 `session`，把 `session::startAttached` 交给 `SnapshotCommitter` 运行载荷任务，强制取消时当前压缩任务的 `cancel()` 被调用，provider 关 FIFO 并经 `stopTar` 结束 Root 侧 tar（见 r03-5 落地）。被中断的任务返回 `ERR_CANCELLED`，提交器在已强制取消时按 `Cancelled` 结束：未发布目录与暂存的共享 APK 清理，该应用不进成功或失败名单，`SnapshotCreator` 的压缩回调对 `ERR_CANCELLED` 不报错；写清单到发布之间到达的强制取消仍由提交器报「已取消」；发布之后不再检查（AS-14）。需求 AS-25.1，验收 `ArchiveForceCancelTest`（阻塞的假载荷任务被强制取消后 2 秒内返回 `Cancelled`，清单任务未运行，目录不留）、`CancelFlagSourceGuardTest`（app 主源码里名字含 cancel 的原子标志只在 `TaskSession` 与 `LocalTaskRun`）。`ArchiveMaker` 手写的两个 handler 改为 `LocalTaskRun`，见 r03-3 落地。未做真机验收：批量存档大应用时强制取消 2 秒内停止、Root 下没有残留 tar。
+
 ## r03-3 任务契约的语义仍只靠约定：`start()` 阻塞且内部 `runBlocking`，终态经回调包装器间接写入，调用方用三种信号判断成败
 
 状态：成立。
@@ -85,6 +87,8 @@
 - `FileSystemImpl` 里包着同步 AIDL 调用的 `runBlocking` 只是噪声，随上述改动顺手删除，不单列任务。
 - 验收：provider 单测用假 `IFileSystem` 让 `getParent` 抛异常，断言 state 为 ERROR，且 `onError` 只调用一次；再用计数回调断言终态之后没有进度回调。
 
+**落地**（agent:task-contract-fixer，2026-11-07）：随加固第二期第 5 批 D1 余项一起落地，契约写进 `ITaskHandler.aidl` 注释：`int start()` 阻塞到终态并返回 `CompressErrorCode`，至多执行一次（第二次返回 `ERR_ALREADY_STARTED`、无回调）；返回时恰好已有一次终态回调，`onError(code, msg)` 的码与返回值相同；`onDone` 抛错时任务失败、随后回调一次 `onError`；`cancel()` 让运行中的 `start()` 返回 `ERR_CANCELLED`，取消优先于它引起的失败，结果已发布后的取消不推翻结果。`state()` 删除，`CompressState` 删除。四个压缩器都经 provider 的 `TaskRun`，小步二（逃逸异常写终态、只回调一次）因此不再需要单独的 catch；小步一两边都做了：`TaskRun` 在终态之后丢弃 `onStart`/`onProgress`，`compressTarStream` 返回前 `cancelAndJoin` 进度协程。`ZstdDecompressor` 的私有取消标志与 `activePipe` 换成 `TaskCancellation`。`DataRestorer` 两处、`ApkInstaller` 的死轮询删除，`InstanceStore` 与 `SnapshotCommitter` 只看返回码。`FileSystemImpl` 里的 `runBlocking` 未动。验收 `TaskRunTest`（逃逸异常只得到一次 `ERR_IO` 的 `onError`、终态后无进度、重复启动、取消优先、`onDone` 抛错）。
+
 ## r03-4 压缩管线的失败原因在跨层时丢失：root 侧失败折成 `-1` 或 `false`，tar stderr 只进日志，错误文本经异步回调与同步结果赛跑
 
 状态：收窄。
@@ -114,6 +118,8 @@
 - D2 落地前的过渡：`callTarCli` 对“找不到可执行文件”和“启动异常”分别使用不同的负值并记录原因，避免与 tar 退出码混淆。
 - 验收：provider 单测让假 `IFileSystem.md5` 返回 null，断言 `onError` 文本提到 MD5，且没有 Kotlin 参数断言文本。
 
+**落地**（agent:task-contract-fixer，2026-11-07）：随 D2 部分落地。压缩侧 -1 不再与退出码混用：`callTarCli` 的 -1、-2、-3 与非零退出码分别映射为 `ERR_TAR_FAILED`（「tar could not run」）、`ERR_ARGV_REJECTED`、「tar 被停止」和 `ERR_TAR_FAILED`（带退出码）；tar 自己失败时错误文本附 stderr 前 512 个字符（读到多少带多少）。md5 为 null 时报 `ERR_IO`「MD5 calculation failed」，不再进入 `onDone`。解压侧未改：`extractTarFromFd` 仍只回布尔，失败统一是 `ERR_TAR_FAILED`「Tar extraction failed」，stderr 只在 Root 日志里；`FileSystemHandler` 其余失败路径的日志未逐条补。需求 AS-25.3，验收 `TaskRunTest` 的两条 `tarCompressFailure` 用例。
+
 ## r03-5 压缩侧 tar 由 root 进程的 `ProcessBuilder` 启动，绕开了 JNI fork 路径的保证，也没有超时或从 app 侧结束 tar 的通道
 
 状态：成立。
@@ -138,6 +144,8 @@
 - 退出码对齐：两条启动路径被信号结束时统一成同一种结果。随 [加固计划 D2](../../plans/2026-08-arch-hardening.md) 映射为 `ERR_CANCELLED` 或 `ERR_TAR_FAILED`，取消优先于退出码，与计划风险表一致。
 - 收敛启动路径：JNI 增加“stdout 和 stderr 直接用调用方给的 fd、不建临时文件”的入口，压缩侧改传匿名管道 fd，`ProcessBuilder` 路径随之删除，一次拿回 `PR_SET_PDEATHSIG` 和描述符卫生。这一步与 r03-1 的匿名管道替代修法合并评估，删除多余的 `bindExecutable` 调用，并同步 `docs/architecture/compression-pipeline.md`（r06-3）。
 - 验收：仪器化测试发起一次大目录压缩，中途取消，断言 `start()` 在 2 秒内返回，且 root 进程下没有残留的 `libtar-cli.so` 子进程。
+
+**落地**（agent:task-contract-fixer，2026-11-07）：只做了最小一步和退出码对齐。令牌用压缩侧 stdout 的 FIFO 路径（每个任务唯一，app 调 `createTarArchive` 前就知道，不必改 `callTarCli` 签名）；Root 侧 `TarProcesses` 按它登记 `Process`，新增的 `ISnapShotRootService.stopTar(stdOut)` 先 `destroy`，2 秒后在守护线程上 `destroyForcibly`，调用本身立即返回；stop 早于启动到达时记下（最多 64 条），随后的 `callTarCli` 不再等待 tar 而返回 `TAR_STOPPED`（-3）。app 侧 `IFileSystem.stopTar` 转发；`relayTarFifo` 在取消和读端（stdout 消费或 stderr 读取）失败时都关 FIFO 并调用它，所以 tar 阻塞在读源、不再写输出时，`start()` 也会在有限时间内返回。退出码：`requireTarSucceeded` 把 -2 映射为 `ERR_ARGV_REJECTED`、-1 与非零退出码为 `ERR_TAR_FAILED`、-3 为「tar 被停止」，后者不当作失败原因，取消时一律 `ERR_CANCELLED`。需求 AS-25.2，验收 `TarProcessesTest`（真实子进程：stop 结束不写输出的进程、忽略 SIGTERM 的进程在宽限期后被杀、早到的 stop 拒绝启动、正常结束不算被停止）、`TaskContractInvariantTest`（真实 FIFO：取消运行中的任务 2 秒内 `ERR_CANCELLED` 且调用了 stop，读端失败时不写输出的 tar 被 stop）。未做：收敛启动路径（JNI 直接用 fd、删 `ProcessBuilder`、去掉多余的 `bindExecutable`），压缩侧仍没有 `PR_SET_PDEATHSIG`；方案里的仪器化验收（大目录压缩中途取消、2 秒内返回、Root 下无残留 `libtar-cli.so`）未做。
 
 ## r03-6 未提交的 `stageTarCli` 从 CMake 中间目录把 tar 可执行文件拷进源码树，但任务图不依赖 CMake 构建，干净构建会打出缺失或过期的 `libtar-cli.so`
 

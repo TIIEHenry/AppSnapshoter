@@ -7,86 +7,41 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import tiiehenry.android.snapshot.file.ICompressCallback
 import tiiehenry.android.snapshot.file.IFileSystem
-import tiiehenry.android.snapshot.fs.CompressState
+import tiiehenry.android.snapshot.fs.CompressErrorCode
+import tiiehenry.android.snapshot.provider.filesystem.CompressFailure
 import tiiehenry.android.snapshot.provider.filesystem.ReliablePipeTransfer
 import tiiehenry.android.snapshot.provider.filesystem.TaskCancellation
+import tiiehenry.android.snapshot.provider.filesystem.TaskEvents
+import tiiehenry.android.snapshot.provider.filesystem.compressTask
 import tiiehenry.android.snapshot.provider.filesystem.extractScratch
 import tiiehenry.android.snapshot.provider.filesystem.publishExtractedDirectory
 import tiiehenry.android.snapshot.provider.filesystem.shouldCommitExtract
 import tiiehenry.android.snapshot.task.ITaskHandler
-import java.io.IOException
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
 internal object TarDecompressor {
     private const val TAG = "TarDecompressor"
+    private const val CANCELLED = "Decompression cancelled"
 
     fun decompress(
         fileSystem: IFileSystem,
         file: String,
         targetDir: String,
         callback: ICompressCallback?
-    ): ITaskHandler {
-        var currentState = CompressState.COMPRESS_STATE_NONE
-        val cancellation = TaskCancellation()
-
-        return object : ITaskHandler.Stub() {
-            override fun id(): String {
-                return "tar-decompress:$file"
-            }
-
-            override fun state(): Int {
-                return currentState
-            }
-
-            override fun start() {
-                currentState = CompressState.COMPRESS_STATE_RUNNING
-                doDecompress(fileSystem, file, targetDir, callback, cancellation) { newState ->
-                    currentState = newState
-                }
-            }
-
-            override fun cancel() {
-                cancellation.cancel()
-            }
-        }
-    }
-
-    private fun doDecompress(
-        fileSystem: IFileSystem,
-        file: String,
-        targetDir: String,
-        callback: ICompressCallback?,
-        cancellation: TaskCancellation,
-        updateState: (Int) -> Unit
-    ) {
+    ): ITaskHandler = compressTask("tar-decompress:$file", callback, CANCELLED) { cancellation, events ->
         if (!fileSystem.exists(file)) {
-            callback?.onError("Source file not exists: $file")
             Log.e(TAG, "Decompression error: Source file not exists: $file")
-            updateState(CompressState.COMPRESS_STATE_ERROR)
-            return
+            throw CompressFailure(CompressErrorCode.ERR_SOURCE_NOT_FOUND, "Source file not exists: $file")
         }
-
-        callback?.onStart()
-
+        events.started()
         try {
             runBlocking {
-                streamDecompress(fileSystem, file, targetDir, callback, cancellation, updateState)
+                streamDecompress(fileSystem, file, targetDir, events, cancellation)
             }
-            updateState(CompressState.COMPRESS_STATE_COMPLETE)
-        } catch (e: CancellationException) {
-            callback?.onError("Decompression cancelled")
-            Log.e(TAG, "Decompression error: Decompression cancelled", e)
-            updateState(CompressState.COMPRESS_STATE_ERROR)
         } catch (e: Exception) {
-            if (cancellation.cancelled.get()) {
-                callback?.onError("Decompression cancelled")
-                Log.e(TAG, "Decompression error: Decompression cancelled", e)
-            } else {
-                Log.e(TAG, "Decompress error", e)
-                callback?.onError(e.message ?: "Unknown error")
-            }
-            updateState(CompressState.COMPRESS_STATE_ERROR)
+            Log.e(TAG, "Decompress error", e)
+            throw e
         }
     }
 
@@ -94,26 +49,25 @@ internal object TarDecompressor {
         fileSystem: IFileSystem,
         sourceFile: String,
         targetDir: String,
-        callback: ICompressCallback?,
-        cancellation: TaskCancellation,
-        updateState: (Int) -> Unit
+        events: TaskEvents,
+        cancellation: TaskCancellation
     ) {
         coroutineContext[Job]?.let(cancellation::bindJob)
         Log.i(TAG, "Starting stream decompress: $sourceFile to $targetDir")
         val scratch = extractScratch(targetDir, UUID.randomUUID().toString())
         var committed = false
         try {
-            check(fileSystem.mkdirs(scratch.temp) || fileSystem.exists(scratch.temp)) {
-                "Cannot create extraction directory: ${scratch.temp}"
+            if (!(fileSystem.mkdirs(scratch.temp) || fileSystem.exists(scratch.temp))) {
+                throw CompressFailure(CompressErrorCode.ERR_IO, "Cannot create extraction directory: ${scratch.temp}")
             }
             val sourceSize = fileSystem.length(sourceFile)
             ReliablePipeTransfer().use { pipe ->
-                cancellation.track { pipe.abort("Decompression cancelled") }
+                cancellation.track { pipe.abort(CANCELLED) }
                 cancellation.ensureActive()
                 pipe.transfer(
                     produce = { output ->
                         val descriptor = fileSystem.openInputStream(sourceFile)
-                            ?: throw IOException("Cannot open archive: $sourceFile")
+                            ?: throw CompressFailure(CompressErrorCode.ERR_IO, "Cannot open archive: $sourceFile")
                         ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
                             input.copyTo(output)
                         }
@@ -124,7 +78,7 @@ internal object TarDecompressor {
                 )
             }
             if (!shouldCommitExtract(cancellation.cancelled.get(), extracted = true)) {
-                throw CancellationException("Decompression cancelled")
+                throw CancellationException(CANCELLED)
             }
             if (!publishExtractedDirectory(
                     scratch.temp,
@@ -135,12 +89,12 @@ internal object TarDecompressor {
                     fileSystem::delete
                 )
             ) {
-                throw IOException("Failed to replace $targetDir")
+                throw CompressFailure(CompressErrorCode.ERR_IO, "Failed to replace $targetDir")
             }
             committed = true
-            val targetSize = fileSystem.calculateSize(targetDir)
-            callback?.onDone(sourceSize, targetSize, "")
-            updateState(CompressState.COMPRESS_STATE_COMPLETE)
+            // The target is already replaced; a size lookup failure must not report it as failed.
+            val targetSize = runCatching { fileSystem.calculateSize(targetDir) }.getOrDefault(0L)
+            events.done(sourceSize, targetSize, "")
         } finally {
             if (!committed) runCatching { fileSystem.delete(scratch.temp) }
         }
@@ -155,8 +109,8 @@ internal object TarDecompressor {
         Log.i(TAG, "Starting tar extract to $targetDir")
         val success = fileSystem.extractTarFromFd(tarInput, targetDir)
         if (cancellation.cancelled.get()) {
-            throw CancellationException("Decompression cancelled")
+            throw CancellationException(CANCELLED)
         }
-        if (!success) throw IOException("Tar extraction failed")
+        if (!success) throw CompressFailure(CompressErrorCode.ERR_TAR_FAILED, "Tar extraction failed")
     }
 }

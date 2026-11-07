@@ -1,7 +1,7 @@
 package tiiehenry.android.app.snapshot.repository
 
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
-import tiiehenry.android.app.snapshot.archive.SharedApks
+import tiiehenry.android.app.snapshot.archive.PackageDirLayout
 import tiiehenry.android.app.snapshot.group.MoveAppResult
 import tiiehenry.android.app.snapshot.instance.InstanceNames
 import tiiehenry.android.app.snapshot.instance.InstancePaths
@@ -25,7 +25,7 @@ internal fun isCompletePackageDir(fileSystem: IFileSystem, path: String): Boolea
     if (fileSystem.fileType(path) != IFileType.TYPE_DIR) return false
     val names = fileSystem.listDirOrNull(path) ?: return false
     val hasSnapshot = names.any { name ->
-        name != SharedApks.DIR_NAME && name != InstancePaths.ROOT_DIR && !name.startsWith(".") &&
+        PackageDirLayout.mayBeSnapshot(name) &&
             hasCommittedManifest(fileSystem, Paths.get(path, name).absolutePathString())
     }
     if (hasSnapshot) return true

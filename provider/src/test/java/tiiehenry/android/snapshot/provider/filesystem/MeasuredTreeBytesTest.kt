@@ -68,6 +68,7 @@ private class SizeFileSystem(
         stdErr: String,
         stdOut: String,
     ) = error("unused")
+    override fun stopTar(stdOut: String): Unit = error("unused")
     override fun getCompressor(): IFileCompressor = error("unused")
     override fun mkfifo(path: String, mode: Int) = error("unused")
     override fun isFifo(path: String) = error("unused")

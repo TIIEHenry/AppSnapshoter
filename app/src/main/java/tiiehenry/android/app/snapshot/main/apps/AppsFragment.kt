@@ -71,9 +71,9 @@ class AppsFragment : BaseAppsFragment<FragmentAppsBinding>() {
                     val ctx = context ?: return@uninstallApp
                     when (result) {
                         UninstallAppResult.Success -> Unit
-                        UninstallAppResult.Busy -> Toast.makeText(
+                        is UninstallAppResult.Busy -> Toast.makeText(
                             ctx,
-                            R.string.batch_operation_in_progress,
+                            result.reason.messageRes,
                             Toast.LENGTH_SHORT,
                         ).show()
                         UninstallAppResult.Failed -> Toast.makeText(

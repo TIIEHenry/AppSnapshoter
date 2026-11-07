@@ -11,6 +11,7 @@ import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
 import android.os.ParcelFileDescriptor
 import java.nio.file.Paths
+import java.util.Collections
 import kotlin.io.path.absolutePathString
 
 data class SnapGroup(
@@ -69,7 +70,36 @@ data class SnapGroup(
     val isExclusive: Boolean
         get() = detachedExclusive ?: config.isExclusive
 
-    val apps: MutableList<ArchivedApp> = mutableListOf()
+    @Volatile
+    private var appsSnapshot: List<ArchivedApp> = emptyList()
+
+    /**
+     * 已发布的成员快照，发布后不再修改；重载和删除都整体替换引用。读者直接遍历，不加锁；
+     * 要在多处读到同一份成员时先取一次局部变量，两次读 [apps] 可能拿到不同快照。
+     */
+    val apps: List<ArchivedApp> get() = appsSnapshot
+
+    /** 串行化写者（[loadApps]、[removeApp]、[replaceApps]），读者不取。 */
+    private val writeLock = Any()
+
+    private fun publishApps(next: List<ArchivedApp>) {
+        appsSnapshot = Collections.unmodifiableList(ArrayList(next))
+    }
+
+    /** 删除成员后的本地更新，不等下一次重载。 */
+    fun removeApp(item: ArchivedApp) {
+        synchronized(writeLock) {
+            val current = appsSnapshot
+            val index = current.indexOf(item)
+            if (index < 0) return
+            publishApps(current.filterIndexed { i, _ -> i != index })
+        }
+    }
+
+    /** JVM 测试用：直接发布一份成员。 */
+    internal fun replaceApps(next: List<ArchivedApp>) {
+        synchronized(writeLock) { publishApps(next) }
+    }
 
     private fun ensureNoMedia(fs: IFileSystem) {
         val nomediaPath = Paths.get(path, ".nomedia").absolutePathString()
@@ -89,8 +119,9 @@ data class SnapGroup(
 
     fun loadApps(
         context: Context, fs: IFileSystem, appManager: IAppManager, reload: Boolean
-    ): MutableList<ArchivedApp> {
-        synchronized(apps) {
+    ): List<ArchivedApp> {
+        synchronized(writeLock) {
+            val apps = appsSnapshot
             if (!reload && apps.isNotEmpty() && apps.all { it.archivesComplete }) {
                 return apps
             }
@@ -172,9 +203,8 @@ data class SnapGroup(
                     }
                 }
             }
-            apps.clear()
-            apps.addAll(loaded)
-            return apps
+            publishApps(loaded)
+            return appsSnapshot
         }
     }
 

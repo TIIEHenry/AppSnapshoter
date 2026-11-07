@@ -14,7 +14,7 @@ summary: "Android 框架内部类桩，25 个文件，XML/Settings/系统属性�
 
 ## 概述
 
-提供 Android Framework 内部类的完整实现桩（非空壳），使 `provider` 和 `hiddenapi` 模块在编译时可以引用这些类。25 个源文件。`SettingsStateApi26` 与 `SettingsStateApi31` 写盘时先在锁内复制当前设置代际，再在锁外写入，避免序列化正在被修改的表。
+提供 Android Framework 内部类的完整实现桩（非空壳），使 `provider` 在编译时可以引用这些类。24 个源文件。本模块不引用 app 的包名或 `BuildConfig`：`SettingsStateApi26` 与 `SettingsStateApi31` 是否在内存里记录最近 20 次操作（`mHistoricalOperations`）由构造参数 `recordHistory` 决定，`SsaidManagementHandler` 传 `provider` 自己的 `BuildConfig.DEBUG`。两者写盘时先在锁内复制当前设置代际，再在锁外写入，避免序列化正在被修改的表。
 
 ## 关键类
 
@@ -52,10 +52,8 @@ summary: "Android 框架内部类桩，25 个文件，XML/Settings/系统属性�
 | `libcore.io.IoUtils` | I/O 工具 |
 | `libcore.util.HexEncoding`、`XmlObjectFactory` | 编码和工厂 |
 | `DisplayControl` | 显示控制接口 |
-| `BuildConfigUtil.kt` | 反射访问 BuildConfig 字段 |
 
 ## 依赖关系
 
-- 被 `provider` 模块引用（SsaidManagementHandler 使用 SettingsState，FileSystemHandler 使用 XML 工具）
-- 被 `hiddenapi` 模块引用
+- 只被 `provider` 模块引用（SsaidManagementHandler 使用 SettingsState，FileSystemHandler 使用 XML 工具）
 - 无模块依赖

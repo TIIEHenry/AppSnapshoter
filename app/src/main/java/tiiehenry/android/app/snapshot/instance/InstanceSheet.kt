@@ -21,7 +21,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.FragmentManager
-import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -34,7 +33,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
-import tiiehenry.android.app.snapshot.SingletonViewModelFactory
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.databinding.BottomSheetInstancesBinding
@@ -51,9 +49,7 @@ class InstanceSheet : BottomSheetDialogFragment() {
 
     private var _binding: BottomSheetInstancesBinding? = null
     private val binding get() = _binding!!
-    private val snapshotViewModel: SnapshotViewModel by activityViewModels {
-        SingletonViewModelFactory(SnapshotApp.getViewModel())
-    }
+    private val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
     private val rows = InstanceRowAdapter(
         onRestore = { instance -> confirmRestore(instance) },
         onUpdate = { instance -> confirmUpdate(instance) },
@@ -177,7 +173,7 @@ class InstanceSheet : BottomSheetDialogFragment() {
             action = getString(R.string.instance_update),
             destructive = false,
         ) {
-            runOp(getString(R.string.instance_progress_save)) { update(instance.id) }
+            runOp(getString(R.string.instance_progress_save)) { update(instance.id).message }
         }
     }
 
@@ -267,7 +263,7 @@ class InstanceSheet : BottomSheetDialogFragment() {
                         dialog.dismiss()
                         if (existing == null) {
                             runOp(getString(R.string.instance_progress_save)) {
-                                create(check.info.name, check.info.account, check.info.note)
+                                create(check.info.name, check.info.account, check.info.note).message
                             }
                         } else {
                             runOp(getString(R.string.instance_progress_edit)) {

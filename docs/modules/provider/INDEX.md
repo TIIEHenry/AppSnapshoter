@@ -27,8 +27,8 @@ summary: "app 进程客户端与压缩器 + Root 进程的双 Root 服务实现"
 | `appmanager.ProvidersImpl` | `SnapshotApp` 构造它，是 root 操作的唯一入口 |
 | `filesystem.ExtraItemTargets` | 额外项目路径允许域的纯函数，不做 I/O；app 的恢复预检、编辑框与 root 侧解包入口共用同一张表，见 [决策](../../decisions/extra-item-restore-target.md) |
 | `service.SnapshotRootService`、`filesystem.root.fsm.FileSystemManagerRootService` | libsu `RootService` 子类，由 root 进程按类名启动，ProGuard 按名保留 |
-| `service.bean.StatFsResult` | `ISnapShotRootService` AIDL 签名里的 Parcelable，生成代码引用它 |
-| `service.SnapShotRootServiceClient`（Java） | 跨 `appmanager`、`filesystem` 两个包使用，Java 没有模块级可见性 |
+| `service.bean.StatFsResult`、`RemoteAppInfo`、`AppDetail`、`AppStorage`、`AppStorageDetail` | `ISnapShotRootService` AIDL 签名里的 Parcelable，生成代码引用它们，public 的 `Impl` 覆写也暴露它们 |
+| `service.SnapShotRootServiceClient`（Java） | 跨 `appmanager`、`filesystem` 两个包使用，Java 没有模块级可见性。`awaitService` 是两条客户端路径共用的取服务入口 |
 | `nota.io.StreamParallelCopier`（Java） | `internal` 的 `FlowableStreamParallelCopier` 继承它，包私有会让 Kotlin 报父类暴露 |
 | `nota.lang.reflect.ReflectionCache`（Java） | `service.handler` 跨包使用；`ClassInfo` 已改为包私有 |
 | AIDL 生成的 `ISnapShotRootService` | 生成代码固定 public |
@@ -37,7 +37,7 @@ summary: "app 进程客户端与压缩器 + Root 进程的双 Root 服务实现"
 
 - `tiiehenry.android.snapshot.provider.` 开头的引用只放行上表前两行和 `api/src/main` 里声明在这个包名下的类（`Providers`、`IProvider`、`FileSystemProvider` 等，测试运行时读取）。通配符 import 和顶层函数一律拒绝。
 - 本模块里不在这个命名空间下的包（目前是 `nota.io`、`nota.lang.reflect`，同样运行时读取）一律拒绝。
-- libsu（`com.topjohnwu.superuser`）只允许 `utils/AppShell.kt`、`SnapshotApp.kt`、`main/MainActivity.kt` import `Shell`。`AppShell` 只配置主 shell（`RootService.bind` 用它启动 root 进程，初始化里的 `newJob()` 是 `nsenter` 和 `set -o pipefail`）；另两处只读 `Shell.getShell().isRoot`。`Shell.cmd(` 等其他调用、`ProcessBuilder(` 和 `Runtime.getRuntime().exec` 在 `app/src/main` 里一律拒绝。
+- libsu（`com.topjohnwu.superuser`）只允许 `utils/AppShell.kt`、`SnapshotApp.kt` import `Shell`。`AppShell` 只配置主 shell（`RootService.bind` 用它启动 root 进程，初始化里的 `newJob()` 是 `nsenter` 和 `set -o pipefail`）；`SnapshotApp` 只在交给 `RootSession` 的函数里读 `Shell.getShell().isRoot`，`MainActivity` 经 `rootSession.check()` 判断。`Shell.cmd(` 等其他调用、`ProcessBuilder(` 和 `Runtime.getRuntime().exec` 在 `app/src/main` 里一律拒绝。
 
 ## 双 Root 服务架构
 
@@ -65,15 +65,17 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 | 类 | 职责 |
 |---|------|
 | `SnapshotRootService` | 主 Root 服务，继承 `RootService`，`onBind()` 创建 `Impl` 并初始化 4 个 Handler；`Impl.onTransact` 经 `RootCallers` 拒绝本应用 uid 以外的调用方 |
-| `SnapShotRootServiceClient` | 客户端 Binder，单例 per 包，管理服务连接/断开 |
-| `StatFsResult` | 文件系统统计数据类（Parcelable） |
+| `SnapShotRootServiceClient` | 客户端 Binder，按 `ProvidersImpl` 传入的 `context.packageName` 取单例，管理服务连接/断开；`awaitService` 未连接时在主线程重绑、在调用线程等待 |
+| `RootServiceAwait` | `awaitService` 的等待逻辑（纯 JVM，可单测）：并发调用共用一次投递，主线程上投递后立即失败 |
+| `bean/StatFsResult` | 文件系统统计数据类（Parcelable） |
+| `bean/RemoteAppInfo`、`AppDetail`、`AppStorage`、`AppStorageDetail` | `getInstalledAppInfos`、`getInstalledAppStorages` 的线格式 Parcelable；`RemoteAppInfo` 与 app 的领域 `AppInfo` 无关 |
 
 **AIDL 接口 `ISnapShotRootService`**（方法清单以 `.aidl` 文件为准），覆盖：
 - 连接测试：`testConnection()`
 - 应用管理：`getInstalledPackageNames`（单用户包名）、`getInstalledAppInfos`、`installApk`、`uninstallApk`、`forceStopPackage` 等
 - 权限管理：`grantRuntimePermission`、`revokeRuntimePermission`、`setOpsMode` 等
 - SSAID 管理：`getPackageSsaidAsUser`、`setPackageSsaidAsUser`
-- 文件系统：`readStatFs`、`callTarCli`、`calculateTreeSize`、`extractTar` 等
+- 文件系统：`readStatFs`、`callTarCli`、`stopTar`、`calculateTreeSize`、`extractTar` 等
 
 ### `service.handler` — 4 个领域 Handler（Root 进程）
 
@@ -88,13 +90,13 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 | `RootExtractTargets` | 解压入口的目标目录：原路径和解析符号链接后的路径都要过 `ExtraItemTargets.checkExtractionTarget` |
 | `PermissionManagementHandler` | 权限操作（`PackageManagerHidden` + `AppOpsManagerHidden` 反射） |
 | `SsaidManagementHandler` | SSAID 读写（直接操作 `settings_ssaid.xml`，API 26/31 双实现）。锁与落盘在 `SsaidStore`：每次调用在进程锁内重读文件，写入后同步落盘，失败返回 `false` |
-| `FileSystemHandler` | 文件系统操作（`calculateTreeSize`、`callTarCli`（压缩侧，用 `ProcessBuilder` 启动 `libtar-cli.so`，argv 经 `TarArgvValidator`、I/O 路径经 `TarIoPaths` 校验，被拒返回 -2）、`chown`、`chownRecursive`（argv `chown -hR`，不可用时逐项 `Os.lchown`）、SELinux 上下文读写、`md5`、`extractTar`） |
+| `FileSystemHandler` | 文件系统操作（`calculateTreeSize`、`callTarCli`（压缩侧，用 `ProcessBuilder` 启动 `libtar-cli.so`，argv 经 `TarArgvValidator`、I/O 路径经 `TarIoPaths` 校验，被拒返回 -2；运行中的 tar 按 stdout 路径登记在 `TarProcesses`，`stopTar` 结束它并让 `callTarCli` 返回 -3）、`chown`、`chownRecursive`（argv `chown -hR`，不可用时逐项 `Os.lchown`）、SELinux 上下文读写、`md5`、`extractTar`） |
 
 ### `appmanager` — 客户端应用管理（App 进程）
 | 类 | 职责 |
 |---|------|
 | `ProvidersImpl` | 实现 `Providers` 接口，服务入口，懒创建 `AppManagerImpl` 和 `FileSystemProviderImpl` |
-| `AppManagerImpl` | 同时实现 `IAppManager`、`IPackageManager`、`IPermissionManager`，`runBlocking` 桥接协程；主服务断开时不触发重绑 |
+| `AppManagerImpl` | 同时实现 `IAppManager`、`IPackageManager`、`IPermissionManager`，`runBlocking` 桥接协程；每次调用经 `SnapShotRootServiceClient.awaitService` 取服务，主服务断开后会重绑 |
 
 ### `filesystem` — 文件系统层（App 进程）
 | 类 | 职责 |

@@ -51,7 +51,9 @@ object MetaInfoHelper {
         null
     }
 
+    /** New manifests carry [SnapshotManifests.FORMAT_VERSION]; later edits go through [SnapshotManifests]. */
     fun writePendingMetaInfo(fs: IFileSystem, metaInfo: MetaInfo, archiveDir: String) {
+        metaInfo.formatVersion = SnapshotManifests.FORMAT_VERSION
         writeJson(fs, metaInfo, child(archiveDir, PENDING_META_INFO_FILE_NAME), true)
     }
 
@@ -122,24 +124,6 @@ object MetaInfoHelper {
         prettyFormat: Boolean = true
     ) {
         writeJson(fs, permissions, child(archiveDir, PERMISSIONS_FILE_NAME), prettyFormat)
-    }
-
-    /**
-     * 将 MetaInfo 写入存档目录
-     * 注意：permissions 字段不会被序列化到 meta-info.json 中，需要单独调用 writePermissions 方法保存
-     * @return 是否写入成功
-     */
-    fun writeToArchive(
-        fs: IFileSystem,
-        metaInfo: MetaInfo,
-        archiveDir: String,
-        prettyFormat: Boolean = true
-    ): Boolean = try {
-        writeJson(fs, metaInfo, child(archiveDir, META_INFO_FILE_NAME), prettyFormat)
-        true
-    } catch (e: Exception) {
-        e.printStackTrace()
-        false
     }
 
     /**

@@ -36,9 +36,7 @@ SnapshotApp.onCreate()
 Fragment 获取方式（与 `LauncherFragment` 一致）：
 
 ```kotlin
-private val snapshotViewModel: SnapshotViewModel by activityViewModels {
-    SingletonViewModelFactory(SnapshotApp.getViewModel())
-}
+private val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
 ```
 
 ## 2.3 可复用能力

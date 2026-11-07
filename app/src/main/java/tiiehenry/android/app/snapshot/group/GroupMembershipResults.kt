@@ -5,7 +5,7 @@ sealed class AddAppItemResult {
     data object Added : AddAppItemResult()
     data class Conflict(val ownerGroupId: String) : AddAppItemResult()
     data object CorruptMultiOwner : AddAppItemResult()
-    data object Busy : AddAppItemResult()
+    data class Busy(val reason: BusyReason) : AddAppItemResult()
     data class Error(val message: String) : AddAppItemResult()
 }
 
@@ -24,7 +24,7 @@ sealed class MoveAppResult {
     data object Locked : MoveAppResult()
     data object TargetNonEmpty : MoveAppResult()
     data object CorruptMultiOwner : MoveAppResult()
-    data object Busy : MoveAppResult()
+    data class Busy(val reason: BusyReason) : MoveAppResult()
     data class Error(val message: String) : MoveAppResult()
 }
 

@@ -11,10 +11,6 @@
 # ========================
 # Parcelable data classes — CREATOR and field names must survive
 # ========================
--keep class tiiehenry.android.snapshot.app.AppDetail { *; }
--keep class tiiehenry.android.snapshot.app.AppInfo { *; }
--keep class tiiehenry.android.snapshot.app.AppStorage { *; }
--keep class tiiehenry.android.snapshot.app.AppStorageDetail { *; }
 -keep class tiiehenry.android.snapshot.app.UserInfoHide { *; }
 -keep class tiiehenry.android.snapshot.app.AppPermission { *; }
 

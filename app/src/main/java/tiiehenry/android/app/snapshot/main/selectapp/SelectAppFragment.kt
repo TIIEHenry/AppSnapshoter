@@ -5,7 +5,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
-import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -13,7 +12,6 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import com.google.android.material.tabs.TabLayout
 import tiiehenry.android.app.snapshot.R
-import tiiehenry.android.app.snapshot.SingletonViewModelFactory
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.app.AppInfo
@@ -29,9 +27,7 @@ class SelectAppFragment : BottomSheetDialogFragment(), AppsListComponent.Callbac
     private var _binding: FragmentSelectAppBinding? = null
     private val binding get() = _binding!!
     private val viewModel: AppsViewModel by viewModels()
-    private val snapshotViewModel: SnapshotViewModel by activityViewModels {
-        SingletonViewModelFactory(SnapshotApp.getViewModel())
-    }
+    private val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
     private val appManager: IAppManager get() = SnapshotApp.getInstance().appManager
     private lateinit var selectAppAdapter: SelectAppAdapter
     private lateinit var appsListComponent: AppsListComponent<FragmentSelectAppBinding>

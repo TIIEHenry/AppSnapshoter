@@ -3,8 +3,8 @@ package tiiehenry.android.app.snapshot
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.StringRes
+import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import androidx.lifecycle.ViewModel
 
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.group.ArchiveRoot
@@ -18,11 +18,11 @@ import tiiehenry.android.app.snapshot.repository.RootDeps
 import tiiehenry.android.snapshot.app.UserInfoHide
 
 /**
- * SnapshotViewModel - 保留以兼容现有代码
- * 所有业务逻辑已迁移至 [AppDataRepository]
- * 异步任务使用 repository 进程级协程作用域，避免 Application 单例 ViewModel 的 viewModelScope 失效。
+ * 进程级门面，由 [SnapshotApp] 创建并持有，界面经 [SnapshotApp.getViewModel] 取得。
+ * 不继承 androidx `ViewModel`，也不放进任何 Activity 的 `ViewModelStore`：那样任一 Activity 结束都会清除这个单例。
+ * 没有 `viewModelScope`；异步工作交给 [AppDataRepository] 的进程级作用域。
  */
-class SnapshotViewModel : ViewModel() {
+class SnapshotViewModel {
 
     companion object {
         const val TAG = "SnapShotViewModel"
@@ -36,9 +36,9 @@ class SnapshotViewModel : ViewModel() {
     val archiveList: MutableLiveData<List<ArchiveListItem>> get() = repository.archiveList
     val appsList: MutableLiveData<Map<UserInfoHide, List<AppInfo>>> get() = repository.appsList
     /** 应用 catalog 加载态；见 [AppDataRepository.isAppsLoading]。 */
-    val isAppsLoading: MutableLiveData<Boolean> get() = repository.isAppsLoading
+    val isAppsLoading: LiveData<Boolean> get() = repository.isAppsLoading
     /** 是否已成功拉取过用户列表；见 [AppDataRepository.isAppsCatalogLoaded]。 */
-    val isAppsCatalogLoaded: MutableLiveData<Boolean> get() = repository.isAppsCatalogLoaded
+    val isAppsCatalogLoaded: LiveData<Boolean> get() = repository.isAppsCatalogLoaded
 
     /** Event: timeline / apps 跳转存档 Tab 的分组 */
     val navigateToGroup = MutableLiveData<String?>(null)

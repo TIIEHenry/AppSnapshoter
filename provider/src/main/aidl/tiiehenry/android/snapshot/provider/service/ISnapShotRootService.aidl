@@ -1,8 +1,8 @@
 package tiiehenry.android.snapshot.provider.service;
 
-import tiiehenry.android.snapshot.app.AppInfo;
-import tiiehenry.android.snapshot.app.AppStorage;
 import tiiehenry.android.snapshot.app.AppPermission;
+import tiiehenry.android.snapshot.provider.service.bean.AppStorage;
+import tiiehenry.android.snapshot.provider.service.bean.RemoteAppInfo;
 import tiiehenry.android.snapshot.provider.service.bean.StatFsResult;
 
 import android.content.pm.ApplicationInfo;
@@ -18,7 +18,7 @@ interface ISnapShotRootService {
     boolean testConnection();
 
     // ==================== 应用管理方法 ====================
-    List<AppInfo> getInstalledAppInfos();
+    List<RemoteAppInfo> getInstalledAppInfos();
     List<AppStorage> getInstalledAppStorages();
     // Package names installed for one user, core system packages excluded.
     List<String> getInstalledPackageNames(int flags, int userId);
@@ -70,6 +70,8 @@ interface ISnapShotRootService {
     boolean writeText(String path, in ParcelFileDescriptor pfd);
     long calculateTreeSize(String path);
     int callTarCli(String pipeFile, String stdOut, String stdErr, in String[] argv);
+    // Ends the callTarCli running with this stdOut; before it starts, makes that start fail.
+    void stopTar(String stdOut);
     boolean mkdirs(String path);
     boolean exists(String path);
     int fileType(String path);

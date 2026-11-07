@@ -29,6 +29,7 @@ summary: "快照与配置文件布局、group.json 格式、MMKV 本机状态和
 │       │   ├── permissions.json
 │       │   └── {压缩项}.json + {压缩项}.tar.zst
 │       ├── apks/{versionCode}/{stem}.json + 压缩包   # 同包快照共用的 APK
+│       ├── instances/{id}/                    # 固定实例
 │       └── .snapshot-{uuid}.pending/          # 制作中的快照，提交时改名
 └── group2/
     └── ...
@@ -60,6 +61,25 @@ summary: "快照与配置文件布局、group.json 格式、MMKV 本机状态和
 - 目录里有 `meta-info.json`、`permissions.json`，以及按压缩项命名的描述文件（`.json`）和压缩包（`.tar.zst`）；APK 项的压缩包放在包目录的 `apks/` 下共用
 - 制作中的快照先写在 `.snapshot-{uuid}.pending/`，清单先写成 `meta-info.pending.json`，提交时改名。需要新打包的 APK 先写在其中的 `.apk-staging/`，写清单前才移进 `apks/{versionCode}/`
 - 快照不能重命名为 `apks`、`instances`、以 `.` 开头或带首尾空白的名字
+- 这些名字（保留名、待提交目录名、APK 暂存目录名、APK 路径）只在 `archive/PackageDirLayout.kt` 定义，新代码不要自己拼字符串（AS-30.1）
+
+### 清单的格式版本与改写
+
+- 新清单带 `formatVersion`（当前为 1，没有这个字段的旧清单视为 0）。提交后唯一会改的字段是 `locked`，只经 `SnapshotManifests` 改写：先写 `meta-info.json.tmp` 并读回比对，再把原清单改名为 `meta-info.json.bak`、临时文件改名为 `meta-info.json`，最后删除备份。只改目标键，其余键（包括本版本不认识的）原样保留（AS-29）
+- 清单的 `formatVersion` 高于本版本时只读不写：照常加载和恢复，锁定切换提示升级。理由和拒绝的方案见 [快照清单的格式版本与原子更新](../../decisions/snapshot-manifest-format-version.md)
+- 进程死在两次改名之间时只剩 `meta-info.json.bak`：加载时读备份照常列出，清扫或下一次改写把它放回
+
+### 包目录清扫
+
+加载分组后，`AppDataRepository.reconcileInstances` 对尚未对账的包目录在包级锁内先对账实例，再调 `PackageDirSweeper.sweep`（AS-30）：
+
+- 删除 24 小时内没有改动的 `.snapshot-*.pending`；它的待提交清单记录了新打包的 APK 时，把那份共享 APK 交给回收，是否仍被引用按 AS-02.2 判断
+- 目录已改名、清单还没改名（只有 `meta-info.pending.json`）的快照，超过 24 小时、包名与目录名一致、格式版本不高于本版本时补完清单改名
+- 放回清单更新中断留下的备份，删掉多余的临时文件
+- 删除超过 24 小时的空目录
+- 其他以 `.` 开头的条目（如 Syncthing 的 `.stfolder`、`.stversions`）、文件、保留目录、修改时间读不到或在未来的条目，以及非空且没有可用清单的目录都不动；后者记日志，并继续让该应用的共享 APK 保留
+
+24 小时的门槛是因为包目录会被同步：另一台设备正在写的半成品也会出现在这里，在这台设备上删掉，删除会传回去。实例目录里的 `.committing`、`.previous` 由 `InstanceCatalog.reconcileAll` 处理，清扫不碰 `instances/`。
 
 ## group.json 格式
 

@@ -31,7 +31,6 @@ import android.util.Xml;
 
 import androidx.annotation.GuardedBy;
 
-import tiiehenry.android.app.snapshot.BuildConfigUtil;
 
 import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserException;
@@ -181,7 +180,8 @@ public class SettingsStateApi26 implements SettingsState {
     @GuardedBy("mLock")
     private int mNextHistoricalOpIdx;
 
-    public SettingsStateApi26(Object lock, File file, int key, int maxBytesPerAppPackage, Looper looper) {
+    public SettingsStateApi26(Object lock, File file, int key, int maxBytesPerAppPackage, Looper looper,
+            boolean recordHistory) {
         // It is important that we use the same lock as the settings provider
         // to ensure multiple mutations on this state are atomicaly persisted
         // as the async persistence should be blocked while we make changes.
@@ -197,7 +197,7 @@ public class SettingsStateApi26 implements SettingsState {
             mPackageToMemoryUsage = null;
         }
 
-        mHistoricalOperations = BuildConfigUtil.INSTANCE.getDEBUG()
+        mHistoricalOperations = recordHistory
                 ? new ArrayList<>(HISTORICAL_OPERATION_COUNT) : null;
 
         synchronized (mLock) {

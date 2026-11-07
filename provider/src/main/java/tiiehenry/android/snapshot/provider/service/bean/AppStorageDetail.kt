@@ -1,10 +1,10 @@
-package tiiehenry.android.snapshot.app
+package tiiehenry.android.snapshot.provider.service.bean
 
 import android.os.Parcelable
 import kotlinx.parcelize.Parcelize
 
 /**
- *储数据类
+ * 应用各部分的存储占用
  */
 @Parcelize
 data class AppStorageDetail(

@@ -1,10 +1,10 @@
-package tiiehenry.android.snapshot.app
+package tiiehenry.android.snapshot.provider.service.bean
 
 import android.os.Parcelable
 import kotlinx.parcelize.Parcelize
 
 /**
- *用存储信息数据类
+ * Root 服务 `getInstalledAppStorages` 的线格式
  */
 @Parcelize
 data class AppStorage(

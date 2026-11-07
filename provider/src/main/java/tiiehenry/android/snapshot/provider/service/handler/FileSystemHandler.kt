@@ -33,8 +33,10 @@ internal class FileSystemHandler(private val context: Context) {
     companion object {
         private const val SELINUX_XATTR = "security.selinux"
         const val TAR_REJECTED = -2
+        const val TAR_STOPPED = -3
     }
 
+    private val tarProcesses = TarProcesses()
     private val linkSafe = LinkSafeFiles(AndroidLinkOps())
     private val tarIoPaths by lazy { TarIoPaths(context.cacheDir, ::lstatKind) }
     private val extractTargets = RootExtractTargets()
@@ -107,7 +109,10 @@ internal class FileSystemHandler(private val context: Context) {
         return NativeFileSystem.calculateTreeSize(path)
     }
 
-    /** @return tar's exit code, -1 when tar could not run, [TAR_REJECTED] when the arguments are refused. */
+    /**
+     * @return tar's exit code, -1 when tar could not run, [TAR_REJECTED] when the arguments are
+     * refused, [TAR_STOPPED] when [stopTar] ended it or ran before it started.
+     */
     fun callTarCli(
         pipeFile: String?,
         stdOut: String,
@@ -139,17 +144,26 @@ internal class FileSystemHandler(private val context: Context) {
                 .start()
             closeAnchor(outAnchor)
             closeAnchor(errAnchor)
+            if (!tarProcesses.register(stdOut, process)) return TAR_STOPPED
             val exitCode = process.waitFor()
             finished = true
-            exitCode
+            if (tarProcesses.unregister(stdOut)) TAR_STOPPED else exitCode
         } catch (error: Exception) {
             LogHelper.e("FileSystemHandler", "callTarCli", "Failed to run tar: ${error.message}")
             -1
         } finally {
             closeAnchor(outAnchor)
             closeAnchor(errAnchor)
-            if (!finished) process?.destroy()
+            if (!finished) {
+                process?.destroy()
+                tarProcesses.unregister(stdOut)
+            }
         }
+    }
+
+    fun stopTar(stdOut: String) {
+        LogHelper.i("FileSystemHandler", "stopTar", stdOut)
+        tarProcesses.stop(stdOut)
     }
 
     private fun resolveTarCli(): String? {

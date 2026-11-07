@@ -13,7 +13,6 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.datepicker.MaterialDatePicker
 import tiiehenry.android.app.snapshot.R
-import tiiehenry.android.app.snapshot.SingletonViewModelFactory
 import tiiehenry.android.app.snapshot.config.GlobalConfig
 import tiiehenry.android.app.snapshot.main.MainActivity
 import tiiehenry.android.app.snapshot.SnapshotApp
@@ -31,9 +30,7 @@ class TimelineFragment : Fragment() {
     private var _binding: FragmentTimelineBinding? = null
     private val binding get() = _binding!!
 
-    private val snapshotViewModel: SnapshotViewModel by activityViewModels {
-        SingletonViewModelFactory(SnapshotApp.getViewModel())
-    }
+    private val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
     private val timelineViewModel: TimelineViewModel by activityViewModels()
 
     private lateinit var adapter: TimelineAdapter

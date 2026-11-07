@@ -3,8 +3,7 @@ package tiiehenry.android.app.snapshot.utils
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import tiiehenry.android.app.snapshot.archive.SharedApks
-import tiiehenry.android.app.snapshot.instance.InstancePaths
+import tiiehenry.android.app.snapshot.archive.PackageDirLayout
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
 import java.io.File
@@ -189,11 +188,9 @@ object ArchiveRenameHelper {
     internal fun isValidArchiveName(name: String): Boolean {
         return name.isNotBlank() &&
                 name == name.trim() &&
-                !name.startsWith(".") &&
+                PackageDirLayout.mayBeSnapshot(name) &&
                 !name.contains("/") &&
-                !name.contains("\\") &&
-                name != SharedApks.DIR_NAME &&
-                name != InstancePaths.ROOT_DIR
+                !name.contains("\\")
     }
 
 }

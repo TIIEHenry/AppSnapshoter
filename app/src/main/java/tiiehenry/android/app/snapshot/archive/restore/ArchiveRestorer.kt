@@ -17,6 +17,9 @@ import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
+import tiiehenry.android.app.snapshot.archive.dataItemDir
+import tiiehenry.android.app.snapshot.archive.installedApkMatches
+import tiiehenry.android.app.snapshot.archive.planRestoreSelection
 import tiiehenry.android.app.snapshot.archive.make.TaskSession
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
@@ -266,28 +269,12 @@ object ArchiveRestorer {
         val callback = itemCallback(loadingDialog, context)
         val installed = appManager.isInstalled(packageName, userId)
 
-        var needInstallApk = true
-        if (installed) {
-            val archiveVersionCode = archiveItem.metaInfo.packageInfo.versionCode
-            val archiveApkSize = archiveItem.metaInfo.packageInfo.size
-
-            val installedPackageInfo =
-                appManager.getPackageInfo(packageName, PackageManager.GET_META_DATA, userId)
-            if (installedPackageInfo != null) {
-                val installedVersionCode = installedPackageInfo.longVersionCode
-                val installedApkInfo = installedPackageInfo.applicationInfo
-                val installedApkSize = if (installedApkInfo != null) {
-                    ApksUtil.calculateInstalledApkSize(fs, installedApkInfo)
-                } else {
-                    0L
-                }
-
-                if (installedVersionCode == archiveVersionCode && installedApkSize == archiveApkSize) {
-                    needInstallApk = false
-                }
-            }
-        }
-        val plan = prepareRestore(context, fs, archivedApp, archiveItem, null, needInstallApk, checkPermissions = true)
+        val selection = planRestoreSelection(
+            null, installed, installed && installedApkMatchesArchive(fs, appManager, archiveItem, packageName, userId),
+        )
+        val plan = prepareRestore(
+            context, fs, archivedApp, archiveItem, null, selection.needInstallApk, selection.restorePermissions,
+        )
         val sideWarnings = rewriteFromStart(
             session,
             cancelledMessage = { context.getString(R.string.archive_restore_cancelled_untouched) },
@@ -372,30 +359,12 @@ object ArchiveRestorer {
         val installed = appManager.isInstalled(packageName, userId)
 
         // Computed even when APK is not selected: a full restore would install it.
-        var installedApkMatches = false
-        if (installed) {
-            val archiveVersionCode = archiveItem.metaInfo.packageInfo.versionCode
-            val archiveApkSize = archiveItem.metaInfo.packageInfo.size
-
-            val installedPackageInfo =
-                appManager.getPackageInfo(packageName, PackageManager.GET_META_DATA, userId)
-            if (installedPackageInfo != null) {
-                val installedVersionCode = installedPackageInfo.longVersionCode
-                val installedApkInfo = installedPackageInfo.applicationInfo
-                val installedApkSize = if (installedApkInfo != null) {
-                    ApksUtil.calculateInstalledApkSize(fs, installedApkInfo)
-                } else {
-                    0L
-                }
-                installedApkMatches =
-                    installedVersionCode == archiveVersionCode && installedApkSize == archiveApkSize
-            }
-        }
-        val needInstallApk = needRestoreApk && !installedApkMatches
+        val installedApkMatches = installed && installedApkMatchesArchive(fs, appManager, archiveItem, packageName, userId)
+        val selection = planRestoreSelection(selectedTypes, installed, installedApkMatches)
+        val needInstallApk = selection.needInstallApk
         if (needRestoreApk && installedApkMatches) Log.i(TAG, "高级恢复: 跳过APK安装，版本相同")
 
-        val hasDataTypes = selectedTypes.any { it != CompressItems.COMPRESS_ITEM_APK }
-        if (hasDataTypes && !installed && !needInstallApk) {
+        if (selection.appMissingForData) {
             withContext(Dispatchers.Main) {
                 loadingDialog.dismissItem()
                 Toast.makeText(context, R.string.archive_app_not_installed_restore_apk, Toast.LENGTH_LONG)
@@ -404,9 +373,7 @@ object ArchiveRestorer {
             return
         }
 
-        val restorePermissions = needInstallApk || selectedTypes.any {
-            it == CompressItems.COMPRESS_ITEM_USER || it == CompressItems.COMPRESS_ITEM_USER_DE
-        }
+        val restorePermissions = selection.restorePermissions
         val plan = prepareRestore(
             context, fs, archivedApp, archiveItem, selectedTypes, needInstallApk, restorePermissions
         )
@@ -463,11 +430,7 @@ object ArchiveRestorer {
             archiveItem.metaInfo, archiveItem.path, archivedApp.packageDir,
             selectedTypes, needInstallApk,
             readItem = { name, dir -> MetaInfoHelper.readDataItem(fs, name, dir) },
-            verifyFile = { item, dir ->
-                val path = RestorePreflight.childPath(dir, item.file)
-                fs.fileType(path) == IFileType.TYPE_FILE &&
-                    fs.length(path) == item.targetSize && fs.md5(path).equals(item.md5, ignoreCase = true)
-            },
+            verifyFile = RestorePreflight.verifyOnDisk(fs),
             checkPermissions = checkPermissions,
             readPermissions = { path -> MetaInfoHelper.readPermissions(fs, path) },
             targetUserId = archiveItem.appInfo.userId,
@@ -609,52 +572,25 @@ object ArchiveRestorer {
                 )
             }
 
-            CompressItems.COMPRESS_ITEM_DATA -> {
-                DataRestorer.restoreData(
-                    fs,
-                    appManager,
-                    archiveItem,
-                    dataItem,
-                    appInfo.getPackageDataDir(),
-                    callback,
-                    session,
-                )
+            else -> appInfo.dataItemDir(dataItem.name)?.let { targetDir ->
+                DataRestorer.restoreData(fs, appManager, archiveItem, dataItem, targetDir, callback, session)
             }
-
-            CompressItems.COMPRESS_ITEM_USER -> {
-                DataRestorer.restoreData(fs, appManager, archiveItem, dataItem, appInfo.getUserDir(), callback, session)
-            }
-
-            CompressItems.COMPRESS_ITEM_USER_DE -> {
-                DataRestorer.restoreData(fs, appManager, archiveItem, dataItem, appInfo.getUserDeDir(), callback, session)
-            }
-
-            CompressItems.COMPRESS_ITEM_OBB -> {
-                DataRestorer.restoreData(
-                    fs,
-                    appManager,
-                    archiveItem,
-                    dataItem,
-                    appInfo.getPackageObbDir(),
-                    callback,
-                    session,
-                )
-            }
-
-            CompressItems.COMPRESS_ITEM_MEDIA -> {
-                DataRestorer.restoreData(
-                    fs,
-                    appManager,
-                    archiveItem,
-                    dataItem,
-                    appInfo.getPackageMediaDir(),
-                    callback,
-                    session,
-                )
-            }
-
-            else -> {}
         }
+    }
+
+    private fun installedApkMatchesArchive(
+        fs: IFileSystem,
+        appManager: IAppManager,
+        archiveItem: ArchiveItem,
+        packageName: String,
+        userId: Int,
+    ): Boolean {
+        val installedPackageInfo = appManager.getPackageInfo(packageName, PackageManager.GET_META_DATA, userId)
+            ?: return false
+        val installedSize = installedPackageInfo.applicationInfo
+            ?.let { ApksUtil.calculateInstalledApkSize(fs, it) } ?: 0L
+        val archived = archiveItem.metaInfo.packageInfo
+        return installedApkMatches(archived.versionCode, archived.size, installedPackageInfo.longVersionCode, installedSize)
     }
 
     private fun itemCallback(

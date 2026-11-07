@@ -7,14 +7,14 @@ import android.content.pm.PackageManagerHidden
 import android.content.pm.UserInfo
 import android.graphics.Bitmap
 import nota.android.io.NativeFileSystem
-import tiiehenry.android.snapshot.app.AppDetail
-import tiiehenry.android.snapshot.app.AppInfo
-import tiiehenry.android.snapshot.app.AppStorage
-import tiiehenry.android.snapshot.app.AppStorageDetail
 import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
 import tiiehenry.android.snapshot.provider.appmanager.util.PathHelper
 import tiiehenry.android.snapshot.provider.root.RootArgv
 import tiiehenry.android.snapshot.provider.root.RootCommand
+import tiiehenry.android.snapshot.provider.service.bean.AppDetail
+import tiiehenry.android.snapshot.provider.service.bean.AppStorage
+import tiiehenry.android.snapshot.provider.service.bean.AppStorageDetail
+import tiiehenry.android.snapshot.provider.service.bean.RemoteAppInfo
 import tiiehenry.android.snapshot.provider.utils.drawableToBitmap
 import java.io.File
 
@@ -37,15 +37,15 @@ internal class PackageManagerDelegate(
         "com.android.shell",
     )
 
-    fun getInstalledAppInfos(): List<AppInfo> {
-        val infos = mutableListOf<AppInfo>()
+    fun getInstalledAppInfos(): List<RemoteAppInfo> {
+        val infos = mutableListOf<RemoteAppInfo>()
         val users = mUserManager.users
         users.forEach { user ->
             val installedPackagesAsUser =
                 mPackageManagerHidden.getInstalledPackagesAsUser(0, user.id)
             installedPackagesAsUser.removeIf { it.packageName in CORE_SYSTEM_PACKAGES }
             infos.addAll(installedPackagesAsUser.map {
-                AppInfo(
+                RemoteAppInfo(
                     packageName = it.packageName,
                     userId = user.id,
                     detail = AppDetail(

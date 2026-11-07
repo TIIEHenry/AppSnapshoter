@@ -14,7 +14,7 @@ class GroupBatchRestorePlannerTest {
     private fun createApp(group: SnapGroup, packageName: String, userId: Int = 0): ArchivedApp {
         val app = ArchivedApp(group, "/data/$packageName", "/icons/$packageName.png")
         app.appInfo = AppInfo(BatchTestStubFileSystem, BatchTestStubAppManager, packageName, userId)
-        group.apps.add(app)
+        group.replaceApps(group.apps + app)
         return app
     }
 
@@ -22,7 +22,7 @@ class GroupBatchRestorePlannerTest {
         val pkgInfo = MetaPackageInfo("Test", app.appInfo.packageName, 1L, "1.0", 0L, 0, 0L, 0L)
         val metaInfo = MetaInfo(pkgInfo, app.appInfo.userId, "", emptyList(), null, emptyList(), makeTime, false)
         val item = ArchiveItem(metaInfo, app.appInfo, name, "/data/${app.appInfo.packageName}/$name", emptyList())
-        app.archives[name] = item
+        app.replaceArchives(app.archives + (name to item))
         return item
     }
 
@@ -131,7 +131,7 @@ class GroupBatchRestorePlannerTest {
         val app = createApp(group, "com.a")
         val archive = addArchive(app, "a1", 1000L)
         val task = GroupRestoreTask(app, archive)
-        app.archives.clear()
+        app.replaceArchives(emptyMap())
 
         assertNull(GroupBatchRestorePlanner.resolveTaskAt(task, listOf(group)))
     }
