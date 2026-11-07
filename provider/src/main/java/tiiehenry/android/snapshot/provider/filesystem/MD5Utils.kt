@@ -3,7 +3,7 @@ package tiiehenry.android.snapshot.provider.filesystem
 import java.io.File
 import java.security.MessageDigest
 
-object MD5Utils {
+internal object MD5Utils {
     /**
      * 计算文件的MD5值
      * @param file 要计算MD5的文件

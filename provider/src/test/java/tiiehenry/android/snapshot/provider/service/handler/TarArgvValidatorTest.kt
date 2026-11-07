@@ -9,6 +9,7 @@ import tiiehenry.android.snapshot.provider.filesystem.buildSingleTarCommand
 import java.io.File
 import java.nio.file.Files
 
+/** 验收：AS-13.1。 */
 class TarArgvValidatorTest {
 
     private fun accept(argv: List<String>) = TarArgvValidator.require(argv.toTypedArray())
@@ -47,7 +48,28 @@ class TarArgvValidatorTest {
     }
 
     @Test fun `short mode clusters are expanded letter by letter`() {
-        listOf("-cf", "-pcf", "-xf", "-pxf").forEach { accept(listOf("tar", it, "-")) }
+        listOf("-cf", "-pcf").forEach { accept(listOf("tar", it, "-")) }
+        listOf("-xf", "-pxf").forEach { accept(listOf("tar", it, "-", "-C", "/data/user/0/.pkg.extract-1")) }
+    }
+
+    @Test fun `extraction needs a target directory inside the extraction domain`() {
+        reject(listOf("tar", "-xpf", "-"))
+        listOf(
+            "/data/system/users/0",
+            "/data/adb/modules",
+            "/data/local/tmp/as06",
+            "/data/user/0",
+            "/storage/emulated/0",
+            "/storage/emulated/0/Android/data",
+            "/sdcard/../data/system",
+        ).forEach { reject(listOf("tar", "-xpf", "-", "-C", it)) }
+        reject(listOf("tar", "-xpf", "-", "-C", "/data/user/0/.pkg.extract-1", "-C", "/data/system"))
+        assertThrows(IllegalArgumentException::class.java) { extractTarArgv("/data/system") }
+    }
+
+    @Test fun `extract target is reported only for the extraction shape`() {
+        assertEquals("/data/user/0/.com.example.extract-1", TarArgvValidator.extractTarget(extract.toTypedArray()))
+        assertEquals(null, TarArgvValidator.extractTarget(create.toTypedArray()))
     }
 
     @Test fun `anything after the end-of-options marker is a member name`() {
@@ -161,7 +183,7 @@ class TarArgvValidatorTest {
             assertEquals(0, run(createArgv, stdout = archive))
 
             val out = File(root, "out").apply { mkdirs() }
-            assertEquals(0, run(extractTarArgv(out.path).toList(), stdin = archive))
+            assertEquals(0, run(listOf("tar", "-xpf", "-", "-C", out.path), stdin = archive))
             assertEquals("keep", File(out, "keep.txt").readText())
             assertEquals("name", File(out, "--to-command=sh").readText())
             assertFalse(marker.exists())

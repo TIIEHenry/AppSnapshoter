@@ -53,7 +53,7 @@
   },
   "requirements": {
     "files": ["docs/requirements/*.md"],
-    "tests": ["**/src/test/**/*.kt", "**/src/androidTest/**/*.kt"]
+    "tests": ["**/src/test/**/*.kt", "**/src/test/**/*.java", "**/src/androidTest/**/*.kt"]
   },
   "remind": {
     "watch": [

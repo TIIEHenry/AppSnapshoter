@@ -29,7 +29,7 @@ internal fun buildSingleTarCommand(
     return args
 }
 
-class FileSystemImpl(
+internal class FileSystemImpl(
     private val rootService: () -> ISnapShotRootService,
     private val manager: () -> FileSystemManager,
     val context: Context

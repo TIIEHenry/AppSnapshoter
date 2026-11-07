@@ -17,7 +17,7 @@ import android.os.UserManagerHidden
  * - [ProcessManager] force-stop、clear data、suspend/unsuspend
  * - [AppLauncher] 应用启动
  */
-class AppManagementHandler(
+internal class AppManagementHandler(
     context: Context,
     mPackageManager: PackageManager,
     mPackageManagerHidden: PackageManagerHidden,

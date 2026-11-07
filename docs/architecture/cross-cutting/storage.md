@@ -88,7 +88,7 @@ summary: "快照与配置文件布局、group.json 格式、MMKV 本机状态和
 | `ActionConfig` | `action.json`，位置同上 | 快照后动作 |
 | `ExtraItemsConfig` | 只在应用配置目录，`extra.json` | 额外压缩目录列表 |
 
-`GroupConfig` 按分组的 `rootPath` 读写前三份文件和 `group.json`：分组配置弹窗只经 `saveShotOptions()` 写前三份，锁定和排序只经 `saveGroupData()` 写 `group.json`，避免旧实例回退另一份文件。字段显式写 `null` 与缺省同义，读回字段默认值；`AppConfigManager` 只做内存缓存，应用配置写在快照根下 `app_configs/`。文件名常量在 `ConfigFiles.java`。这些文件在共享存储上，随 Syncthing 同步，也可能被其他应用改写，读取时按不可信输入处理（见 [安全策略](security.md)）。
+`GroupConfig` 按分组的 `rootPath` 读写前三份文件和 `group.json`：分组配置弹窗只经 `saveShotOptions()` 写前三份，锁定和排序只经 `saveGroupData()` 写 `group.json`，避免旧实例回退另一份文件。字段显式写 `null` 与缺省同义，读回字段默认值（AS-18）；`AppConfigManager` 只做内存缓存，应用配置写在快照根下 `app_configs/`。文件名常量在 `ConfigFiles.java`。这些文件在共享存储上，随 Syncthing 同步，也可能被其他应用改写，读取时按不可信输入处理（见 [安全策略](security.md)）。
 
 ## MMKV 存储
 

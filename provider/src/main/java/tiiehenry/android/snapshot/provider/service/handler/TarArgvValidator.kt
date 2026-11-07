@@ -1,10 +1,12 @@
 package tiiehenry.android.snapshot.provider.service.handler
 
+import tiiehenry.android.snapshot.provider.filesystem.ExtraItemTargets
+
 /**
  * The only argv shapes the root process hands to GNU tar:
  *
  * - create: `tar -cpf - [-C <abs>] [--exclude=<pattern>] [-X <abs>] [--add-file=<name>] [-- <name>...]`
- * - extract: `tar -xpf - [-C <abs>]`
+ * - extract: `tar -xpf - -C <abs>`, the directory inside [ExtraItemTargets.checkExtractionTarget]
  *
  * GNU tar can run programs (`-I`, `--use-compress-program`, `--to-command`,
  * `--checkpoint-action=exec`, `-F`/`--info-script`, `--rsh-command`, and a
@@ -24,6 +26,14 @@ internal object TarArgvValidator {
         require(argv.size >= 3 && argv[0] == "tar") { "tar argv must be: tar <mode> - ...: ${argv.toList()}" }
         val mode = modeOf(argv[1])
         require(argv[2] == "-") { "tar archive must be - (stdin/stdout): ${argv[2]}" }
+        if (mode == Mode.EXTRACT) {
+            require(argv.size == 5 && argv[3] == "-C") { "tar extraction must be: tar <mode> - -C <dir>: ${argv.toList()}" }
+            requireAbsolute("-C", argv[4])
+            ExtraItemTargets.checkExtractionTarget(argv[4])?.let {
+                throw IllegalArgumentException("tar extraction target not allowed ($it): ${argv[4]}")
+            }
+            return
+        }
         var index = 3
         var namesOnly = false
         while (index < argv.size) {
@@ -41,6 +51,10 @@ internal object TarArgvValidator {
             index++
         }
     }
+
+    /** The `-C` directory of an argv that already passed [require] in extract mode, otherwise null. */
+    fun extractTarget(argv: Array<String>): String? =
+        argv.getOrNull(4)?.takeIf { argv.size == 5 && 'x' in argv[1] && argv[3] == "-C" }
 
     /** One short cluster: exactly one of c/x, optional p, and f last so the next element is the archive. */
     private fun modeOf(cluster: String): Mode {

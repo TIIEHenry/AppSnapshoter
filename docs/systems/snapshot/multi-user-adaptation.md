@@ -111,7 +111,7 @@ Root 服务通过 `UserManagerHidden.getUsers()` 获取系统全部用户，并�
 
 ### 3.2 分组绑定用户
 
-每个存档分组在 `group.json` 的 `GroupConfigData.userId` 中保存目标用户。新建分组（`AddGroupBottomSheet`）和编辑分组（`app/.../main/launch/group/GroupSettingFragment.kt`）均可通过 Spinner 选择用户。
+每个存档分组在 `group.json` 的 `GroupConfigData.userId` 中保存目标用户。新建分组（`AddGroupBottomSheet`）和编辑分组（`app/.../main/launch/group/GroupSettingFragment.kt`）均可通过 Spinner 选择用户；`PendingUserSelection` 保证用户列表和目录导入谁先返回都选中同一个目标用户，添加应用和补存图标也按分组 userId 取（AS-19）。
 
 ### 3.3 内部与外部数据路径
 

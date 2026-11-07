@@ -9,6 +9,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
 
+/** 验收：AS-13.2。 */
 class TarIoPathsTest {
 
     private val sandbox = Files.createTempDirectory("tar-io").toFile()

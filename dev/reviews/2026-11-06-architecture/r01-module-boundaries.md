@@ -54,6 +54,8 @@
 - 新增：`internal` 化的范围补上 `AppManagerImpl` 和 `appmanager/util/*`。`ProvidersImpl` 只在私有属性里持有 `AppManagerImpl`，改成 `internal` 不影响它的公开签名。
 - 验收：`./gradlew test` 跑 `BoundaryImportTest`；在 `:app` 里临时加一行 import `AppManagerImpl` 或 `nota.io.StreamParallelCopier`，测试必须失败。
 
+**落地**（agent:boundary-fixer，2026-11-07）：`:provider` 的 28 个类型与 2 个顶层函数改为 `internal`：7 个 handler 类、`root/` 下 6 个（`RootArgv`、`RootCommand`、`CommandResult`、`ShellArgs`、`PackageNames`、`SecurityContexts`）、`AppManagerImpl` 与 `appmanager/util/` 4 个对象、`FileSystemImpl`、`FileSystemProviderImpl`、`FileCompressor`、`IAlgorithmCompressor`、`MD5Utils`、4 个压缩器、`nota.io.FlowableStreamParallelCopier`、`drawableToBitmap`、`normalizeTarStdErr`；Java 的 `nota.lang.reflect.ClassInfo` 改为包私有。仍为 public 的是 `ProvidersImpl`、`ExtraItemTargets`（AS-06 新增的纯路径校验，app 预检与 root 解包入口共用）、两个 `RootService` 子类、`StatFsResult`，以及 Java 的 `SnapShotRootServiceClient`、`StreamParallelCopier`、`ReflectionCache`，逐个理由见 [provider 模块 · 对 app 的公开面](../../../docs/modules/provider/INDEX.md#对-app-的公开面)。`app/src/test/.../BoundaryImportTest.kt` 按允许列表扫描 `app/src/main` 全文：provider 命名空间只放行这两个类和运行时从 `api/src/main` 读出的类；provider 里命名空间外的包（运行时读出，现为 `nota.io`、`nota.lang.reflect`）全部拒绝；libsu 只允许 `AppShell`、`SnapshotApp`、`MainActivity` import `Shell`，后两处只读 `Shell.getShell().isRoot`，`Shell.cmd(` 等调用、`ProcessBuilder(`、`Runtime.getRuntime().exec` 拒绝。验收里“临时加 import”由测试内的合成源码用例代替（`checker rejects provider internals, foreign provider packages and shell commands`），不改 `:app` 源码；现在 import `AppManagerImpl` 已是编译错误。首次运行即拦下 `ExtraItemTargets` 的三处引用，评估后列入允许列表。未做：r01-3 的 `IServiceClient` 迁移、r01-7 的 `app → hiddenapi` 收口与依赖图检查。
+
 ## r01-3 `api` 里的 `IServiceClient` 绑定实现继续膨胀，文档改口把它说成基类
 
 状态：成立。

@@ -11,8 +11,10 @@ import org.junit.Test
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.app.tag.AppTag
 import tiiehenry.android.app.snapshot.app.tag.AppTagHelper
+import tiiehenry.android.app.snapshot.main.apps.AppsViewModel
 import tiiehenry.android.app.snapshot.main.launch.batch.BatchTestStubAppManager
 import tiiehenry.android.app.snapshot.main.launch.batch.BatchTestStubFileSystem
+import tiiehenry.android.snapshot.app.UserInfoHide
 import tiiehenry.android.snapshot.fs.IFileType
 
 class AppTagFilterTest {
@@ -129,6 +131,17 @@ class AppTagFilterTest {
         val work = app("com.example", userId = 10).also { it.forceXposedModule = false }
         val result = AppTagHelper.filterAppsByTags(listOf(owner, work), setOf(AppTag.TAG_XPOSED))
         assertEquals(listOf(owner), result)
+    }
+
+    @Test
+    fun preloadWarmsTheSamePackageInEveryUser() {
+        val owner = app("com.example", userId = 0).also { it.forceXposedModule = false }
+        val work = app("com.example", userId = 10).also { it.forceXposedModule = true }
+        AppsViewModel.preloadAppTags(
+            mapOf(UserInfoHide(0, "owner") to listOf(owner), UserInfoHide(10, "work") to listOf(work)),
+        )
+        work.forceXposedModule = false
+        assertEquals(listOf(AppTag.XPOSED_TAG), AppTagHelper.getAppTags(work))
     }
 
     @Test

@@ -9,6 +9,7 @@ import org.junit.Test
 import java.io.File
 import java.io.IOException
 
+/** 验收：AS-18.3。 */
 class GroupSetConfigTest : ConfigJvmTest() {
     @Test
     fun `save leaves the file unchanged when it cannot be parsed`() {

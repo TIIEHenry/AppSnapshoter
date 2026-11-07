@@ -10,6 +10,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 
+/** 验收：AS-23.1。 */
 class IgnoreAppsConfigKeySetTest {
 
     @get:Rule val temp = TemporaryFolder()

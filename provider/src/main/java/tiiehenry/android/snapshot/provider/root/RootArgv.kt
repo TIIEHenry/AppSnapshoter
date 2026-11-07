@@ -6,7 +6,7 @@ import android.os.Build
  * argv for the commands the root process runs. Every list goes to
  * [RootCommand.run], never to a shell, so caller strings stay one argument each.
  */
-object RootArgv {
+internal object RootArgv {
     // pm, am and appops are sh wrappers ending in a non-exec `cmd <service> "$@"`;
     // killing the wrapper on timeout would orphan the cmd child, so cmd is run directly.
     private const val CMD = "/system/bin/cmd"

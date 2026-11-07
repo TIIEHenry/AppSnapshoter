@@ -5,7 +5,7 @@ import android.os.Parcel
 /**
  * Parcelable工具类，提供序列化和反序列化功能
  */
-object ParcelableHelper {
+internal object ParcelableHelper {
     
     /**
      *将Parcel对象序列化为字节数组

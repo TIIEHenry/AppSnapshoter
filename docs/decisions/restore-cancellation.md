@@ -66,6 +66,20 @@ provider 一侧已经具备安全中断单个数据项的能力：`ZstdDecompres
 - `RestoreCancellationTest` 改写为四个用例：起点前取消不改写任何项；起点后协程取消不中断、全部项完成；第二项之前强制取消时已替换 `[第一项]`、未替换 `[其余]`、抛 `PartialRestoreException`、不写记录；普通取消不中断当前应用。批处理循环的测试增加「部分恢复进入失败名单，起点前取消不进任何名单」。
 - 真机：批量恢复两个大应用，第一个应用的第二项解压中按强制取消，2 秒内停止，该项目标目录内容和修改时间不变，失败名单显示部分恢复原因与两张清单；再恢复一次同一快照成功。恢复进行中切换深色模式，恢复完整结束。
 
+### 实施记录
+
+agent:cancel-fixer，2026-11-07。按上面的清单落地，和清单不同的地方：
+
+- 起点检查和 `NonCancellable` 合成一个函数 `rewriteFromStart(session, cancelledMessage, rewrite)`，逐项替换是 `runRestoreSteps`（都在 `archive/restore/RestoreCancellation.kt`）；`beforeEachAppDataOverwrite` 删除，没有保留同名函数。`TaskSession.startAttached(task)` 把 `attach`、阻塞的 `start()`、`detach` 包在一起，`DataRestorer` 两处和 `ApkInstaller` 都用它。
+- 起点前取消抛 `RestoreCancelledException`，它是 `CancellationException` 的子类，消息是「已取消，未改动」；批处理循环据此不计入任何名单并停止。强制取消抛 `PartialRestoreException`，`toString()` 只给用户文案，失败名单详情直接显示它。清单为空时写「无」，三种语言多了这一条文案。
+- 高级恢复（只恢复选中的项）同样经 `rewriteFromStart`，用一个不会被取消的会话，所以也只受第 2 条约束。
+- APK 解压完成、`pm install` 发起之前若已强制取消，不再安装，APK 计入未替换；安装发起后照决定第 4 条处理。
+- 全部数据项都已替换后才到达的强制取消不再拦截权限、SSAID 和恢复记录：已经没有「剩余项」，这时停下只会留下一个数据完整、权限缺失、又落回「自上次恢复以来」的应用。
+- 时间线批量删除和导出也改用 `TaskSession`，它们的「强制取消」按钮调用普通 `cancel()`，去掉了只写不读的 `isForceCancelled`。
+- 分组批量存档（`GroupBatchArchiver` / `SnapshotCreator`）的强制取消仍只在任务之间生效，不在本篇范围，见 [r03-2](../../dev/reviews/2026-11-06-architecture/r03-compression-pipeline.md) 落地记录。
+
+验收测试：`RestoreCancellationTest`（起点前普通取消与协程取消都不改写任何项；起点后协程取消不中断、全部项完成并写记录；第二项之前强制取消得到已替换 `[data]`、未替换 `[user, user_de]`、不写记录；阻塞中的解压任务被强制取消后该项目标不变；普通取消不中断当前应用）、`TaskSessionTest`、`GroupRestoreLoopTest`（部分恢复进入失败名单并停止，起点前取消不进任何名单，普通取消与作用域取消都做完当前应用、不开始下一个）。真机验收未做。
+
 ## 现行入口
 
 - [AS-07](../requirements/snapshot-safety.md)

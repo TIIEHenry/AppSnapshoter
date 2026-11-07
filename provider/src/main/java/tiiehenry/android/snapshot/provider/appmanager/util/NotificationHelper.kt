@@ -12,7 +12,7 @@ import androidx.annotation.RequiresPermission
 /**
  * 通知工具类，提供通知相关的功能
  */
-object NotificationHelper {
+internal object NotificationHelper {
     private const val CHANNEL_ID = "app_snapshot_channel"
     private const val CHANNEL_NAME = "App Snapshoter"
     const val NOTIFICATION_ID_APPS_UPDATE_WORKER = 1001

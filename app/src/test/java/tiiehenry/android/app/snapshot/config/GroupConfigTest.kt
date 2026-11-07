@@ -9,6 +9,7 @@ import org.junit.Test
 import java.io.File
 import java.io.IOException
 
+/** 验收：AS-18.1、AS-18.2。 */
 class GroupConfigTest : ConfigJvmTest() {
     @Test
     fun `save leaves files unchanged when the temp write fails after open`() {

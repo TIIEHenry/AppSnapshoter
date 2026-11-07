@@ -5,7 +5,7 @@ import android.util.Log
 /**
  *志工具类，提供统一的日志输出功能
  */
-object LogHelper {
+internal object LogHelper {
     private const val TAG_PREFIX = "AppSnapshoter_"
     
     fun v(tag: String, method: String, message: String) {

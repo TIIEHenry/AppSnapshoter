@@ -157,10 +157,12 @@ summary: "组头布局重构、批量操作菜单与配置对话框"
 
 ### 取消行为
 
-与 `TimelineBatchOperator` / `GroupBatchArchiver` 一致：
+与时间线批量恢复相同，两者共用 `runGroupRestoreLoop`，语义以 [取消正在进行的恢复](../../../decisions/restore-cancellation.md)（AS-07）为准：
 
-- 点取消 → 设置 `isCancelled`；**当前应用**恢复完成后停止，不启动下一项
-- 对话框可显示「强制取消」按钮（`setFinishButtonAsForceCancel`），但 `restoreArchiveSuspend` 在 JNI 解压中途 **无法** 中断 — 与归档 force-cancel 能力不对等，UI 可保留按钮以统一体验，实际仅标记取消、等当前项自然结束
+- 点取消 → `TaskSession.cancel()`；**当前应用**做完（含权限、SSAID 和恢复记录），不启动下一项
+- 取消后完成按钮变为「强制取消」（`setFinishButtonAsForceCancel`）→ `TaskSession.cancel(force = true)`：立即对当前解压任务调用 `ITaskHandler.cancel()`，该项目标目录保持原样，剩余项、权限、SSAID 不做，不写恢复记录；该应用以「已强制取消，应用处于部分恢复状态。已替换：…；未替换：…」进失败名单。`pm install` 已发起时等它返回再生效
+- 改写起点（预检通过、强停之前）前被取消的应用不进成功或失败名单，也没有改动
+- 页面销毁等协程取消不中断已开始改写的应用，循环在下一个应用之前停下
 
 ---
 

@@ -5,7 +5,7 @@ package tiiehenry.android.snapshot.provider.root
  * Root commands take them as argv elements; this object covers the cases that
  * still need a string for `sh`.
  */
-object ShellArgs {
+internal object ShellArgs {
 
     /** Rejects NUL, CR and LF: `sh` reads one command per line, and exec cannot carry NUL. */
     fun requireSafe(arg: String): String {
@@ -27,7 +27,7 @@ object ShellArgs {
     }
 }
 
-object PackageNames {
+internal object PackageNames {
     private val PATTERN = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*")
 
     fun isValid(name: String?): Boolean = name != null && PATTERN.matches(name)
@@ -38,7 +38,7 @@ object PackageNames {
     }
 }
 
-object SecurityContexts {
+internal object SecurityContexts {
     // user:role:type[:level]; the level may hold ',', '.', '-' and more ':' (s0:c512,c768).
     private val PATTERN = Regex("[A-Za-z0-9_]+:[A-Za-z0-9_]+:[A-Za-z0-9_]+(:[A-Za-z0-9_.,:\\-]+)?")
 

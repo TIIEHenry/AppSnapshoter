@@ -53,6 +53,8 @@
 
 按 [加固计划 D1](../../plans/2026-08-arch-hardening.md) Phase A 的 `TaskSession` 任务实施。现行接线点是 `GroupBatchArchiver.kt:75`、`GroupBatchRestorer.kt:53-56`、`TimelineBatchOperator.kt:58`、`TimelineBatchOperator.kt:166`、`TimelineBatchOperator.kt:299`、`SnapshotCreator.kt:202`、`DataRestorer.kt:86` 和 `DataRestorer.kt:180`。`TaskSession` 只需持有当前 `ITaskHandler`，并在 force 时调用它的 `cancel()`；这一步可以先于 `int start()` 的契约改写单独交付。
 
+**落地**（agent:cancel-fixer，2026-11-07）：恢复一侧接上了。新增 `app/.../archive/make/TaskSession.kt`（普通/强制两级标志加当前 handler，强制时对已附着的 handler 调 `cancel()`，附着时已是强制取消则立即中断）；`DataRestorer.restoreData`、`restoreExtraItem` 与 `ApkInstaller.installApks` 经 `session.startAttached(task)` 启动解压，`GroupBatchRestorer` 与 `TimelineBatchOperator` 的强制取消按钮改为 `session.cancel(force = true)`，不再用协程 `Job.cancel()`。解压被中断时 provider 不发布结果，该项目标保持原样，恢复以 `PartialRestoreException` 结束，语义见 [取消正在进行的恢复](../../../docs/decisions/restore-cancellation.md)。验收：`TaskSessionTest`、`RestoreCancellationTest`「force cancel interrupts the running item and leaves its target unchanged」（阻塞的假 `ITaskHandler`）。未完成：存档一侧 `GroupBatchArchiver.kt:75` 与 `SnapshotCreator.kt:202` 仍把强制取消当普通取消、只在任务之间生效，`ArchiveMaker` 手写 handler 也未接，随第 5 批 D1 余项处理；恢复侧真机验收（强制取消 2 秒内停止、目标目录内容和修改时间不变）未做。
+
 ## r03-3 任务契约的语义仍只靠约定：`start()` 阻塞且内部 `runBlocking`，终态经回调包装器间接写入，调用方用三种信号判断成败
 
 状态：成立。

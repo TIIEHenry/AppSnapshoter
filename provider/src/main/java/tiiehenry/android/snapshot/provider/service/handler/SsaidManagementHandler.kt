@@ -11,7 +11,7 @@ import com.android.providers.settings.SettingsStateApi31
 import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
 import java.io.File
 
-class SsaidManagementHandler internal constructor(private val store: SsaidStore) {
+internal class SsaidManagementHandler(private val store: SsaidStore) {
 
     constructor() : this(SsaidStore(::openSystemState))
 

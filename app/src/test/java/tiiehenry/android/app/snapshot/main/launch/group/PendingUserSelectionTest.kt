@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
+/** 验收：AS-19.1。 */
 class PendingUserSelectionTest {
     private val users = listOf(0, 10, 999)
 

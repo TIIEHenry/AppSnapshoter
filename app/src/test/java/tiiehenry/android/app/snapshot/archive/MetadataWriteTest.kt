@@ -12,6 +12,7 @@ import tiiehenry.android.app.snapshot.archive.restore.RestorePreflight
 import java.io.File
 import java.io.IOException
 
+// 验收：AS-16.1。
 /** Paths here exist only behind the fake [IFileSystem]; java.io.File cannot reach them. */
 class MetadataWriteTest {
     private val fs = MemoryArchiveFs().install()

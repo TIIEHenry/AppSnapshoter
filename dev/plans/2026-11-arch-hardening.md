@@ -33,13 +33,13 @@
 
 ### 第 1 批：恢复取消语义（AS-07）
 
-- [ ] 按 [恢复取消](../../docs/decisions/restore-cancellation.md) 的实施清单落地 `TaskSession`、改写起点和 `NonCancellable` 区段，覆盖 r05-7、r03-2。
-- [ ] 改掉决策里列出的仍写旧取消语义的文档。
+- [x] 按 [恢复取消](../../docs/decisions/restore-cancellation.md) 的实施清单落地 `TaskSession`、改写起点和 `NonCancellable` 区段，覆盖 r05-7、r03-2。已完成（agent:cancel-fixer，2026-11-07）：`rewriteFromStart` 与 `runRestoreSteps` 在 `ArchiveRestorer` 统一实现，五个入口共用；时间线批量恢复改用 `runGroupRestoreLoop`；`InstanceStore` 重跑分支删除。验收 `RestoreCancellationTest`、`TaskSessionTest`、`GroupRestoreLoopTest`，与清单的差异见决策「实施记录」。未完成：决策里的两项真机验收；存档一侧的强制取消仍只在任务之间生效，归第 5 批。
+- [x] 改掉决策里列出的仍写旧取消语义的文档。已完成（agent:cancel-fixer，2026-11-07）：`INSTANCE.md`、`group-batch-restore/` 的 03、06、07、快照系统 `INDEX.md` 并发段，以及现行权威表那一行。
 
 ### 第 2 批：额外项目允许域（AS-06）
 
-- [ ] 按 [额外项目的路径允许域](../../docs/decisions/extra-item-restore-target.md) 落地 `ExtraItemTargets` 与三处接入，覆盖 r02-2 余项。
-- [ ] `security.md` 威胁模型改为「快照内容与共享存储上的配置是不可信输入」。
+- [x] 按 [额外项目的路径允许域](../../docs/decisions/extra-item-restore-target.md) 落地 `ExtraItemTargets` 与三处接入，覆盖 r02-2 余项。已完成（agent:extra-target-fixer，2026-11-07）：纯函数放在 `provider` 供 app 与 Root 进程共用；恢复预检、制作、配置编辑三处接入，恢复进度行显示目标路径，文件选择器的约束补为 AS-06.5；验收见 AS-06 与决策的实施记录。未完成：决策里列的真机两项。
+- [x] `security.md` 威胁模型改为「快照内容与共享存储上的配置是不可信输入」。已完成（agent:extra-target-fixer，2026-11-07）。
 - [x] 处理 [meta 包名与存档目录不一致](../../archive/dev/inbox/security/meta-package-name-mismatch.md) 的分诊结论。2026-11-07 随项目审查 r05-1 落地：加载时以包目录名为权威包名，恢复前校验清单包名与目标包名，见 [r05-1](../reviews/2026-11-06-project/r05-config-group.md) 落地记录。
 
 ### 第 3 批：Root 表面收窄
@@ -47,14 +47,14 @@
 - [x] D5：`TarArgvValidator`，`callTarCli` 只接受白名单 argv。已完成（agent:root-surface-fixer，2026-11-07）：只收打包 `tar -cpf -` 与解包 `tar -xpf -` 两种形状，其余选项一律拒绝并返回 -2，盘点到的三处现网 argv 全部通过，见 [r02-3](../reviews/2026-11-06-architecture/r02-root-ipc.md) 落地记录。
 - [x] r02-3：`stdOut`、`stdErr`、`pipeFile` 限定在缓存目录；`onTransact` 校验调用方 uid。已完成（agent:root-surface-fixer，2026-11-07）：`TarIoPaths` 规范化后要求在 Root 上下文的 `cacheDir` 内且不是符号链接，`RootCallers` 拒绝非本应用 uid；未做真机验收。
 - [x] r02-1：11 处 `RemoteException` 换成能过 Binder 的异常，加源码扫描测试。已完成（agent:root-surface-fixer，2026-11-07）：余下 10 处（SSAID 一处此前已改）全部改为 `IllegalStateException`，`RootServiceExceptionsTest` 扫描 root 侧源码守住；`AppManagerImpl` 对元数据三项的处理不在本项。
-- [ ] 第 2 批的目标允许域下沉到 root 解压入口。
+- [x] 第 2 批的目标允许域下沉到 root 解压入口。已完成（agent:extra-target-fixer，2026-11-07）：`TarArgvValidator` 的解包形状必须带 `-C` 且目录在允许域的并集内；`FileSystemHandler` 的 `extractTar`、`extractTarFromFd` 和 `callTarCli` 的解包形状经 `RootExtractTargets`，原路径与解析符号链接后的路径都要通过（AS-06.6）。Root 侧不知道被恢复的包，挡不住写进别的包的私有目录；解压后的 `move` 不在校验内。未做真机验收（确认 `canonicalPath` 不误拒正常恢复）。
 - [x] r06-2 代码部分：给 `app` 补 `android.permission.INTERNET` 并在真机确认 MCP 能监听；补上之前在设置页隐藏 MCP 开关，并在 `INSTANCE.md` 写清现状。已完成（agent:external-fixer，2026-11-07）：`AndroidManifest.xml` 声明 `INTERNET`，`McpInstanceServer` 仍只绑 `127.0.0.1`；不再需要隐藏开关，改为 `ExternalRuntime` 记下监听结果，设置页 MCP 开关下方显示「正在监听」或错误色的「无法监听」及原因；`INSTANCE.md` MCP 小节与 `security.md` 残余风险已改。未完成：真机确认 MCP 能监听，见 r06-2 落地记录。
 - [x] `AppLauncher` 的 `am moveTaskToFront` 在 Android 16 上是未知命令（退出 255），每次都靠回退到 `am start`；换成可用的调用或删掉这一步。已完成（agent:root-surface-fixer，2026-11-07）：删掉 `dumpsys` 找任务和 `moveTaskToFront`，只执行原本每次都会走到的 `am start`，真机上的启动行为不变。
 - [x] r10-3 余项：`IFileSystem.listDirOrNull`，让列目录失败和空目录可区分；之后去掉 `SharedApks` 里「列表须含 `apks`」的间接判断。已完成（agent:repo-fixer，2026-11-07，随项目审查 r06-3 落地）：`FileSystemImpl` 透传 libsu 的 null；`sharedApkReferencedOnDisk` 收 `List<String>?`，null 保留 APK，去掉 `mustContain`；分组集发现与 `PackageDirTransfer` 也改用它。`ArchiveManager.clearAllArchives` 的 `sharedApksRemovable`（重列须含 `apks`）和 `cleanupArchivedApks` 的版本目录判断仍用 `listDir`，未改。
 
 ### 第 4 批：边界机械检查
 
-- [ ] D6：`:provider` 内部类 `internal` 化，加 `BoundaryImportTest`（r01-2 的 allow-list 版），防止 r01-1 回归。
+- [x] D6：`:provider` 内部类 `internal` 化，加 `BoundaryImportTest`（r01-2 的 allow-list 版），防止 r01-1 回归。2026-11-07 落地（agent:boundary-fixer），公开面清单见 [provider 模块 · 对 app 的公开面](../../docs/modules/provider/INDEX.md#对-app-的公开面)，记录见 [r01-2](../reviews/2026-11-06-architecture/r01-module-boundaries.md)。
 
 ### 第 5 批：任务契约与错误通道
 

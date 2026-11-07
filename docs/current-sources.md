@@ -7,7 +7,7 @@
 | 文档怎么写、怎么检查 | [开发规范](standards/development.md)，格式以 `scripts/wiki/formats.md` 为准 | [DOCS-SPEC.md](../archive/docs/DOCS-SPEC.md) 的 frontmatter 必填规则；`docs/templates/` 旧模板 |
 | 文档系统为什么分成现在的目录 | [文档系统决策](decisions/document-system.md) | [ADR-001](../archive/dev/decisions/001-two-layer-doc-system.md)、`dev/roadmap/active/phase-doc-system.md` |
 | 快照破坏性操作的顺序 | [snapshot-operation-safety.md](decisions/snapshot-operation-safety.md) | [旧编号稿](../archive/dev/decisions/002-snapshot-operation-safety.md) |
-| 取消正在进行的恢复 | [restore-cancellation.md](decisions/restore-cancellation.md) | 2026-10-24 审查 r10-2、r15-2 的取消结论；实施前 [INSTANCE.md](systems/snapshot/INSTANCE.md) 的「不可取消上下文里做完」和 `group-batch-restore/` 里的「等当前项自然结束」描述的是旧代码行为 |
+| 取消正在进行的恢复 | [restore-cancellation.md](decisions/restore-cancellation.md) | 2026-10-24 审查 r10-2、r15-2 的取消结论（2026-11-07 实施后，[INSTANCE.md](systems/snapshot/INSTANCE.md) 与 `group-batch-restore/` 已改为本篇语义） |
 | 额外项目的路径允许域 | [extra-item-restore-target.md](decisions/extra-item-restore-target.md) | [安全策略](architecture/cross-cutting/security.md) 里「快照文件被篡改为低风险」的评级 |
 | 时间线的当前行为 | [时间线系统](systems/timeline/INDEX.md) | [docs/timeline/](timeline/01-overview.md) 与两份 `TIMELINE_FEATURE.md`（已实施的设计底稿；和系统页冲突时以系统页和代码为准） |
 | 分组批量恢复 | [GROUP_BATCH_RESTORE.md](systems/snapshot/GROUP_BATCH_RESTORE.md) 及其章节目录 | 章节开头的「落地前」描述不是第二套现状；未做项只以总览里的两条例外为准 |

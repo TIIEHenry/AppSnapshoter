@@ -16,6 +16,29 @@ summary: "app 进程客户端与压缩器 + Root 进程的双 Root 服务实现"
 
 本模块同时承载两种角色。app 进程里是客户端：`ProvidersImpl`、`AppManagerImpl`、`FileSystemProviderImpl`、`FileSystemImpl`、`FileCompressor` 和各压缩器，ZSTD 计算也在 app 进程。Root 进程里是**双 Root 服务**：主 AIDL 服务 + FileSystemManager 服务，以及四个 Handler。下面各包标了所在进程；连接与重绑见 [Root 服务架构 · 连接生命周期](../../architecture/root-service.md#连接生命周期)。
 
+## 对 app 的公开面
+
+`:app` 以 `implementation` 依赖本模块，界面只经 `api` 的 `Providers` 做 root 操作。本模块对 `:app` 的公开面只有 `appmanager.ProvidersImpl` 和 `filesystem.ExtraItemTargets`。其余 Kotlin 类、对象和顶层函数一律 `internal`，新增类默认也写 `internal`。
+
+下面这些仍是 public，原因写在右列：
+
+| 类 | 为什么不能 `internal` |
+|---|---|
+| `appmanager.ProvidersImpl` | `SnapshotApp` 构造它，是 root 操作的唯一入口 |
+| `filesystem.ExtraItemTargets` | 额外项目路径允许域的纯函数，不做 I/O；app 的恢复预检、编辑框与 root 侧解包入口共用同一张表，见 [决策](../../decisions/extra-item-restore-target.md) |
+| `service.SnapshotRootService`、`filesystem.root.fsm.FileSystemManagerRootService` | libsu `RootService` 子类，由 root 进程按类名启动，ProGuard 按名保留 |
+| `service.bean.StatFsResult` | `ISnapShotRootService` AIDL 签名里的 Parcelable，生成代码引用它 |
+| `service.SnapShotRootServiceClient`（Java） | 跨 `appmanager`、`filesystem` 两个包使用，Java 没有模块级可见性 |
+| `nota.io.StreamParallelCopier`（Java） | `internal` 的 `FlowableStreamParallelCopier` 继承它，包私有会让 Kotlin 报父类暴露 |
+| `nota.lang.reflect.ReflectionCache`（Java） | `service.handler` 跨包使用；`ClassInfo` 已改为包私有 |
+| AIDL 生成的 `ISnapShotRootService` | 生成代码固定 public |
+
+`internal` 拦不住 Java 调用方和反射，所以 `app/src/test/.../BoundaryImportTest.kt` 扫描 `app/src/main` 的全文（import 和内联全限定名都算）：
+
+- `tiiehenry.android.snapshot.provider.` 开头的引用只放行上表前两行和 `api/src/main` 里声明在这个包名下的类（`Providers`、`IProvider`、`FileSystemProvider` 等，测试运行时读取）。通配符 import 和顶层函数一律拒绝。
+- 本模块里不在这个命名空间下的包（目前是 `nota.io`、`nota.lang.reflect`，同样运行时读取）一律拒绝。
+- libsu（`com.topjohnwu.superuser`）只允许 `utils/AppShell.kt`、`SnapshotApp.kt`、`main/MainActivity.kt` import `Shell`。`AppShell` 只配置主 shell（`RootService.bind` 用它启动 root 进程，初始化里的 `newJob()` 是 `nsenter` 和 `set -o pipefail`）；另两处只读 `Shell.getShell().isRoot`。`Shell.cmd(` 等其他调用、`ProcessBuilder(` 和 `Runtime.getRuntime().exec` 在 `app/src/main` 里一律拒绝。
+
 ## 双 Root 服务架构
 
 ```
@@ -62,6 +85,7 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 | `AppLauncher` | 应用启动（`am start --user` 加启动器 Intent） |
 | `TarArgvValidator` | tar argv 白名单（打包 `-cpf -`、解包 `-xpf -`，规则见 [Root 服务架构 · 安全隔离](../../architecture/root-service.md#安全隔离)） |
 | `TarIoPaths` | `callTarCli` 的 stdout / stderr / stdin 必须规范化后落在本应用缓存目录内，且不是符号链接 |
+| `RootExtractTargets` | 解压入口的目标目录：原路径和解析符号链接后的路径都要过 `ExtraItemTargets.checkExtractionTarget` |
 | `PermissionManagementHandler` | 权限操作（`PackageManagerHidden` + `AppOpsManagerHidden` 反射） |
 | `SsaidManagementHandler` | SSAID 读写（直接操作 `settings_ssaid.xml`，API 26/31 双实现）。锁与落盘在 `SsaidStore`：每次调用在进程锁内重读文件，写入后同步落盘，失败返回 `false` |
 | `FileSystemHandler` | 文件系统操作（`calculateTreeSize`、`callTarCli`（压缩侧，用 `ProcessBuilder` 启动 `libtar-cli.so`，argv 经 `TarArgvValidator`、I/O 路径经 `TarIoPaths` 校验，被拒返回 -2）、`chown`、`chownRecursive`（argv `chown -hR`，不可用时逐项 `Os.lchown`）、SELinux 上下文读写、`md5`、`extractTar`） |
@@ -76,6 +100,7 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 | 类 | 职责 |
 |---|------|
 | `FileSystemProviderImpl` | 绑定 `FileSystemManagerRootService`，提供 `FileSystemImpl` |
+| `ExtraItemTargets` | 额外项目路径允许域（纯函数，app 与 Root 进程共用）：`check` 是按包、按分组用户的判断（制作、恢复预检、配置编辑），`checkExtractionTarget` 是 Root 解压入口用的并集判断。对 `app` 公开 |
 | `FileSystemImpl` | 混合文件系统：libsu-nio `FileSystemManager`（普通操作）+ AIDL Binder（特权操作）。`createTarArchive()` 构建 `tar -cpf` 命令 |
 | `FileCompressor` | 实现 `IFileCompressor.Stub()`，路由到 ZSTD/TAR 压缩器 |
 | `IAlgorithmCompressor` | 压缩算法接口 |

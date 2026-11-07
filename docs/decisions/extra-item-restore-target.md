@@ -4,7 +4,7 @@
 
 对应需求：AS-06。
 
-来源：[r02-2](../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md)、[待处理项](../../dev/inbox/security/extra-item-restore-target.md)。
+来源：[r02-2](../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md)、[待处理项](../../archive/dev/inbox/security/extra-item-restore-target.md)。
 
 ## 背景
 
@@ -49,16 +49,23 @@
 - 旧快照：目标在允许域内的不受影响。目标越界的旧快照（例如用户曾配置 `/data/misc/<x>`），普通恢复失败并写明原因；高级恢复里取消勾选该项仍可恢复其余内容。
 - 现有配置：越界路径在下一次制作时让该应用的快照失败并提示；用户在配置页打开该项会看到同一条错误，只能改路径或删除。
 - 文案：三种语言各增加「额外项目 %1$s 的路径 %2$s 不在允许范围」一条，复用在预检、制作和编辑三处。
-- 安全文档：`docs/architecture/cross-cutting/security.md` 的威胁模型把「快照文件被篡改」改为「快照内容和共享存储上的配置是不可信输入」，攻击者写明是无 root 的本地应用和同步对端，缓解措施引用本篇和 r02-2。该文件当前有他人未提交改动，由汇总人安排时机。
+- 安全文档：`docs/architecture/cross-cutting/security.md` 的威胁模型把「快照文件被篡改」改为「快照内容和共享存储上的配置是不可信输入」，攻击者写明是无 root 的本地应用和同步对端，缓解措施引用本篇和 r02-2。已改（2026-11-07）。
 - 不涉及 AIDL 或 `api` 接口变化。
 
 ## 实施与验收
 
-- 新增 `app/.../archive/ExtraItemTargets.kt`：纯函数 `check(path, userId, packageName, archiveDir): Result`，别名表写成一个常量。
+- 新增 `ExtraItemTargets`（落地时放在 `provider`，见下方实施记录）：纯函数 `check(path, userId, packageName, archiveDir)`，别名表写成一个常量。
 - 接入 `RestorePreflight.prepare`（带 `archiveDir` 与 `packageDir`，预检已有这两个参数）、`ArchiveMaker.prepareExtraItemCompression`、`ExtraItemEditBottomSheet.confirmEdit`；`ArchiveRestorer.restoreItems` 的进度行加目标路径。
 - `ExtraItemTargetsTest`：允许用例含 `/storage/emulated/0/Download/x`、`/sdcard/tencent/MicroMsg`、`/data/user/0/{pkg}/files/a`、`/data/data/{pkg}/shared_prefs`、`/storage/emulated/0/Android/data/{pkg}/files`、`/storage/emulated/0/Android/media/other/x`；拒绝用例含 `/data/system/users/0`、`/data/adb/modules`、`/storage/emulated/0`、`/storage/emulated/0/Android`、`/storage/emulated/0/Android/data/other`、`/storage/emulated/0/Android/obb/other`、u=0 时的 `/storage/emulated/1/Download`、`/data/user/0/other`、`/sdcard/../data/system`、当前存档目录的祖先。
 - `RestorePreflightTest` 增加「额外项目目标越界时抛 `ArchiveValidationException`，`verifyFile` 未被调用」；`ExtraItemSnapshotGateTest` 增加「越界路径在压缩前失败」。
 - 真机：把一份快照 meta 里的额外项目目标改成 `/data/local/tmp/as06`，恢复失败且该路径不出现；配置页输入 `/data/system` 不能保存。
+
+实施记录（agent:extra-target-fixer，2026-11-07）：
+
+- 判断函数放在 `provider/.../filesystem/ExtraItemTargets.kt`，不在 `app`，因为 Root 进程的解压入口也要用它；`app` 依赖 `provider`。`check(path, userId, packageName, archiveDir)` 返回 `null` 或拒绝原因。和上文的差别：路径里有 `.` 或 `..` 分量直接拒绝，不先 `normalize`，因为内核先跟随符号链接再处理 `..`，按字面折叠可能放行另一个文件；共享存储在 `/data/media` 上大小写不敏感，`Android` 容器、包名和存档目录祖先都按大小写不敏感比较。`/sdcard` 按分组用户归一，`/storage/self/primary` 与 `/data/data` 只在 u=0 时有效。
+- 三处接入：`RestorePreflight.prepare` 新增 `targetUserId`（`ArchiveRestorer` 传目标应用的用户，其余调用默认用 meta 的用户），对选中的额外项目判断，越界抛带 `extraItemName` 的 `ArchiveValidationException`，在 md5 校验之前；`prepareExtraItemCompression` 新增 `requireAllowedPath`，`ArchiveMaker` 把越界转成带文案的 `ArchiveFailedException`；`ExtraItemEditBottomSheet` 在打开已有项、从选择器选回路径和 `confirmEdit` 三个时刻判断，`confirmEdit` 越界不保存。恢复进度的额外项目行显示 `名称（额外）→ 路径`。
+- Root 侧（上文「拒绝的方案」最后一条的后续）：Root 不知道分组用户和被恢复的包，所以用 `checkExtractionTarget` 取并集：任一用户的共享存储（不含根与四个容器本身）或 `/data/user/{u}/<x>/…`、`/data/user_de/{u}/<x>/…`；数据项解压用的同级临时目录 `/data/user/{u}/.{pkg}.extract-…` 也落在这里。`TarArgvValidator` 要求解包形状必须带 `-C` 且目录在并集内；`FileSystemHandler` 的 `extractTar`、`extractTarFromFd` 与 `callTarCli` 的解包形状再经 `RootExtractTargets`，原路径和 `canonicalPath` 都要通过，建目录前后各判断一次。这一层挡得住 `/data/system`、`/data/adb`、`/data/local/tmp`，挡不住写进别的包的私有目录；解压后的 `move` 也不在校验之内。
+- 测试：`ExtraItemTargetsTest`、`RootExtractTargetsTest`、`TarArgvValidatorTest`（解包形状）、`RestorePreflightTest`、`ExtraItemSnapshotGateTest`、`FilePickerPathsTest`。真机三项未做。
 
 ## 现行入口
 

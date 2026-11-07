@@ -6,6 +6,7 @@ import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.SharedApks
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
+import tiiehenry.android.app.snapshot.archive.make.TaskSession
 import tiiehenry.android.app.snapshot.main.launch.exception.InstallFailedException
 import tiiehenry.android.app.snapshot.main.launch.exception.MissingDataFileException
 import tiiehenry.android.snapshot.app.IAppManager
@@ -32,7 +33,8 @@ object ApkInstaller {
         dataItem: MetaDataItem,
         packageName: String,
         userId: Int,
-        callback: DataItemCallback
+        callback: DataItemCallback,
+        session: TaskSession,
     ): Boolean {
         Log.i(TAG, "restoreApk: $packageName")
         val archiveDir = SharedApks.dir(
@@ -72,7 +74,7 @@ object ApkInstaller {
             val decompressor = fs.compressor
             val algorithm = dataItem.algorithm.orEmpty().ifEmpty { decompressor.detectAlgorithm(archivedApksFile) }
             val task = decompressor.decompress(algorithm, archivedApksFile, tempDir, compressCallback)
-            task.start()
+            session.startAttached(task)
 
             var state = task.state()
             while (state == CompressState.COMPRESS_STATE_RUNNING || state == CompressState.COMPRESS_STATE_NONE) {
@@ -90,6 +92,10 @@ object ApkInstaller {
 
             if (apkFiles.isEmpty()) {
                 throw MissingDataFileException(dataItem, tempDir)
+            }
+            // pm install cannot be interrupted once started; force cancel only takes effect before it.
+            if (session.isForceCancelled) {
+                throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, "cancelled")
             }
 
             if (apkFiles.size == 1) {

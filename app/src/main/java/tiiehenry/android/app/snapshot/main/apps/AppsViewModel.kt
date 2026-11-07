@@ -193,7 +193,7 @@ class AppsViewModel : ViewModel() {
          * 预计算所有应用的标签（只计算轻量级的内置标签）。在后台线程调用。
          */
         fun preloadAppTags(appsMap: Map<UserInfoHide, List<AppInfo>>) {
-            val allApps = appsMap.flatMap { it.value }.distinctBy { it.packageName }
+            val allApps = appsMap.flatMap { it.value }.distinctBy { AppTagHelper.cacheKey(it) }
             allApps.forEach { AppTagHelper.getAppTags(it) }
         }
     }

@@ -20,8 +20,8 @@ summary: "与 TimelineBatchOperator 的对照表、集成代码片段"
 |------|----------------------|------------------|
 | 置 busy | `timelineViewModel.isBatchRunning = true` | `snapshotViewModel.isBatchRunning = true` |
 | 进度对话框 | `GroupItemsProgressDialog` + `setTotalProgress` | 相同 |
-| 取消 | `AtomicBoolean isCancelled`；取消后当前项完成后停止 | 相同 |
-| 主循环 | `while (index < size && !cancelled)` | 相同 |
+| 取消 | `TaskSession`：普通取消做完当前应用后停止，强制取消立即中断并报告部分恢复（AS-07） | 相同 |
+| 主循环 | 共用 `runGroupRestoreLoop` | 相同 |
 | 进度文案 | label / packageName / currentItem | label / packageName / **快照名** |
 | 运行时解析 | `TimelineRepository.resolveEntry(key, groups, range)` | `GroupBatchRestorePlanner.resolveTaskAt(task, groups)` |
 | 快照选取 | `TimelineRepository.resolveArchive(archives, strategy)` | `ArchiveResolver.pick(archives, strategy, record)` |

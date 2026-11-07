@@ -18,7 +18,7 @@ import java.io.IOException
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
-object TarDecompressor {
+internal object TarDecompressor {
     private const val TAG = "TarDecompressor"
 
     fun decompress(

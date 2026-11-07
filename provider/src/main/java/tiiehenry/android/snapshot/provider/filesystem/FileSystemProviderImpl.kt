@@ -17,7 +17,7 @@ import tiiehenry.android.snapshot.provider.service.SnapShotRootServiceClient
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-class FileSystemProviderImpl(
+internal class FileSystemProviderImpl(
     context: Context,
     private val serviceClient: SnapShotRootServiceClient
 ) : FileSystemProvider(context) {

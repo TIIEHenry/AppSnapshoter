@@ -24,7 +24,7 @@ import tiiehenry.android.snapshot.provider.service.handler.APP_OP_MODE_UNREAD
 import tiiehenry.android.snapshot.provider.service.SnapShotRootServiceClient
 import java.lang.reflect.Field
 
-class AppManagerImpl(
+internal class AppManagerImpl(
     private val context: Context,
     private val rootServiceClient: SnapShotRootServiceClient
 ) : IAppManager {
@@ -168,8 +168,12 @@ class AppManagerImpl(
         }
     }
 
+    /**
+     * -1 when the package has no uid. A root-side or connection failure throws instead, so
+     * snapshot metadata never mistakes it for a uid.
+     */
     override fun getPackageUid(packageName: String, userId: Int): Int {
-        return runBlocking { safeCall("getPackageUid", -1) { getPackageUid(packageName, userId) } }
+        return runBlocking { rootService().getPackageUid(packageName, userId) }
     }
 
     override fun getUserHandle(userId: Int): UserHandle? {

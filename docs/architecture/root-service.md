@@ -146,8 +146,9 @@ ProvidersImpl                    ← 实现 Providers 接口，服务入口
 
 - Root 进程崩溃不影响 UI 进程
 - AIDL 只暴露已声明的操作。`Impl.onTransact` 对每个 AIDL 方法校验 `Binder.getCallingUid()` 等于本应用 uid（Root 进程上下文的 `applicationInfo.uid`），否则抛 `SecurityException`；libsu 自己不校验绑定方
-- `callTarCli` 先经 `TarArgvValidator` 校验 argv，只接受两种形状：打包 `tar -cpf - [-C <绝对路径>] [--exclude=<模式>] [-X <绝对路径>] [--add-file=<名字>] [-- <名字>...]`，解包 `tar -xpf - [-C <绝对路径>]`。归档只能是 `-`；模式簇只能由 `c`/`x`、`p`、`f` 组成且 `f` 在末尾；`--` 之前不收裸操作数；其余选项（含 `-I`、`--use-compress-program`、`--to-command`、`--checkpoint-action`、`-F`/`--info-script`、`--rsh-command`、`-T`）一律拒绝。`stdOut`、`stdErr` 必须是本应用缓存目录内的 FIFO 或尚不存在的路径，`pipeFile` 必须是缓存目录内的 FIFO 或普通文件；路径规范化后判断归属，路径本身是符号链接也拒绝（`TarIoPaths`）。被拒时返回 `FileSystemHandler.TAR_REJECTED`（-2），tar 无法启动返回 -1。校验与打开之间仍有竞态窗口，缓存目录归 app uid 所有
+- `callTarCli` 先经 `TarArgvValidator` 校验 argv，只接受两种形状：打包 `tar -cpf - [-C <绝对路径>] [--exclude=<模式>] [-X <绝对路径>] [--add-file=<名字>] [-- <名字>...]`，解包 `tar -xpf - -C <绝对路径>`（`-C` 必填，目录须过 `ExtraItemTargets.checkExtractionTarget`）。归档只能是 `-`；模式簇只能由 `c`/`x`、`p`、`f` 组成且 `f` 在末尾；`--` 之前不收裸操作数；其余选项（含 `-I`、`--use-compress-program`、`--to-command`、`--checkpoint-action`、`-F`/`--info-script`、`--rsh-command`、`-T`）一律拒绝。`stdOut`、`stdErr` 必须是本应用缓存目录内的 FIFO 或尚不存在的路径，`pipeFile` 必须是缓存目录内的 FIFO 或普通文件；路径规范化后判断归属，路径本身是符号链接也拒绝（`TarIoPaths`）。被拒时返回 `FileSystemHandler.TAR_REJECTED`（-2），tar 无法启动返回 -1。校验与打开之间仍有竞态窗口，缓存目录归 app uid 所有
 - 恢复解包的 argv（`extractTarArgv`）同样经 `TarArgvValidator`
+- 解压入口 `extractTar`、`extractTarFromFd`（以及 `callTarCli` 收到的解包形状）在建目录前后各用 `RootExtractTargets` 判断一次目标：原路径和 `canonicalPath` 解析符号链接后的路径都要落在额外项目允许域对所有用户和包取的并集内，即任一用户的共享存储（不含根和 `Android`、`Android/data|obb|media` 四个容器本身）或 `/data/user/{u}/<x>/…`、`/data/user_de/{u}/<x>/…`（别名 `/sdcard`、`/storage/self/primary`、`/data/media/{u}`、`/data/data`），路径含 `.` 或 `..` 分量一律拒绝。Root 侧不知道正在恢复的包和分组用户，按包的判断由 app 侧的 `ExtraItemTargets.check` 做，见 [额外项目的路径允许域](../decisions/extra-item-restore-target.md)。解压后把临时目录换到目标位置用的 `move` 不在这层校验之内
 - 压缩和解压的字节流用 `ParcelFileDescriptor` 传递。仍有方法接收路径，见 [安全](cross-cutting/security.md)
 - Handler 模式隔离各领域，互不影响
 

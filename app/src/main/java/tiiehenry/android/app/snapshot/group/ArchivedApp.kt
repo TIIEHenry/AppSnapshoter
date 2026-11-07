@@ -103,8 +103,8 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
                 )
                 archiveAppInfo.archiveLabel = packageInfo.label
                 archiveAppInfo.archiveIconFile = iconFile
-                val dataItems = dataItemsReader(metaInfo.dataItems, archiveDir)
-                val extraItems = readExtraItems(metaInfo.extraItems, archiveDir)
+                val dataItems = dataItemsReader(fs, metaInfo.dataItems, archiveDir)
+                val extraItems = readExtraItems(fs, metaInfo.extraItems, archiveDir)
                 val archiveItem = ArchiveItem(
                     metaInfo,
                     archiveAppInfo,
@@ -136,6 +136,7 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
     }
 
     private fun readExtraItems(
+        fs: IFileSystem,
         raw: Map<*, *>?,
         archiveDir: String
     ): Map<MetaDataItem, String> {
@@ -144,7 +145,7 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
         for ((key, value) in raw) {
             if (key !is String || value !is String) continue
             try {
-                parsed[extraItemReader(key, archiveDir)] = value
+                parsed[extraItemReader(fs, key, archiveDir)] = value
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -174,19 +175,20 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
         internal var metaReader: (IFileSystem, String) -> MetaInfo? = { fs, path ->
             MetaInfoHelper.read(fs, path)
         }
-        internal var dataItemsReader: (List<String>?, String) -> List<MetaDataItem> = { names, dir ->
-            if (names.isNullOrEmpty()) emptyList() else MetaInfoHelper.readDataItems(names, dir)
-        }
-        internal var extraItemReader: (String, String) -> MetaDataItem = { name, dir ->
-            MetaInfoHelper.readDataItem(name, dir)
+        internal var dataItemsReader: (IFileSystem, List<String>?, String) -> List<MetaDataItem> =
+            { fs, names, dir ->
+                if (names.isNullOrEmpty()) emptyList() else MetaInfoHelper.readDataItems(fs, names, dir)
+            }
+        internal var extraItemReader: (IFileSystem, String, String) -> MetaDataItem = { fs, name, dir ->
+            MetaInfoHelper.readDataItem(fs, name, dir)
         }
 
         internal fun resetArchiveReaders() {
             metaReader = { fs, path -> MetaInfoHelper.read(fs, path) }
-            dataItemsReader = { names, dir ->
-                if (names.isNullOrEmpty()) emptyList() else MetaInfoHelper.readDataItems(names, dir)
+            dataItemsReader = { fs, names, dir ->
+                if (names.isNullOrEmpty()) emptyList() else MetaInfoHelper.readDataItems(fs, names, dir)
             }
-            extraItemReader = { name, dir -> MetaInfoHelper.readDataItem(name, dir) }
+            extraItemReader = { fs, name, dir -> MetaInfoHelper.readDataItem(fs, name, dir) }
         }
     }
 }

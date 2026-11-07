@@ -835,7 +835,7 @@ class AppDataRepository private constructor() {
                     group.path = normalized
                     if (newName != null) group.name = newName
                     if (userId != null) group.userId = userId
-                    group.config.save()
+                    group.config.saveGroupData()
 
                     // Same set, basename changed → rewrite groupOrder
                     if (oldBase != newBase) {
@@ -1083,7 +1083,7 @@ class AppDataRepository private constructor() {
                         }
                     }
                     group.config.groupConfigData.membershipMode = mode.toStorage()
-                    group.config.save()
+                    group.config.saveGroupData()
                     reloadGroupsLocked(context, fileSystem, appManager)
                     SetMembershipModeResult.Ok
                 }

@@ -21,7 +21,7 @@ import java.io.File
 /**
  * 包管理委托 - 负责包查询、安装、卸载
  */
-class PackageManagerDelegate(
+internal class PackageManagerDelegate(
     private val mPackageManager: PackageManager,
     private val mPackageManagerHidden: PackageManagerHidden,
     private val mUserManager: android.os.UserManagerHidden

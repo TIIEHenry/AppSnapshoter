@@ -22,7 +22,7 @@ import java.io.IOException
 /**
  * 所有File文件操作都需要通过IFileSystem
  */
-object TarCompressor : IAlgorithmCompressor {
+internal object TarCompressor : IAlgorithmCompressor {
     private const val TAG = "TarCompressor"
 
     /**

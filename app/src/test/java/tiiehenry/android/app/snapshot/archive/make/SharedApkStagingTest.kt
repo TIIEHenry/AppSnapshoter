@@ -12,8 +12,10 @@ import tiiehenry.android.app.snapshot.archive.SharedApks
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPackageInfo
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
+import tiiehenry.android.app.snapshot.instance.InstanceNames
+import tiiehenry.android.app.snapshot.instance.InstancePaths
 
-/** 验收：r03-6。 */
+/** 验收：r03-6、AS-02.3。 */
 class SharedApkStagingTest {
     private val fs = MemoryArchiveFs().install()
     private val packageDir = "/g/com.a"
@@ -78,6 +80,22 @@ class SharedApkStagingTest {
         ArchiveManager.discardUnpublishedSharedApk(fs, packageDir, staged)
         assertTrue(fs.exists("${staged.apkDir}/${staged.payloadName}"))
         assertTrue(fs.exists("${staged.apkDir}/${staged.descriptorName}"))
+    }
+
+    @Test fun `failed instance backup keeps the APK while its committing slot remains and reclaims it after`() {
+        val id = InstanceNames.newId()
+        val committing = "$packageDir/${InstancePaths.ROOT_DIR}/$id${InstancePaths.COMMITTING_SUFFIX}"
+        stage()
+        publishStagedSharedApk(fs, staged)
+        fs.mkdirs(committing)
+        fs.write("$committing/${MetaInfoHelper.PENDING_META_INFO_FILE_NAME}", "{}")
+        fs.delete(pending)
+        ArchiveManager.discardUnpublishedSharedApk(fs, packageDir, staged)
+        assertTrue(fs.exists("${staged.apkDir}/${staged.payloadName}"))
+
+        fs.delete(committing)
+        ArchiveManager.discardUnpublishedSharedApk(fs, packageDir, staged)
+        assertFalse(fs.exists("${staged.apkDir}/${staged.payloadName}"))
     }
 
     @Test fun `snapshot without a new APK discards nothing`() {

@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
+/** 验收：AS-03.5。 */
 public class SettingsStateEncodingTest {
 
     @Test

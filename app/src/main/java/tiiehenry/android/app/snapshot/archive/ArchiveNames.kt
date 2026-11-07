@@ -36,11 +36,13 @@ internal fun archiveChildStaysInside(directory: String, name: String, suffix: St
 
 /**
  * Name and path checks both pass before any extra item is compressed.
- * A conflict or a name that normalizes outside [archiveDir] throws and does not call [compress].
+ * A conflict, a name that normalizes outside [archiveDir], or a source path refused by
+ * [requireAllowedPath] throws and does not call [compress].
  */
 internal fun prepareExtraItemCompression(
     archiveDir: String,
     enabledNames: List<String>,
+    requireAllowedPath: (String) -> Unit,
     compress: (String) -> Unit,
 ) {
     if (extraItemNamesConflict(enabledNames)) {
@@ -51,5 +53,6 @@ internal fun prepareExtraItemCompression(
             throw IOException(name)
         }
     }
+    enabledNames.forEach(requireAllowedPath)
     enabledNames.forEach(compress)
 }

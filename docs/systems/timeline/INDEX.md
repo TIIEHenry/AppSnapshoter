@@ -37,7 +37,7 @@ summary: "按时间区域跨分组浏览快照，热力图、搜索、多选批�
 - **数据源**：内存过滤 `SnapshotViewModel.groupList`，不额外扫盘
 - **列表粒度**：`(groupId, packageName, userId)` 一行
 - **时间筛选**：`TimePreset` 枚举（TODAY、YESTERDAY、LAST_7_DAYS、LAST_30_DAYS、CUSTOM）。Chip 选中态以 `TimelineViewModel.timeRange` 实际生效的预设为准；「自定义」Chip 靠点击打开日期选择器，已选中时再点也能改区间，取消则回到打开前的 Chip 与区间
-- **查询**：`TimelineViewModel` 经 `LatestQueryRunner` 查询，新查询取消旧查询，只有最后一次的结果写入 `entries`
+- **查询**：`TimelineViewModel` 经 `LatestQueryRunner` 查询，新查询取消旧查询，只有最后一次的结果写入 `entries`（AS-24）
 - **日期显示**：分组标题、热力图、自定义 Chip 由 `TimelineDateFormats` 按界面语言取格式（`DateFormat.getBestDateTimePattern`），不写死中文「年/月/日」
 - **热力图**：`TimelineHeatmapView` 颜色深浅表示快照密度
 - **搜索**：`CollapsibleSearchController` + `layout_search_field`；Chip 行右侧图标展开，`TimelineTextHighlight` 高亮匹配文本

@@ -11,6 +11,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+/** 验收：AS-24.1。 */
 class LatestQueryRunnerTest {
 
     @Test fun `older query finishing last does not overwrite the newer result`() = runBlocking {

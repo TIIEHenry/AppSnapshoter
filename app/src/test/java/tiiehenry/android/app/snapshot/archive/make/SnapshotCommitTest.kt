@@ -3,6 +3,7 @@ package tiiehenry.android.app.snapshot.archive.make
 import org.junit.Assert.*
 import org.junit.Test
 
+/** 验收：AS-14.1。 */
 class SnapshotCommitTest {
     @Test fun `metadata failure cannot publish or uninstall`() {
         val events = mutableListOf<String>()

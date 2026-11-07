@@ -9,16 +9,15 @@ import androidx.annotation.StringRes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.coroutineContext
 import java.util.concurrent.atomic.AtomicReference
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
+import tiiehenry.android.app.snapshot.archive.make.TaskSession
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.config.CompressItems
@@ -78,12 +77,16 @@ object ArchiveRestorer {
     /**
      * 调用方必须已持有 [ArchivedApp.packageDir] 的占用（全局批处理或该目录的包级锁）；
      * 这里不再取锁，因为锁不可重入，再取会拒绝调用方自己。
+     *
+     * 取消语义见 AS-07：改写起点前被取消抛 [RestoreCancelledException]；之后协程取消不中断，
+     * [session] 的强制取消抛 [PartialRestoreException]。
      */
     suspend fun restoreArchiveSuspend(
         context: Context,
         archivedApp: ArchivedApp,
         archiveItem: ArchiveItem,
         recordRestore: Boolean = true,
+        session: TaskSession = TaskSession(),
     ) {
         requirePackageOpHeld(AppDataRepository.getInstance().packageOpGuard, archivedApp.packageDir)
         val snapShotApp = SnapshotApp.getInstance()
@@ -100,7 +103,7 @@ object ArchiveRestorer {
             archiveItem,
             noOpDialog,
             recordRestore,
-            beforeOverwrite = { coroutineContext.ensureActive() },
+            session,
         )
 
         errorRef.get()?.let { throw it }
@@ -251,7 +254,7 @@ object ArchiveRestorer {
         archiveItem: ArchiveItem,
         loadingDialog: IItemProgressDialog,
         recordRestore: Boolean = true,
-        beforeOverwrite: suspend () -> Unit = {},
+        session: TaskSession = TaskSession(),
     ) {
         validateRestoreUserId(archiveItem)
         validateRestorePackage(context, archivedApp, archiveItem)
@@ -285,32 +288,35 @@ object ArchiveRestorer {
             }
         }
         val plan = prepareRestore(context, fs, archivedApp, archiveItem, null, needInstallApk, checkPermissions = true)
-        stopBeforeRestore(context, appManager, packageName, userId, installed, plan)
-        val needRestoreDataItems = plan.dataItems
-        val extraItems = plan.extraItems
-
-        if (!restoreItems(
-                needRestoreDataItems,
-                extraItems,
-                loadingDialog,
-                fs,
-                appManager,
-                archivedApp,
-                archiveItem,
-                appInfo,
-                packageName,
-                userId,
-                callback,
-                beforeOverwrite,
-            )
-        ) return
-
-        val sideWarnings = completeRestore(
-            recordRestore,
-            writeRecord = { RestoreRecordWriter.onRestoreSuccess(archivedApp, archiveItem) },
+        val sideWarnings = rewriteFromStart(
+            session,
+            cancelledMessage = { context.getString(R.string.archive_restore_cancelled_untouched) },
         ) {
-            PermissionRestorer.restorePermissions(loadingDialog, archiveItem, plan.permissions, appManager, packageName, userId)
-        }
+            stopBeforeRestore(context, appManager, packageName, userId, installed, plan)
+            if (!restoreItems(
+                    context,
+                    plan.dataItems,
+                    plan.extraItems,
+                    loadingDialog,
+                    fs,
+                    appManager,
+                    archivedApp,
+                    archiveItem,
+                    appInfo,
+                    packageName,
+                    userId,
+                    callback,
+                    session,
+                )
+            ) return@rewriteFromStart null
+
+            completeRestore(
+                recordRestore,
+                writeRecord = { RestoreRecordWriter.onRestoreSuccess(archivedApp, archiveItem) },
+            ) {
+                PermissionRestorer.restorePermissions(loadingDialog, archiveItem, plan.permissions, appManager, packageName, userId)
+            }
+        } ?: return
         withContext(Dispatchers.Main) {
             loadingDialog.dismissItem()
             showRestoreSuccess(context, R.string.archive_restore_success, plan.warnings + sideWarnings)
@@ -404,35 +410,40 @@ object ArchiveRestorer {
         val plan = prepareRestore(
             context, fs, archivedApp, archiveItem, selectedTypes, needInstallApk, restorePermissions
         )
-        stopBeforeRestore(context, appManager, packageName, userId, installed, plan)
-        val needRestoreDataItems = plan.dataItems
-        val selectedExtraItems = plan.extraItems
-
-        if (!restoreItems(
-                needRestoreDataItems,
-                selectedExtraItems,
-                loadingDialog,
-                fs,
-                appManager,
-                archivedApp,
-                archiveItem,
-                appInfo,
-                packageName,
-                userId,
-                callback
-            )
-        ) return
-
-        val sideWarnings = completeRestore(
-            recordRestore = coversAllSnapshotItems(archiveItem.metaInfo, selectedTypes, apkRequired = !installedApkMatches),
-            writeRecord = { RestoreRecordWriter.onRestoreSuccess(archivedApp, archiveItem) },
+        val session = TaskSession()
+        val sideWarnings = rewriteFromStart(
+            session,
+            cancelledMessage = { context.getString(R.string.archive_restore_cancelled_untouched) },
         ) {
-            if (restorePermissions) {
-                PermissionRestorer.restorePermissions(loadingDialog, archiveItem, plan.permissions, appManager, packageName, userId)
-            } else {
-                emptyList()
+            stopBeforeRestore(context, appManager, packageName, userId, installed, plan)
+            if (!restoreItems(
+                    context,
+                    plan.dataItems,
+                    plan.extraItems,
+                    loadingDialog,
+                    fs,
+                    appManager,
+                    archivedApp,
+                    archiveItem,
+                    appInfo,
+                    packageName,
+                    userId,
+                    callback,
+                    session,
+                )
+            ) return@rewriteFromStart null
+
+            completeRestore(
+                recordRestore = coversAllSnapshotItems(archiveItem.metaInfo, selectedTypes, apkRequired = !installedApkMatches),
+                writeRecord = { RestoreRecordWriter.onRestoreSuccess(archivedApp, archiveItem) },
+            ) {
+                if (restorePermissions) {
+                    PermissionRestorer.restorePermissions(loadingDialog, archiveItem, plan.permissions, appManager, packageName, userId)
+                } else {
+                    emptyList()
+                }
             }
-        }
+        } ?: return
         withContext(Dispatchers.Main) {
             loadingDialog.dismissItem()
             showRestoreSuccess(context, R.string.archive_advanced_restore_success, plan.warnings + sideWarnings)
@@ -459,9 +470,12 @@ object ArchiveRestorer {
             },
             checkPermissions = checkPermissions,
             readPermissions = { path -> MetaInfoHelper.readPermissions(fs, path) },
+            targetUserId = archiveItem.appInfo.userId,
         )
     } catch (e: ArchiveValidationException) {
-        throw IllegalStateException(context.getString(R.string.archive_validation_failed, e.invalidPath), e)
+        val message = e.extraItemName?.let { context.getString(R.string.extra_item_path_not_allowed, it, e.invalidPath) }
+            ?: context.getString(R.string.archive_validation_failed, e.invalidPath)
+        throw IllegalStateException(message, e)
     }
 
     private fun stopBeforeRestore(
@@ -480,7 +494,9 @@ object ArchiveRestorer {
         }
     }
 
+    /** 返回 false 表示失败已交给 [loadingDialog]；强制取消抛 [PartialRestoreException]，不经对话框。 */
     private suspend fun restoreItems(
+        context: Context,
         needRestoreDataItems: MutableList<MetaDataItem>,
         extraItems: Map<MetaDataItem, String>,
         loadingDialog: IItemProgressDialog,
@@ -492,23 +508,10 @@ object ArchiveRestorer {
         packageName: String,
         userId: Int,
         callback: DataItemCallback,
-        beforeOverwrite: suspend () -> Unit = {},
+        session: TaskSession,
     ): Boolean {
-        var currentIndex = 0
-        val totalItems = needRestoreDataItems.size + extraItems.size
-
-        try {
-            beforeEachAppDataOverwrite(needRestoreDataItems, beforeOverwrite) { dataItem ->
-                currentIndex++
-                val progress = (currentIndex * 100) / totalItems
-                val itemName = dataItem.name
-
-                withContext(Dispatchers.Main) {
-                    loadingDialog.setCurrentItem("$itemName")
-                    loadingDialog.setItemProgress(progress)
-                }
-
-                beforeOverwrite()
+        val dataSteps = needRestoreDataItems.map { dataItem ->
+            RestoreStep(dataItem.name) {
                 restoreDataItem(
                     fs,
                     appManager,
@@ -519,31 +522,56 @@ object ArchiveRestorer {
                     packageName,
                     userId,
                     callback,
-                    loadingDialog
+                    loadingDialog,
+                    session,
                 )
             }
-
-            if (extraItems.isNotEmpty()) {
-                Log.i(TAG, "开始恢复 ${extraItems.size} 个额外项目")
-                beforeEachAppDataOverwrite(extraItems.entries.toList(), beforeOverwrite) { (extraDataItem, extraPath) ->
-                    currentIndex++
-                    val progress = (currentIndex * 100) / totalItems
-                    val itemName = extraDataItem.name
-
-                    withContext(Dispatchers.Main) {
-                        loadingDialog.setCurrentItem("$itemName (额外)")
-                        loadingDialog.setItemProgress(progress)
-                    }
-                    beforeOverwrite()
-                    DataRestorer.restoreExtraItem(
-                        fs,
-                        archiveItem,
-                        extraDataItem,
-                        extraPath,
-                        callback
-                    )
-                }
+        }
+        val extraSteps = extraItems.map { (extraDataItem, extraPath) ->
+            RestoreStep(extraDataItem.name) {
+                DataRestorer.restoreExtraItem(
+                    fs,
+                    archiveItem,
+                    extraDataItem,
+                    extraPath,
+                    callback,
+                    session,
+                )
             }
+        }
+        val steps = dataSteps + extraSteps
+        if (extraItems.isNotEmpty()) Log.i(TAG, "恢复 ${extraItems.size} 个额外项目")
+
+        try {
+            runRestoreSteps(
+                steps,
+                session,
+                onStep = { index, step ->
+                    val label = if (index < dataSteps.size) step.name else context.getString(
+                        R.string.archive_restore_extra_progress,
+                        step.name,
+                        extraItems.values.elementAt(index - dataSteps.size),
+                    )
+                    withContext(Dispatchers.Main) {
+                        loadingDialog.setCurrentItem(label)
+                        loadingDialog.setItemProgress(((index + 1) * 100) / steps.size)
+                    }
+                },
+                partial = { replaced, notReplaced ->
+                    val none = context.getString(R.string.archive_restore_partial_none)
+                    PartialRestoreException(
+                        context.getString(
+                            R.string.archive_restore_partial,
+                            replaced.joinToString(", ").ifEmpty { none },
+                            notReplaced.joinToString(", ").ifEmpty { none },
+                        ),
+                        replaced,
+                        notReplaced,
+                    )
+                },
+            )
+        } catch (e: PartialRestoreException) {
+            throw e
         } catch (e: Exception) {
             withContext(Dispatchers.Main) {
                 loadingDialog.setItemException(e)
@@ -563,7 +591,8 @@ object ArchiveRestorer {
         packageName: String,
         userId: Int,
         callback: DataItemCallback,
-        loadingDialog: IItemProgressDialog
+        loadingDialog: IItemProgressDialog,
+        session: TaskSession,
     ) {
         when (dataItem.name) {
             CompressItems.COMPRESS_ITEM_APK -> {
@@ -575,7 +604,8 @@ object ArchiveRestorer {
                     dataItem,
                     packageName,
                     userId,
-                    callback
+                    callback,
+                    session,
                 )
             }
 
@@ -586,16 +616,17 @@ object ArchiveRestorer {
                     archiveItem,
                     dataItem,
                     appInfo.getPackageDataDir(),
-                    callback
+                    callback,
+                    session,
                 )
             }
 
             CompressItems.COMPRESS_ITEM_USER -> {
-                DataRestorer.restoreData(fs, appManager, archiveItem, dataItem, appInfo.getUserDir(), callback)
+                DataRestorer.restoreData(fs, appManager, archiveItem, dataItem, appInfo.getUserDir(), callback, session)
             }
 
             CompressItems.COMPRESS_ITEM_USER_DE -> {
-                DataRestorer.restoreData(fs, appManager, archiveItem, dataItem, appInfo.getUserDeDir(), callback)
+                DataRestorer.restoreData(fs, appManager, archiveItem, dataItem, appInfo.getUserDeDir(), callback, session)
             }
 
             CompressItems.COMPRESS_ITEM_OBB -> {
@@ -605,7 +636,8 @@ object ArchiveRestorer {
                     archiveItem,
                     dataItem,
                     appInfo.getPackageObbDir(),
-                    callback
+                    callback,
+                    session,
                 )
             }
 
@@ -616,7 +648,8 @@ object ArchiveRestorer {
                     archiveItem,
                     dataItem,
                     appInfo.getPackageMediaDir(),
-                    callback
+                    callback,
+                    session,
                 )
             }
 
@@ -693,17 +726,6 @@ internal fun coversAllSnapshotItems(metaInfo: MetaInfo, selectedTypes: Set<Strin
         metaInfo.extraItems.orEmpty().keys.map { it.removeSuffix(suffix) } +
         listOfNotNull(CompressItems.COMPRESS_ITEM_APK.takeIf { apkRequired })
     return selectedTypes.containsAll(required)
-}
-
-internal suspend fun <T> beforeEachAppDataOverwrite(
-    entries: List<T>,
-    beforeOverwrite: suspend () -> Unit,
-    overwrite: suspend (T) -> Unit,
-) {
-    for (entry in entries) {
-        beforeOverwrite()
-        overwrite(entry)
-    }
 }
 
 /**

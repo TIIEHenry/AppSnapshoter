@@ -11,7 +11,10 @@ import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.instance.AppInstance
 
-/** 验收：AS-11.1、AS-11.2（`bind_requires_external_id_and_ownership`、`unbind_only_clears_own_binding`）。 */
+/**
+ * 验收：AS-11.1、AS-11.2（`bind_requires_external_id_and_ownership`、`unbind_only_clears_own_binding`）；
+ * AS-20.1、AS-20.2、AS-20.3（确认可达、轮询超时、确认后 `RUNNING`）；AS-21.1（`mcp_status_reports_listen_failure`）。
+ */
 class ExternalAccessTest {
     private val caller = CallerId("com.harnessmanager.android", "abc")
 

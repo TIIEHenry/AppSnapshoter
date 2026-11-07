@@ -10,7 +10,7 @@ import android.graphics.drawable.Drawable
  * @param drawable 要转换的 Drawable，为 null 时返回 null
  * @return 转换后的 Bitmap，如果输入为 null 则返回 null
  */
-fun drawableToBitmap(drawable: Drawable?): Bitmap? {
+internal fun drawableToBitmap(drawable: Drawable?): Bitmap? {
     if (drawable == null) return null
     if (drawable is BitmapDrawable && drawable.bitmap != null) {
         return drawable.bitmap

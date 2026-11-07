@@ -20,7 +20,7 @@ Root 权限是双刃剑。设计目标：
 - 双 Root 服务分离：主服务（业务逻辑）和文件 I/O 服务（libsu-nio）
 - Handler 模式隔离各领域（应用管理、权限、SSAID、文件系统）
 
-这些是目标，不是对现状的陈述。现状，包括 app 进程的 libsu 主 shell、`callTarCli` 尚无 argv 白名单、模块边界尚无机械检查和对外控制面，见 [安全策略](docs/architecture/cross-cutting/security.md)。
+这些是目标，不是对现状的陈述。现状，包括 app 进程的 libsu 主 shell、`callTarCli` 的 argv 白名单与 I/O 路径限制、按路径工作的 Root 文件方法仍接受任意路径、模块边界尚无机械检查和对外控制面，见 [安全策略](docs/architecture/cross-cutting/security.md)。
 
 ### 3. 配置简单，存储透明
 

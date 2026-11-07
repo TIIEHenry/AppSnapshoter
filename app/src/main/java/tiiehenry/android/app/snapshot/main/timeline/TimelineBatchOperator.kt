@@ -14,6 +14,7 @@ import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
+import tiiehenry.android.app.snapshot.archive.make.TaskSession
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
 import tiiehenry.android.app.snapshot.archive.manage.succeeded
 import tiiehenry.android.app.snapshot.archive.restore.ArchiveRestorer
@@ -22,9 +23,8 @@ import tiiehenry.android.app.snapshot.databinding.ItemSuccessAppBinding
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.main.launch.batch.launchGlobalBatch
+import tiiehenry.android.app.snapshot.main.launch.batch.runGroupRestoreLoop
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.GroupItemsProgressDialog
-import java.util.concurrent.atomic.AtomicBoolean
-
 class TimelineBatchOperator(
     private val context: Context,
     private val coroutineScope: CoroutineScope,
@@ -53,13 +53,12 @@ class TimelineBatchOperator(
         val loadingDialog = GroupItemsProgressDialog(context)
         loadingDialog.setTotalProgress(entries.size)
         val result = BatchResult()
-        val isCancelled = AtomicBoolean(false)
-        val isForceCancelled = AtomicBoolean(false)
+        val session = TaskSession()
         val startTime = System.currentTimeMillis()
 
         loadingDialog.setOnCancelListener {
-            isCancelled.set(true)
-            loadingDialog.setFinishButtonAsForceCancel { isForceCancelled.set(true) }
+            session.cancel()
+            loadingDialog.setFinishButtonAsForceCancel { session.cancel(force = true) }
             loadingDialog.setLabel(context.getString(R.string.timeline_batch_cancelled))
         }
         bindResultListeners(loadingDialog, result)
@@ -74,36 +73,37 @@ class TimelineBatchOperator(
                     System.currentTimeMillis() - startTime,
                     result.succeeded.size,
                     result.failed.size,
-                    isCancelled.get()
+                    session.isCancelled
                 )
             },
         ) {
-            var currentIndex = 0
-            while (currentIndex < entries.size && !isCancelled.get()) {
-                val entry = entries[currentIndex]
-                withContext(Dispatchers.Main) {
-                    loadingDialog.setProgress(currentIndex + 1)
-                    loadingDialog.setLabel(entry.appLabel)
-                    loadingDialog.setPackageName(entry.key.packageName)
-                    loadingDialog.setCurrentItem(entry.groupName)
-                }
-
-                try {
-                    val resolved = TimelineRepository.resolveEntry(entry.key, groups, timeRange)
-                    if (resolved == null) {
-                        result.failed.add(entry.key to IllegalStateException(context.getString(R.string.timeline_entry_stale)))
-                    } else {
-                        val (archivedApp, matchingArchives) = resolved
-                        val archiveToRestore = TimelineRepository.resolveArchive(matchingArchives, strategy)
-                        ArchiveRestorer.restoreArchiveSuspend(context, archivedApp, archiveToRestore)
-                        result.succeeded.add(entry.key to archivedApp)
+            runGroupRestoreLoop(
+                taskCount = entries.size,
+                session = session,
+                resolve = { index ->
+                    TimelineRepository.resolveEntry(entries[index].key, groups, timeRange)
+                        ?.let { (archivedApp, matchingArchives) ->
+                            archivedApp to TimelineRepository.resolveArchive(matchingArchives, strategy)
+                        }
+                },
+                onItem = { index, _ ->
+                    val entry = entries[index]
+                    withContext(Dispatchers.Main) {
+                        loadingDialog.setProgress(index + 1)
+                        loadingDialog.setLabel(entry.appLabel)
+                        loadingDialog.setPackageName(entry.key.packageName)
+                        loadingDialog.setCurrentItem(entry.groupName)
                     }
-                } catch (e: Exception) {
-                    result.failed.add(entry.key to e)
-                }
-
-                currentIndex++
-            }
+                },
+                onStale = { index ->
+                    result.failed.add(entries[index].key to IllegalStateException(context.getString(R.string.timeline_entry_stale)))
+                },
+                restore = { (archivedApp, archive), taskSession ->
+                    ArchiveRestorer.restoreArchiveSuspend(context, archivedApp, archive, session = taskSession)
+                },
+                onSucceeded = { index, (archivedApp, _) -> result.succeeded.add(entries[index].key to archivedApp) },
+                onFailed = { index, error -> result.failed.add(entries[index].key to error) },
+            )
         }
         loadingDialog.show()
     }
@@ -156,13 +156,13 @@ class TimelineBatchOperator(
         val loadingDialog = GroupItemsProgressDialog(context)
         loadingDialog.setTotalProgress(deletePlan.size)
         val result = BatchResult()
-        val isCancelled = AtomicBoolean(false)
-        val isForceCancelled = AtomicBoolean(false)
+        val session = TaskSession()
         val startTime = System.currentTimeMillis()
 
         loadingDialog.setOnCancelListener {
-            isCancelled.set(true)
-            loadingDialog.setFinishButtonAsForceCancel { isForceCancelled.set(true) }
+            session.cancel()
+            // Delete and export have no interruptible task yet; force cancel equals cancel.
+            loadingDialog.setFinishButtonAsForceCancel { session.cancel() }
             loadingDialog.setLabel(context.getString(R.string.timeline_batch_cancelled))
         }
         bindResultListeners(loadingDialog, result)
@@ -183,12 +183,12 @@ class TimelineBatchOperator(
                     System.currentTimeMillis() - startTime,
                     result.succeeded.size,
                     result.failed.size,
-                    isCancelled.get()
+                    session.isCancelled
                 )
             },
         ) {
             var currentIndex = 0
-            while (currentIndex < deletePlan.size && !isCancelled.get()) {
+            while (currentIndex < deletePlan.size && !session.isCancelled) {
                 val (entry, archivedApp, archives) = deletePlan[currentIndex]
                 withContext(Dispatchers.Main) {
                     loadingDialog.setProgress(currentIndex + 1)
@@ -198,7 +198,7 @@ class TimelineBatchOperator(
 
                 val outcome = deleteEntryArchives(
                     archives,
-                    isCancelled = { isCancelled.get() },
+                    isCancelled = { session.isCancelled },
                     isLocked = { it.metaInfo.isLocked },
                     // Batch delete already holds the global package op.
                     delete = { ArchiveManager.deleteArchive(archivedApp, it, packageOpHeld = true).succeeded },
@@ -280,13 +280,13 @@ class TimelineBatchOperator(
         val loadingDialog = GroupItemsProgressDialog(context)
         loadingDialog.setTotalProgress(entries.size)
         val result = BatchResult()
-        val isCancelled = AtomicBoolean(false)
-        val isForceCancelled = AtomicBoolean(false)
+        val session = TaskSession()
         val startTime = System.currentTimeMillis()
 
         loadingDialog.setOnCancelListener {
-            isCancelled.set(true)
-            loadingDialog.setFinishButtonAsForceCancel { isForceCancelled.set(true) }
+            session.cancel()
+            // Delete and export have no interruptible task yet; force cancel equals cancel.
+            loadingDialog.setFinishButtonAsForceCancel { session.cancel() }
             loadingDialog.setLabel(context.getString(R.string.timeline_batch_cancelled))
         }
         bindResultListeners(loadingDialog, result)
@@ -305,7 +305,7 @@ class TimelineBatchOperator(
                     System.currentTimeMillis() - startTime,
                     result.succeeded.size,
                     result.failed.size,
-                    isCancelled.get()
+                    session.isCancelled
                 )
             },
         ) {
@@ -316,7 +316,7 @@ class TimelineBatchOperator(
                 return@launchGlobalBatch
             }
             var currentIndex = 0
-            while (currentIndex < entries.size && !isCancelled.get()) {
+            while (currentIndex < entries.size && !session.isCancelled) {
                 val entry = entries[currentIndex]
                 withContext(Dispatchers.Main) {
                     loadingDialog.setProgress(currentIndex + 1)
@@ -340,13 +340,13 @@ class TimelineBatchOperator(
                         }
                         val allCopied = copyExportArchives(
                             copies,
-                            isCancelled = { isCancelled.get() },
+                            isCancelled = { session.isCancelled },
                             copyRecursively = fs::copyRecursively,
                         )
                         recordExportEntry(
                             allCopied = allCopied,
                             success = entry.key to archivedApp,
-                            failure = entry.key to exportCopyFailure(isCancelled.get()),
+                            failure = entry.key to exportCopyFailure(session.isCancelled),
                             succeeded = result.succeeded,
                             failed = result.failed,
                         )

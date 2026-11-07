@@ -3,7 +3,7 @@ package tiiehenry.android.snapshot.provider.appmanager.util
 /**
  *路工具类，提供应用相关路径的获取方法
  */
-object PathHelper {
+internal object PathHelper {
     private const val DATA_MEDIA = "/data/media"
     const val TMP_PARCEL_PREFIX = "tmp_parcel_"
     const val TMP_SUFFIX = ".tmp"

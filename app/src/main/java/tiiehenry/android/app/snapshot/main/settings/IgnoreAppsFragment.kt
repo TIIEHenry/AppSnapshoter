@@ -214,7 +214,8 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
 
                 // 使用 Glide 加载图标
                 Glide.with(binding.root.context)
-                    .load(appInfo.icon)
+                    .load(appInfo)
+                    .error(android.R.drawable.sym_def_app_icon)
                     .into(binding.appIcon)
 
                 binding.root.setOnClickListener {

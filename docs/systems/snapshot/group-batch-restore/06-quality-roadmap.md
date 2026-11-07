@@ -27,7 +27,7 @@ summary: "边界情况、性能与测试范围、Phase 划分与验收标准"
 | 批量归档与批量恢复 / 时间线批量同时触发 | `tryBeginBatchOperation()` 互斥，后触发 Toast |
 | 多用户 / 工作配置文件 | `userId` 来自 `SnapGroup.userId`，与 `AppRestoreKey` 一致 |
 | 锁定快照 | 不阻止恢复 |
-| 取消批量 | 当前 app 完成后停止；未执行项不写 `RestoreRecord` |
+| 取消批量 | 当前 app 完成后停止；未执行项不写 `RestoreRecord`。强制取消立即中断当前项，该 app 进失败名单并列出已替换、未替换项，不写记录（AS-07，`GroupRestoreLoopTest`） |
 | 执行中 `loadGroups()` | 循环内 `resolveTaskAt` 重查；stale 项进 failed 列表 |
 
 ---
@@ -75,7 +75,7 @@ summary: "边界情况、性能与测试范围、Phase 划分与验收标准"
 | 预览联动 | 切换 Radio 后数量正确 |
 | 未安装恢复 | 范围选未安装 → APK 安装 + 数据恢复 |
 | 增量范围 | 批量恢复后新归档 → 「自上次恢复以来」仅命中新备份 app |
-| 取消 | 中途取消后已完成项有 record，未完成项无 record |
+| 取消 | 中途取消后已完成项有 record，未完成项无 record；强制取消的 app 在失败列表显示部分恢复原因 |
 | 失败继续 | 故意损坏某 archive → 其余仍执行；失败列表可查 |
 
 ---

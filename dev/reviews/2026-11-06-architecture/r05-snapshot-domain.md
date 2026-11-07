@@ -191,6 +191,8 @@
 - 把这条规则放进 `ArchiveRestorer` 里统一实现（例如给 `restoreArchiveSuspend` 一个取消策略参数），`InstanceStore` 和两类批处理不再各自决定；时间线批量恢复改用 `runGroupRestoreLoop`，这样 r03-2 的接线也只需改一处。
 - 验收：`RestoreCancellationTest` 增加「在第二个数据项之前取消」在所选策略下的期望结果。加固计划 Phase A 的 `TaskSession` 只定义了 soft 和 force 两级取消怎么传播，没有定义恢复中途取消后应用该处于什么状态，这部分是新增。
 
+**落地**（agent:cancel-fixer，2026-11-07）：规则按 [取消正在进行的恢复](../../../docs/decisions/restore-cancellation.md)（AS-07）在 `ArchiveRestorer` 里统一实现：预检通过后经 `rewriteFromStart` 检查起点（`TaskSession` 已取消或协程已取消则抛 `RestoreCancelledException`，什么都没改），之后强停、逐项替换、恢复记录、权限和 SSAID 整段在 `NonCancellable` 里；`runRestoreSteps` 在强制取消时抛 `PartialRestoreException`，带已替换和未替换两张清单。`InstanceStore.restore` 的重跑分支删除；`GroupBatchRestorer` 去掉 `currentRestore` 和 `Job.cancel()`；时间线批量恢复改用 `runGroupRestoreLoop`（改为泛型，两处共用），强制取消按钮调用 `session.cancel(force = true)`；时间线批量删除和导出也改用 `TaskSession`，强制按钮等同普通取消。验收：`RestoreCancellationTest`「force cancel before the second item reports a partial restore without a record」等 9 例、`GroupRestoreLoopTest` 7 例、`TaskSessionTest` 5 例。与决定的细节差异见决策「实施记录」。未完成：决策里的两项真机验收。
+
 ## r05-8 数据项分派仍散在制作、预检、恢复和属主修复多处，计划构建与执行混写无法单测
 
 状态：成立。

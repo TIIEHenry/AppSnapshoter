@@ -12,9 +12,9 @@ summary: "Root 通道与权限管理、IPC 安全、对外控制面、数据安�
 
 | 威胁 | 风险等级 | 缓解措施 |
 |------|---------|----------|
-| Root 权限滥用 | 高 | AIDL 只暴露已声明的方法，Root 进程内的系统命令一律是显式 argv，不经 `sh`。`callTarCli` 交给内嵌 GNU tar 的 argv 先过 `TarArgvValidator` 白名单，`-I` / `--use-compress-program`、`--to-command`、`--checkpoint-action` 等能执行外部程序的选项一律拒绝；它的 stdout、stderr、stdin 路径必须落在本应用缓存目录内。主服务的每次调用都在 `onTransact` 校验调用方 uid 是本应用 uid。其余按路径工作的文件方法仍接受任意路径 |
+| Root 权限滥用 | 高 | AIDL 只暴露已声明的方法，Root 进程内的系统命令一律是显式 argv，不经 `sh`。`callTarCli` 交给内嵌 GNU tar 的 argv 先过 `TarArgvValidator` 白名单，`-I` / `--use-compress-program`、`--to-command`、`--checkpoint-action` 等能执行外部程序的选项一律拒绝；它的 stdout、stderr、stdin 路径必须落在本应用缓存目录内。解包只收 `tar -xpf - -C <目录>`，目录要在额外项目允许域对所有包和用户取并集的范围内，root 进程在解压入口再按解析符号链接后的真实路径判断一次。主服务的每次调用都在 `onTransact` 校验调用方 uid 是本应用 uid。其余按路径工作的文件方法（含解压后替换目标的 `move`）仍接受任意路径 |
 | IPC 数据泄露 | 中 | Root 服务运行在独立进程，`ParcelFileDescriptor` 传递文件数据 |
-| 快照文件被篡改 | 低 | 存储在外部存储，设备 Root 后文件系统本身已不安全 |
+| 快照内容与共享存储上的配置是不可信输入 | 高 | 攻击者是没有 root 的本地应用（持有全部文件访问权，能改写共享存储上的快照和配置）和 Syncthing 同步对端；快照里的 md5 写在同一份 meta 里，挡不住篡改。快照内容进入 root 命令时一律是显式 argv，不经 shell 解析（[r02-2](../../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md)）。额外项目的路径在制作、恢复预检和配置编辑三处用同一个 `ExtraItemTargets` 判断，只能落在分组用户的共享存储（排除根、`Android` 四个容器目录和其他包的 `Android/data`、`Android/obb`）或本应用的 `user`、`user_de` 目录内，越界即失败，见 [额外项目的路径允许域](../../decisions/extra-item-restore-target.md)。恢复前校验清单包名与存档目录一致。残余：快照的数据项内容本身仍会原样写进目标应用的数据目录 |
 | 中途 Root 权限被撤销 | 中 | 服务连接断开，操作中止，下次使用需重新授权 |
 | 恶意应用伪造请求 | 中 | 两个 Root 服务的 binder 只交给本应用，主服务另外拒绝本应用 uid 以外的调用方。但本应用导出 `InstanceControlService`、`InstanceProvider`，并在本机回环上开 MCP 端口，门禁是 app 进程里的运行时同意，见 [对外控制面](#对外控制面) |
 
@@ -68,7 +68,7 @@ ProvidersImpl ←── AIDL ──→ SnapshotRootService.Impl
 ### ParcelFileDescriptor 安全
 
 - 压缩和解压的字节流用 `ParcelFileDescriptor` 传递
-- 一部分 AIDL 仍接收路径并在 Root 侧打开，例如 `openFile`、`readText`、`extractTar`。`callTarCli` 的三个路径限定在本应用缓存目录内
+- 一部分 AIDL 仍接收路径并在 Root 侧打开，例如 `openFile`、`readText`、`extractTar`。`callTarCli` 的三个路径限定在本应用缓存目录内；`extractTar`、`extractTarFromFd` 的目标目录由 `RootExtractTargets` 按原路径和解析后的真实路径各判断一次
 - `extractTarFromFd` 和 `writeText` 的内容使用调用方已经打开的描述符
 
 ### Handler 领域隔离
@@ -94,7 +94,7 @@ Root 服务内 4 个 Handler 各自封装一个领域。应用管理会通过 `N
 
 残余风险：
 
-- 门禁全在 app 进程，背后按路径工作的 Root 文件方法（`openFile`、`copyRecursively`、`deleteRecursively`、`writeText`、`setUid` 等）仍接受任意路径；`callTarCli` 已收窄为白名单 argv 加缓存目录内的 I/O 路径。收窄见 [r02-3](../../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md) 与加固第二期第 3 批。
+- 门禁全在 app 进程，背后按路径工作的 Root 文件方法（`openFile`、`copyRecursively`、`deleteRecursively`、`writeText`、`setUid` 等）仍接受任意路径；`callTarCli` 已收窄为白名单 argv 加缓存目录内的 I/O 路径，解压目标限定在额外项目允许域的并集内。Root 侧不知道正在恢复哪个包，所以这一层挡得住 `/data/system`、`/data/adb` 这类位置，挡不住写进别的包的私有目录；按包的判断在 app 侧。收窄见 [r02-3](../../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md) 与加固第二期第 3 批。
 - 已同意的调用方可以不经确认页更新或删除任何未绑定的实例，包括用户在应用内自建的。是否也要确认属于产品取舍，尚未决定，见 [r06-2](../../../dev/reviews/2026-11-06-architecture/r06-docs-drift.md)。
 - `app` 为 MCP 声明了 `android.permission.INTERNET`（没有它连回环 socket 都建不出来）。这个权限也允许对外联网，应用自身代码除 MCP 监听外没有网络调用；新增网络代码要回到这里评估。MCP 能否真正监听尚未在真机确认，设置页会显示监听失败及原因。
 
@@ -111,6 +111,7 @@ Root 服务内 4 个 Handler 各自封装一个领域。应用管理会通过 `N
 - MMKV 只存本机状态，位于应用私有目录 (`{filesDir}/mmkv/`)，其他应用无法访问（标准 Android 沙箱）
 - 分组的快照项、排除和动作配置，以及应用配置，是快照目录里的 JSON 文件，和快照一样在共享存储上，任何有存储权限的应用都能改。清单见 [存储策略](storage.md)
 - Root 进程不读配置。app 读出配置后，把路径和参数作为调用参数交给 Root 服务
+- 这些 JSON 和快照一样按不可信输入处理：额外项目路径越出允许域时，制作在压缩前失败，配置页不能保存，见上文威胁模型
 
 ### 应用签名
 

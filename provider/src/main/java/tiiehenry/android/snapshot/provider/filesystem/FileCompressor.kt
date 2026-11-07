@@ -11,7 +11,7 @@ import tiiehenry.android.snapshot.provider.filesystem.compressors.zstd.ZstdCompr
 import tiiehenry.android.snapshot.provider.filesystem.compressors.zstd.ZstdDecompressor
 import tiiehenry.android.snapshot.task.ITaskHandler
 
-class FileCompressor(val fs: IFileSystem, val context: Context) : IFileCompressor.Stub() {
+internal class FileCompressor(val fs: IFileSystem, val context: Context) : IFileCompressor.Stub() {
     override fun supportedAlgorithms(): List<String?> {
         return mutableListOf(
             CompressorAlgorithms.ALGORITHM_ZSTD,

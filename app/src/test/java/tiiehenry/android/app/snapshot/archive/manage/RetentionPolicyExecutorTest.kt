@@ -10,7 +10,7 @@ import tiiehenry.android.app.snapshot.config.VersionRetentionConfig
 import tiiehenry.android.app.snapshot.main.launch.batch.BatchTestStubAppManager
 import tiiehenry.android.app.snapshot.main.launch.batch.BatchTestStubFileSystem
 
-/** 验收：r03-5。 */
+/** 验收：r03-5、AS-15.1、AS-15.2。 */
 class RetentionPolicyExecutorTest {
     private val day = 24L * 60 * 60 * 1000
     private val now = 100 * day

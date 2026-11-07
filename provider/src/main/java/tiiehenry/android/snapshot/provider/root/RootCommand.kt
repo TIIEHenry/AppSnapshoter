@@ -4,7 +4,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-data class CommandResult(val code: Int, val output: String) {
+internal data class CommandResult(val code: Int, val output: String) {
     val isSuccess: Boolean get() = code == 0
 }
 
@@ -12,7 +12,7 @@ data class CommandResult(val code: Int, val output: String) {
  * Runs an argv list with [ProcessBuilder] in the calling process. In the root
  * service that process is uid 0 already, so no `su` and no shell is involved.
  */
-object RootCommand {
+internal object RootCommand {
     private const val READER_JOIN_MS = 5_000L
     private const val KILL_WAIT_SECONDS = 2L
 

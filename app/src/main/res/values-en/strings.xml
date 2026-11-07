@@ -192,6 +192,9 @@
     <string name="archive_preparing_restore">Preparing to restore archive</string>
     <string name="archive_preparing_advanced_restore">Preparing advanced restore</string>
     <string name="archive_restore_failed">Restore failed: %s</string>
+    <string name="archive_restore_cancelled_untouched">Cancelled, nothing changed</string>
+    <string name="archive_restore_partial">Force-cancelled; the app is partially restored. Replaced: %1$s. Not replaced: %2$s</string>
+    <string name="archive_restore_partial_none">none</string>
     <string name="archive_no_available">No archives available</string>
     <string name="archive_clearing_app_data">Clearing app data</string>
     <string name="archive_restore_success">Archive restored successfully</string>
@@ -381,6 +384,8 @@
     <string name="extra_item_name_hint">Name</string>
     <string name="extra_item_path_hint">Path</string>
     <string name="extra_item_browse_shared_storage">Shared storage</string>
+    <string name="extra_item_path_not_allowed">Path %2$s of extra item %1$s is outside the allowed locations</string>
+    <string name="archive_restore_extra_progress">%1$s (extra) → %2$s</string>
     <string name="error_enter_name">Enter a name</string>
     <string name="error_enter_path">Enter a path</string>
     <string name="extra_items_title">Extra items</string>

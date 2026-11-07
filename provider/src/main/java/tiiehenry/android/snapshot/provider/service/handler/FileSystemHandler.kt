@@ -29,7 +29,7 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.security.MessageDigest
 
-class FileSystemHandler(private val context: Context) {
+internal class FileSystemHandler(private val context: Context) {
     companion object {
         private const val SELINUX_XATTR = "security.selinux"
         const val TAR_REJECTED = -2
@@ -37,6 +37,7 @@ class FileSystemHandler(private val context: Context) {
 
     private val linkSafe = LinkSafeFiles(AndroidLinkOps())
     private val tarIoPaths by lazy { TarIoPaths(context.cacheDir, ::lstatKind) }
+    private val extractTargets = RootExtractTargets()
 
     // ==================== 通用工具方法 ====================
 
@@ -115,6 +116,7 @@ class FileSystemHandler(private val context: Context) {
     ): Int {
         try {
             TarArgvValidator.require(argv)
+            TarArgvValidator.extractTarget(argv)?.let(extractTargets::require)
             tarIoPaths.requireOutput(stdOut)
             tarIoPaths.requireOutput(stdErr)
             if (!pipeFile.isNullOrEmpty()) tarIoPaths.requireInput(pipeFile)
@@ -243,7 +245,7 @@ class FileSystemHandler(private val context: Context) {
 
     fun getUid(path: String): Int {
         return runCatching {
-            val stat = Os.stat(path)
+            val stat = Os.lstat(path)
             stat.st_uid
         }.getOrNull() ?: -1
     }
@@ -252,7 +254,7 @@ class FileSystemHandler(private val context: Context) {
 
     fun getGid(path: String): Int {
         return runCatching {
-            val stat = Os.stat(path)
+            val stat = Os.lstat(path)
             stat.st_gid
         }.getOrNull() ?: -1
     }
@@ -385,7 +387,9 @@ class FileSystemHandler(private val context: Context) {
         execute: (String, String, Array<String>) -> Int
     ): Boolean = runCatching {
         val target = File(targetDir)
+        extractTargets.require(targetDir)
         check(target.isDirectory || target.mkdirs()) { "Cannot create extraction directory: $targetDir" }
+        extractTargets.require(targetDir)
         val stdout = File.createTempFile("tar-stdout-", ".log", context.cacheDir)
         val stderr = File.createTempFile("tar-stderr-", ".log", context.cacheDir)
         try {

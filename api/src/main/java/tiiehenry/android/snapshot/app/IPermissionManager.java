@@ -26,6 +26,7 @@ public interface IPermissionManager {
     void updatePermissionFlags(String packageName, String permName, UserHandle user, int flagMask, int flagValues);
 
     // ========== AppOps 管理 ==========
+    /** -1 when the package has no uid; throws when the uid cannot be read. */
     int getPackageUid(String packageName, int userId);
 
     UserHandle getUserHandle(int userId);

@@ -5,7 +5,7 @@ import tiiehenry.android.snapshot.file.ICompressCallback
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.task.ITaskHandler
 
-interface IAlgorithmCompressor {
+internal interface IAlgorithmCompressor {
     fun compress(
         context: Context,
         fileSystem: IFileSystem,

@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
+/** 验收：AS-18.4。 */
 class ArchiveRootTest {
 
     @Test

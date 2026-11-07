@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import tiiehenry.android.app.snapshot.main.launch.group.item.PackageStatus
 
-/** 验收：r06-5。 */
+/** 验收：r06-5、AS-05.3。 */
 class PackageStatusAndRenameTest {
     @Test fun `only a newer snapshot version offers an update`() {
         assertEquals(PackageStatus.CAN_UPDATE, AppStatusHelper.resolvePackageStatus(true, 5L, 6L))

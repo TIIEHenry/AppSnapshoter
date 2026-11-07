@@ -39,9 +39,9 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 |---|--------|------|
 | `archive` | `ArchiveItem`, `MetaInfoHelper` | 存档数据类、元数据读写 |
 | `archive.bean` | `MetaDataItem`, `MetaInfo` | 存档元数据结构 |
-| `archive.make` | `ArchiveMaker`, `SnapshotTasks` | 快照创建核心逻辑、异步任务 |
+| `archive.make` | `ArchiveMaker`, `SnapshotTasks`, `TaskSession` | 快照创建核心逻辑、异步任务；`TaskSession` 是批处理与恢复的用户取消信号（普通/强制） |
 | `archive.manage` | `ArchiveManager`, `RetentionPolicyExecutor` | 存档管理、保留策略 |
-| `archive.restore` | `ArchiveRestorer`, `ApkInstaller`, `DataRestorer`, `PermissionRestorer` | 恢复流程（APK 安装 → 数据恢复 → 权限修复） |
+| `archive.restore` | `ArchiveRestorer`, `ApkInstaller`, `DataRestorer`, `PermissionRestorer`, `RestoreCancellation.kt` | 恢复流程（APK 安装 → 数据恢复 → 权限修复）；改写起点与不可取消区段、部分恢复见 AS-07 |
 
 ### `config` — 配置管理
 | 类 | 职责 |
@@ -106,7 +106,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | 类 | 职责 |
 |---|------|
 | `SettingsActivity`, `SettingsAdapter` | 设置界面（独立 Activity，竖屏锁定，顶栏 + RecyclerView） |
-| `IgnoreAppsFragment`, `IgnoreAppsConfig` | 忽略应用管理；应用 Tab 与向分组添加应用的选择页隐藏被忽略的应用（忽略列表读不到时照常显示）；忽略页观察应用目录，未加载时触发 `loadApps()` |
+| `IgnoreAppsFragment`, `IgnoreAppsConfig` | 忽略应用管理；应用 Tab 与向分组添加应用的选择页隐藏被忽略的应用（忽略列表读不到时照常显示）；忽略页观察应用目录，未加载时触发 `loadApps()`（AS-23） |
 | `AboutActivity` | 关于页（竖屏 Activity） |
 | `OpenSourceActivity` | 引用开源 |
 

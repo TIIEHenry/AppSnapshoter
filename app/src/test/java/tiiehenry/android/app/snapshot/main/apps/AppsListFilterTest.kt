@@ -6,6 +6,7 @@ import tiiehenry.android.app.snapshot.group.ArchiveRoot
 import tiiehenry.android.app.snapshot.main.apps.AppsListComponent.IgnoredAppsMode
 import tiiehenry.android.app.snapshot.repository.ArchiveListProjector
 
+/** 验收：AS-23.1（忽略模式的用例）。 */
 class AppsListFilterTest {
 
     private val apps = listOf("a@0", "b@0", "a@10")

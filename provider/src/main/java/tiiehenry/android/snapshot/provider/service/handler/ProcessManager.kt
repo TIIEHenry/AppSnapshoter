@@ -8,7 +8,7 @@ import tiiehenry.android.snapshot.provider.root.RootCommand
 /**
  * 进程管理器 - 负责 force-stop、clear data、suspend/unsuspend
  */
-class ProcessManager(
+internal class ProcessManager(
     private val mActivityManagerHidden: ActivityManagerHidden
 ) {
 

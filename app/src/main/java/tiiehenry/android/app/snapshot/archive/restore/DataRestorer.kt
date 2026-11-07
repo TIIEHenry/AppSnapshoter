@@ -4,6 +4,7 @@ import android.util.Log
 import kotlinx.coroutines.delay
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
+import tiiehenry.android.app.snapshot.archive.make.TaskSession
 import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.main.launch.exception.MissingDataFileException
 import tiiehenry.android.app.snapshot.main.launch.exception.MissingUidException
@@ -28,7 +29,8 @@ object DataRestorer {
         archiveItem: ArchiveItem,
         dataItem: MetaDataItem,
         targetDir: String,
-        callback: DataItemCallback
+        callback: DataItemCallback,
+        session: TaskSession,
     ) {
         val archiveDir = archiveItem.path
         val dataFile = Paths.get(archiveDir, dataItem.file).toString()
@@ -96,7 +98,7 @@ object DataRestorer {
         val decompressor = fs.compressor
         val algorithm = dataItem.algorithm.orEmpty().ifEmpty { decompressor.detectAlgorithm(dataFile) }
         val task = decompressor.decompress(algorithm, dataFile, targetDir, compressCallback)
-        task.start()
+        session.startAttached(task)
 
         var state = task.state()
         while (state == CompressState.COMPRESS_STATE_RUNNING || state == CompressState.COMPRESS_STATE_NONE) {
@@ -126,7 +128,8 @@ object DataRestorer {
         archiveItem: ArchiveItem,
         dataItem: MetaDataItem,
         targetPath: String,
-        callback: DataItemCallback
+        callback: DataItemCallback,
+        session: TaskSession,
     ) {
         val archiveDir = archiveItem.path
         val dataFile = Paths.get(archiveDir, dataItem.file).toString()
@@ -174,7 +177,7 @@ object DataRestorer {
         var isSuccess: Boolean
         try {
             val task = decompressor.decompress(algorithm, dataFile, staging ?: targetPath, compressCallback)
-            task.start()
+            session.startAttached(task)
             var state = task.state()
             while (state == CompressState.COMPRESS_STATE_RUNNING || state == CompressState.COMPRESS_STATE_NONE) {
                 delay(100)

@@ -5,6 +5,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 验收：AS-13.3。 */
 class RootCallersTest {
     private val appUid = 10123
 

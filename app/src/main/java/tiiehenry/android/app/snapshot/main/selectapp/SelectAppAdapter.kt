@@ -111,7 +111,8 @@ class SelectAppAdapter(
             AppListItemBinder.bindBasics(binding, appInfo, membership)
 
             Glide.with(binding.root.context)
-                .load(appInfo.icon)
+                .load(appInfo)
+                .error(android.R.drawable.sym_def_app_icon)
                 .into(binding.appIcon)
 
             if (isMultiSelectMode) {

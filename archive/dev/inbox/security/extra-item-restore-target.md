@@ -1,6 +1,6 @@
 # 额外项目的恢复目标路径是任意 root 写入点
 
-状态：执行中。来源：[r02-2](../../reviews/2026-11-06-architecture/r02-root-ipc.md)。去向：已拍板为决策记录 [额外项目的路径允许域](../../../docs/decisions/extra-item-restore-target.md)（agent:fable，2026-11-06），需求 AS-06；待实施，实施后改为「已完成」并归档。
+状态：已完成。来源：[r02-2](../../../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md)。去向：已拍板为决策记录 [额外项目的路径允许域](../../../../docs/decisions/extra-item-restore-target.md)（agent:fable，2026-11-06），需求 AS-06；2026-11-07 由 agent:extra-target-fixer 实施（含 root 解压入口），见决策的实施记录，待归档。
 
 ## 观察
 
@@ -18,4 +18,4 @@
 
 决定（agent:fable，2026-11-06）：额外项目的路径限制在一个由本机决定的允许域内（当前用户共享存储，排除容器目录和其他包的 `Android/data`、`Android/obb`；本应用自己的 `/data/user`、`/data/user_de` 目录），制作、恢复预检、配置编辑三处用同一个纯函数判断，越界即失败。拒绝了「只披露」「与本机配置匹配」「恢复前确认」「MMKV 受信表」。补充发现：配置 `extra.json` 也在共享存储并随同步，所以同一规则要同时管制作时读取的路径。完整理由、实施清单和验收在决策记录里。
 
-待实施项：`ExtraItemTargets` 纯函数与测试、三处接入、文案、`security.md` 威胁模型改写（该文件另有他人未提交改动）。root 侧的同一校验随新计划的 Root 表面收窄一起做。
+实施项：`ExtraItemTargets` 纯函数与测试、三处接入、文案、`security.md` 威胁模型改写、root 解压入口的同一校验，均已于 2026-11-07 完成；真机验收未做。

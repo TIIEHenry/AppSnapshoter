@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** 这些约束落在 View 回调里，单测没有 Android 运行时，只能扫源码。 */
+/** 这些约束落在 View 回调里，单测没有 Android 运行时，只能扫源码。验收：AS-22.1（两个配置管理器的用例）。 */
 class LaunchUiSourceGuardTest {
 
     @Test

@@ -9,7 +9,12 @@ import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.config.GroupConfig
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.SharedApks
+import tiiehenry.android.app.snapshot.R
+import tiiehenry.android.app.snapshot.SnapshotApp
+import tiiehenry.android.app.snapshot.archive.ExtraItemPathRejectedException
 import tiiehenry.android.app.snapshot.archive.prepareExtraItemCompression
+import tiiehenry.android.app.snapshot.archive.requireExtraItemTarget
+import tiiehenry.android.app.snapshot.main.launch.exception.ArchiveFailedException
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPackageInfo
@@ -144,9 +149,16 @@ object ArchiveMaker {
                     beforeManifest = { stagedApk?.let { publishStagedSharedApk(fileSystem, it) } },
                 )
             tasks["meta-info"] = handler
-            // 处理额外压缩项目。重名和会逃出存档目录的名称在压缩前失败。
+            // 处理额外压缩项目。重名、会逃出存档目录的名称和允许域外的路径在压缩前失败。
             val enabledExtras = appConfig.extraItems.filter { it.isEnabled }
-            prepareExtraItemCompression(archiveDir, enabledExtras.map { it.getName() }) { extraName ->
+            prepareExtraItemCompression(
+                archiveDir,
+                enabledExtras.map { it.getName() },
+                requireAllowedPath = { extraName ->
+                    val path = enabledExtras.first { it.getName() == extraName }.getPath()
+                    requireExtraItemTarget(extraName, path, appInfo.userId, appInfo.packageName, archiveDir)
+                },
+            ) { extraName ->
                 val extraItem = enabledExtras.first { it.getName() == extraName }
                 val path = extraItem.getPath()
                 val excludes = extraItem.getExcludePatterns()
@@ -406,6 +418,11 @@ object ArchiveMaker {
         } catch (e: Exception) {
             e.printStackTrace()
             pendingDir?.let { fileSystem.delete(it) }
+            if (e is ExtraItemPathRejectedException) {
+                throw ArchiveFailedException(
+                    SnapshotApp.getInstance().getString(R.string.extra_item_path_not_allowed, e.itemName, e.path)
+                )
+            }
             return null
         }
     }
@@ -458,8 +475,10 @@ object ArchiveMaker {
                             .map { MetaPermission.fromAppPermission(it) }
                     }
                     val dataItems = compressItems.map { "${it}.json" }
-                    val uid = appManager.getPackageUid(appInfo.packageName, appInfo.userId)
-                    val ssaid = readSsaidForSnapshot(uid, { logReadFailure("ssaid", it) }) {
+                    val ssaid = readSsaidForSnapshot(
+                        readUid = { appManager.getPackageUid(appInfo.packageName, appInfo.userId) },
+                        onError = { logReadFailure("ssaid", it) },
+                    ) { uid ->
                         appManager.getPackageSsaidAsUser(appInfo.packageName, uid, appInfo.userId)
                     }
                     val metaInfo = MetaInfo(
@@ -614,21 +633,29 @@ internal fun snapshotWritePackageDir(cardPackageDir: String): String = cardPacka
 internal data class SsaidSnapshot(val value: String, val state: String)
 
 /**
- * An unresolved uid or a thrown read records [MetaInfoHelper.SIDE_STATE_READ_FAILED], so a
- * failure is never stored as "the app has no SSAID". Null or empty from a successful read is
- * [MetaInfoHelper.SIDE_STATE_NONE].
+ * An unresolved or thrown uid lookup, or a thrown read, records
+ * [MetaInfoHelper.SIDE_STATE_READ_FAILED], so a failure is never stored as "the app has no
+ * SSAID" and never read with a wrong uid. Null or empty from a successful read is
+ * [MetaInfoHelper.SIDE_STATE_NONE]. Some ROMs cannot read SSAID at all, so failures are a
+ * warning on the snapshot, not a failed snapshot (AS-03.1).
  */
 internal fun readSsaidForSnapshot(
-    uid: Int,
+    readUid: () -> Int,
     onError: (Exception) -> Unit,
-    read: () -> String?,
+    read: (uid: Int) -> String?,
 ): SsaidSnapshot {
-    if (uid == -1) {
+    val uid = try {
+        readUid()
+    } catch (e: Exception) {
+        onError(e)
+        return SsaidSnapshot("", MetaInfoHelper.SIDE_STATE_READ_FAILED)
+    }
+    if (uid < 0) {
         onError(IllegalStateException("uid unavailable"))
         return SsaidSnapshot("", MetaInfoHelper.SIDE_STATE_READ_FAILED)
     }
     val value = try {
-        read()
+        read(uid)
     } catch (e: Exception) {
         onError(e)
         return SsaidSnapshot("", MetaInfoHelper.SIDE_STATE_READ_FAILED)

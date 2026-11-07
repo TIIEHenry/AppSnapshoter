@@ -10,20 +10,19 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotViewModel
+import tiiehenry.android.app.snapshot.archive.make.TaskSession
 import tiiehenry.android.app.snapshot.archive.restore.ArchiveRestorer
+import tiiehenry.android.app.snapshot.archive.restore.RestoreCancelledException
 import tiiehenry.android.app.snapshot.databinding.ItemErrorAppBinding
 import tiiehenry.android.app.snapshot.databinding.ItemSuccessAppBinding
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.GroupItemsProgressDialog
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 class GroupBatchRestorer(
     private val context: Context,
@@ -43,17 +42,12 @@ class GroupBatchRestorer(
         loadingDialog.setTotalProgress(tasks.size)
         val succeeded = mutableListOf<ArchivedApp>()
         val failed = mutableMapOf<ArchivedApp, Exception>()
-        val isCancelled = AtomicBoolean(false)
-        val isForceCancelled = AtomicBoolean(false)
-        val currentRestore = AtomicReference<Job?>(null)
+        val session = TaskSession()
         val startTime = System.currentTimeMillis()
 
         loadingDialog.setOnCancelListener {
-            isCancelled.set(true)
-            loadingDialog.setFinishButtonAsForceCancel {
-                isForceCancelled.set(true)
-                currentRestore.get()?.cancel()
-            }
+            session.cancel()
+            loadingDialog.setFinishButtonAsForceCancel { session.cancel(force = true) }
             loadingDialog.setLabel(context.getString(R.string.timeline_batch_cancelled))
         }
         loadingDialog.setOnFailListener {
@@ -76,15 +70,13 @@ class GroupBatchRestorer(
                     System.currentTimeMillis() - startTime,
                     succeeded.size,
                     failed.size,
-                    isCancelled.get()
+                    session.isCancelled
                 )
             },
         ) {
             runGroupRestoreLoop(
                 taskCount = tasks.size,
-                isCancelled = isCancelled,
-                isForceCancelled = isForceCancelled,
-                currentRestore = currentRestore,
+                session = session,
                 resolve = { index ->
                     GroupBatchRestorePlanner.resolveTaskAt(
                         tasks[index],
@@ -104,11 +96,11 @@ class GroupBatchRestorer(
                         context.getString(R.string.timeline_entry_stale)
                     )
                 },
-                restore = { task ->
-                    ArchiveRestorer.restoreArchiveSuspend(context, task.app, task.archive)
+                restore = { task, taskSession ->
+                    ArchiveRestorer.restoreArchiveSuspend(context, task.app, task.archive, session = taskSession)
                 },
-                onSucceeded = { app -> succeeded.add(app) },
-                onFailed = { app, error -> failed[app] = error }
+                onSucceeded = { _, task -> succeeded.add(task.app) },
+                onFailed = { index, error -> failed[tasks[index].app] = error }
             )
         }
         loadingDialog.show()
@@ -200,52 +192,46 @@ class GroupBatchRestorer(
     }
 }
 
-internal suspend fun runGroupRestoreLoop(
+/**
+ * 分组批量与时间线批量恢复共用的逐个恢复循环（AS-07）。[session] 取消后不再开始下一个应用；
+ * 改写起点前被取消（[RestoreCancelledException]）的应用不进任何名单，部分恢复进失败名单。
+ * 作用域被取消时当前应用由 [restore] 做完，循环在下一个应用之前停下。
+ */
+internal suspend fun <T> runGroupRestoreLoop(
     taskCount: Int,
-    isCancelled: AtomicBoolean,
-    isForceCancelled: AtomicBoolean,
-    currentRestore: AtomicReference<Job?>,
-    resolve: (Int) -> GroupRestoreTask?,
-    onItem: suspend (Int, GroupRestoreTask) -> Unit,
+    session: TaskSession,
+    resolve: (Int) -> T?,
+    onItem: suspend (Int, T) -> Unit,
     onStale: (Int) -> Unit,
-    restore: suspend (GroupRestoreTask) -> Unit,
-    onSucceeded: (ArchivedApp) -> Unit,
-    onFailed: (ArchivedApp, Exception) -> Unit,
+    restore: suspend (T, TaskSession) -> Unit,
+    onSucceeded: (Int, T) -> Unit,
+    onFailed: (Int, Exception) -> Unit,
 ) {
-    supervisorScope {
-        var index = 0
-        while (index < taskCount && !isCancelled.get() && !isForceCancelled.get()) {
-            val task = resolve(index)
-            if (task == null) {
-                onStale(index)
-                index++
-                continue
-            }
-            onItem(index, task)
-            if (isForceCancelled.get()) break
-            val failure = AtomicReference<Exception?>(null)
-            val job = launch {
-                try {
-                    restore(task)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    failure.set(e)
-                }
-            }
-            currentRestore.set(job)
-            try {
-                if (isForceCancelled.get()) job.cancel()
-                job.join()
-            } finally {
-                currentRestore.compareAndSet(job, null)
-            }
-            if (!job.isCancelled) {
-                val error = failure.get()
-                if (error != null) onFailed(task.app, error) else onSucceeded(task.app)
-            }
-            if (isCancelled.get() || isForceCancelled.get()) break
-            index++
+    for (index in 0 until taskCount) {
+        if (session.isCancelled) break
+        currentCoroutineContext().ensureActive()
+        val task = try {
+            resolve(index)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onFailed(index, e)
+            continue
+        }
+        if (task == null) {
+            onStale(index)
+            continue
+        }
+        onItem(index, task)
+        try {
+            restore(task, session)
+            onSucceeded(index, task)
+        } catch (e: RestoreCancelledException) {
+            break
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onFailed(index, e)
         }
     }
 }

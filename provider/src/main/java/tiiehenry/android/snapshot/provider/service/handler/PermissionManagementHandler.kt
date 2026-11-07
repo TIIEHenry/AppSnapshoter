@@ -16,7 +16,7 @@ import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
 import tiiehenry.android.snapshot.provider.root.RootArgv
 import tiiehenry.android.snapshot.provider.root.RootCommand
 
-class PermissionManagementHandler(
+internal class PermissionManagementHandler(
     private val context: Context,
     private val mPackageManager: PackageManager,
     private val mPackageManagerHidden: PackageManagerHidden,

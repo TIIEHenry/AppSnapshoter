@@ -8,7 +8,6 @@ import tiiehenry.android.app.snapshot.archive.bean.MetaPermission
 import tiiehenry.android.app.snapshot.utils.JsonUtils
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
-import java.io.File
 import java.io.IOException
 import java.nio.file.Paths
 
@@ -95,21 +94,6 @@ object MetaInfoHelper {
 
     fun readDataItems(fs: IFileSystem, fileNames: List<String>, archiveDir: String): List<MetaDataItem> =
         fileNames.mapNotNull { readDataItemSafe(fs, it, archiveDir) }
-
-    /**
-     * Reads through the app process's own file permissions. Only for callers that cannot
-     * pass an [IFileSystem] yet; a group directory the app process cannot read yields
-     * no items here.
-     */
-    fun readDataItems(fileNames: List<String>, archivePath: String): List<MetaDataItem> =
-        fileNames.mapNotNull { name ->
-            val file = File(archivePath, name)
-            if (!file.exists()) null else JSON.parseObject(file.readText(), MetaDataItem::class.java)
-        }
-
-    /** Like the [readDataItems] overload without a file system: app-process permissions only. */
-    fun readDataItem(fileName: String, archivePath: String): MetaDataItem =
-        JSON.parseObject(File(archivePath, fileName).readText(), MetaDataItem::class.java)
 
     fun read(fs: IFileSystem, jsonFile: String): MetaInfo? {
         return try {

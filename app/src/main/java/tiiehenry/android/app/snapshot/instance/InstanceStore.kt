@@ -4,14 +4,14 @@ import android.content.Context
 import android.text.format.Formatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
-import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.make.ArchiveMaker
+import tiiehenry.android.app.snapshot.archive.make.StagedSharedApk
 import tiiehenry.android.app.snapshot.archive.make.commitSnapshot
+import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
 import tiiehenry.android.app.snapshot.archive.restore.ArchiveRestorer
 import tiiehenry.android.app.snapshot.archive.restore.RestorePreflight
 import tiiehenry.android.app.snapshot.config.AppConfigManager
@@ -127,9 +127,8 @@ class InstanceStore(
         requireInstalled()
         val current = requireOwned(id, expectedExternalId)
         status(context.getString(R.string.instance_progress_restore, current.name))
-        var item: ArchiveItem? = null
         try {
-            item = InstanceSlot.loadArchiveItem(
+            val item = InstanceSlot.loadArchiveItem(
                 fs,
                 appManager,
                 archivedApp,
@@ -138,16 +137,6 @@ class InstanceStore(
             )
             ArchiveRestorer.restoreArchiveSuspend(context, archivedApp, item, recordRestore = false)
         } catch (e: CancellationException) {
-            // A restore may already have overwritten some app data. Finish the
-            // same restore before propagating cancellation so the app never
-            // stays in a half-restored state.
-            item?.let { loaded ->
-                runCatching {
-                    withContext(NonCancellable + Dispatchers.IO) {
-                        ArchiveRestorer.restoreArchiveSuspend(context, archivedApp, loaded, recordRestore = false)
-                    }
-                }.exceptionOrNull()?.let { e.addSuppressed(it) }
-            }
             throw e
         } catch (e: InstanceException) {
             throw InstanceException(context.getString(R.string.instance_restore_failed), InstanceError.RESTORE_FAILED)
@@ -199,6 +188,7 @@ class InstanceStore(
             throw InstanceException(context.getString(R.string.instance_save_failed))
         }
         var pendingDir: String? = null
+        var stagedApk: StagedSharedApk? = null
         var ownsCommittingDir = false
         var published = false
         var failure: Throwable? = null
@@ -218,6 +208,7 @@ class InstanceStore(
                 archiveName = relative,
             ) ?: throw InstanceException(context.getString(R.string.instance_save_failed))
             pendingDir = tasks.dir
+            stagedApk = tasks.stagedApk
             if (tasks.finalDir != committingDir) {
                 throw InstanceException(context.getString(R.string.instance_save_failed))
             }
@@ -285,6 +276,9 @@ class InstanceStore(
                     ReconcileResult.Done
                 }
             }.getOrDefault(ReconcileResult.Failed)
+            if (!published) {
+                ArchiveManager.discardUnpublishedSharedApk(fs, archivedApp.packageDir, stagedApk)
+            }
             if (failure == null && published && reconcileResult == ReconcileResult.Failed) {
                 throw InstanceException(context.getString(R.string.instance_save_failed))
             }

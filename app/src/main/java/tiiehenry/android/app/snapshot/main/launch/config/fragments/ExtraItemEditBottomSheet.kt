@@ -15,6 +15,7 @@ import com.google.android.material.chip.Chip
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.config.ExtraCompressItem
 import tiiehenry.android.app.snapshot.databinding.BottomSheetExtraItemEditBinding
+import tiiehenry.android.snapshot.provider.filesystem.ExtraItemTargets
 
 /**
  * 额外项目编辑 BottomSheetDialogFragment
@@ -135,6 +136,7 @@ class ExtraItemEditBottomSheet : BottomSheetDialogFragment() {
     private fun loadData() {
         binding.etName.setText(itemName)
         binding.etPath.setText(itemPath)
+        if (itemPath.isNotEmpty()) binding.tilPath.error = pathError(itemName, itemPath)
         refreshExcludesDisplay()
     }
 
@@ -182,6 +184,7 @@ class ExtraItemEditBottomSheet : BottomSheetDialogFragment() {
             if (views.etName.text.toString().trim().isEmpty()) {
                 views.etName.setText(selectedPath.substringAfterLast('/'))
             }
+            views.tilPath.error = pathError(views.etName.text.toString().trim(), selectedPath)
         }
 
         filePicker.show(parentFragmentManager, "file_picker")
@@ -249,6 +252,10 @@ class ExtraItemEditBottomSheet : BottomSheetDialogFragment() {
             binding.tilPath.error = getString(R.string.error_enter_path)
             return
         }
+        pathError(name, path)?.let {
+            binding.tilPath.error = it
+            return
+        }
         binding.tilPath.error = null
 
         val item = confirmedExtraCompressItem(
@@ -262,6 +269,10 @@ class ExtraItemEditBottomSheet : BottomSheetDialogFragment() {
         onItemConfirmedListener?.invoke(item)
         dismiss()
     }
+
+    private fun pathError(name: String, path: String): String? =
+        if (extraItemPathAllowed(path, userId, packageName)) null
+        else getString(R.string.extra_item_path_not_allowed, name, path)
 
     /**
      * 设置确认回调
@@ -291,6 +302,10 @@ internal enum class ExtraItemBrowseRoot {
         APP_DE_DATA -> "/data/user_de/$userId/$packageName"
     }
 }
+
+/** 编辑时没有存档目录，路径是否为存档目录的祖先留给制作时判断。 */
+internal fun extraItemPathAllowed(path: String, userId: Int, packageName: String): Boolean =
+    ExtraItemTargets.check(path, userId, packageName) == null
 
 internal fun extraItemBrowseRoots(packageName: String): List<ExtraItemBrowseRoot> =
     if (packageName.isBlank()) {

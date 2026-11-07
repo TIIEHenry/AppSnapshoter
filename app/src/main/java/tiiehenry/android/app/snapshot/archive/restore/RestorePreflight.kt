@@ -7,10 +7,15 @@ import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPermission
 import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.group.ArchivedApp
+import tiiehenry.android.snapshot.provider.filesystem.ExtraItemTargets
 import java.nio.file.Paths
 
-internal class ArchiveValidationException(val invalidPath: String, cause: Throwable? = null) :
-    Exception(invalidPath, cause)
+/** @property extraItemName set when [invalidPath] is an extra item target outside its domain. */
+internal class ArchiveValidationException(
+    val invalidPath: String,
+    cause: Throwable? = null,
+    val extraItemName: String? = null,
+) : Exception(invalidPath, cause)
 
 internal class ArchivePackageMismatchException(val foundPackage: String, val directoryPackage: String) :
     Exception("package $foundPackage does not match archive directory $directoryPackage")
@@ -56,6 +61,8 @@ internal object RestorePreflight {
      *   records [MetaInfoHelper.SIDE_STATE_SAVED] then requires a readable permissions.json.
      * @param readPermissions null when the file does not exist; throws when it cannot be parsed.
      *   A manifest without a permissions state then restores with a warning instead of failing.
+     * @param targetUserId the user restored into. Selected extra item targets must lie in the
+     *   [ExtraItemTargets] domain of this user and of the package named by [packageDir].
      */
     fun prepare(
         metaInfo: MetaInfo,
@@ -67,6 +74,7 @@ internal object RestorePreflight {
         verifyFile: (MetaDataItem, String) -> Boolean,
         checkPermissions: Boolean = false,
         readPermissions: (String) -> List<MetaPermission>? = { null },
+        targetUserId: Int = metaInfo.userId,
     ): PreparedRestore {
         fun read(name: String, dir: String): MetaDataItem = try {
             childPath(dir, name)
@@ -100,6 +108,12 @@ internal object RestorePreflight {
         }
         val items = ordinaryItems.filter { selectedTypes == null || it.name in selectedTypes }.toMutableList()
         val selectedExtras = extras.filterKeys { selectedTypes == null || it.name in selectedTypes }
+        val packageName = ArchivedApp.packageNameOfDir(packageDir)
+        selectedExtras.forEach { (item, target) ->
+            if (ExtraItemTargets.check(target, targetUserId, packageName, archiveDir) != null) {
+                throw ArchiveValidationException(target, extraItemName = item.name)
+            }
+        }
 
         fun verify(item: MetaDataItem, dir: String) {
             try {

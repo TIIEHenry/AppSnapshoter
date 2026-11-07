@@ -4,7 +4,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 
-public class ClassInfo {
+class ClassInfo {
     Class<?> mClass;
     HashMap<String, Method> methods;
     HashMap<String, Field> fields;

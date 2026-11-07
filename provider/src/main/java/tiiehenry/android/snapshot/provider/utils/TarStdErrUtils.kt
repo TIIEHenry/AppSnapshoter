@@ -8,7 +8,7 @@ package tiiehenry.android.snapshot.provider.utils
  * @param stderr tar 命令的原始 stderr 输出
  * @return 规范化后的错误信息
  */
-fun normalizeTarStdErr(packageName: String, stderr: String): String {
+internal fun normalizeTarStdErr(packageName: String, stderr: String): String {
     if (stderr.isBlank()) return stderr
     val prefixRegex = Regex("^${Regex.escape(packageName)}:root:\\d+:\\s*")
     return stderr.lineSequence()

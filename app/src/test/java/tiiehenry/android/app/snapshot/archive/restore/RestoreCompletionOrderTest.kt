@@ -20,7 +20,7 @@ import tiiehenry.android.app.snapshot.main.launch.batch.GroupBatchRestorePlanner
 import tiiehenry.android.app.snapshot.main.launch.batch.RestoreRecord
 import tiiehenry.android.app.snapshot.main.launch.batch.RestoreRecordWriter
 
-/** 验收：AS-03.3。 */
+/** 验收：AS-03.3、AS-03.4。 */
 class RestoreCompletionOrderTest {
     private fun appWithLatest(makeTime: Long): Pair<ArchivedApp, ArchiveItem> {
         val app = ArchivedApp(SnapGroup("g"), "/data/com.a", "/icons/com.a.png")

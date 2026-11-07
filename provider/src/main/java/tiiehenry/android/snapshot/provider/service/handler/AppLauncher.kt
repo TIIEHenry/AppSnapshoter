@@ -5,7 +5,7 @@ import tiiehenry.android.snapshot.provider.root.RootArgv
 import tiiehenry.android.snapshot.provider.root.RootCommand
 
 /** 应用启动器。`am` 没有 moveTaskToFront 子命令，已在运行的应用也经 `am start` 启动。 */
-class AppLauncher {
+internal class AppLauncher {
 
     fun launchApp(packageName: String, userId: Int): Boolean {
         val result = try {

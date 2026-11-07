@@ -3,7 +3,7 @@ package tiiehenry.android.app.snapshot.archive.restore
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** 验收：r03-3。 */
+/** 验收：r03-3、AS-17.1。 */
 class RestoreOwnershipTest {
     private val parentOnly = { error("target must not be read") }
 

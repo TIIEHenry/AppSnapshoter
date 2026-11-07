@@ -9,6 +9,8 @@ import java.io.File
  * IllegalArgumentException, IllegalStateException, ...). A RemoteException
  * thrown by a root-side method is not carried: the caller reads an empty reply
  * as 0, false, null or an empty list.
+ *
+ * 验收：AS-13.4。
  */
 class RootServiceExceptionsTest {
 

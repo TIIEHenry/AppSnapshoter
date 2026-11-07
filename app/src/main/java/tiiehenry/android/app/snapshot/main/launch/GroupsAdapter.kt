@@ -348,11 +348,21 @@ class GroupsAdapter(
                 currentGroupId = currentGroupId,
                 packageNames = sortedList.map { it.appInfo.packageName },
             ) { names ->
-                val sortConfig = group.config.sortConfig
-                sortConfig.sortOrder = names.toMutableList()
-                sortConfig.sortType = SortConfig.SORT_TYPE_CUSTOM
-                group.config.save()
+                saveSortConfig(group) {
+                    it.sortOrder = names.toMutableList()
+                    it.sortType = SortConfig.SORT_TYPE_CUSTOM
+                }
             }
+        }
+
+        /**
+         * [group] 可能是重载前的旧实例；group.json 经当前实例写，不回退名称、用户和成员模式。
+         */
+        private fun saveSortConfig(group: SnapGroup, update: (SortConfig) -> Unit) {
+            val current = snapshotViewModel.resolveGroup(group.id, group) ?: group
+            update(current.config.sortConfig)
+            current.config.saveGroupData()
+            if (current !== group) update(group.config.sortConfig)
         }
 
         fun refresh(group: SnapGroup, recyclerView: RecyclerView) {
@@ -453,8 +463,7 @@ class GroupsAdapter(
                     val newApps = appPackageNames.filter { it !in sortOrder }
                     sortOrder.addAll(newApps)
                     if (sortOrder != sortConfig.sortOrder) {
-                        sortConfig.sortOrder = sortOrder
-                        group.config.save()
+                        saveSortConfig(group) { it.sortOrder = sortOrder.toMutableList() }
                     }
                     apps.sortedBy { sortOrder.indexOf(it.appInfo.packageName) }
                 }

@@ -17,8 +17,10 @@ summary: "TAR+ZSTD 压缩管线，双线程并行流拷贝，三阶段协程管�
 | 阶段 | 模块 | 实现类 | 技术 |
 |------|------|--------|------|
 | 文件遍历 | io-nativefs | `NativeFileSystem` | FTS + stat (C++) |
-| TAR 打包 | provider | Root 进程 `FileSystemHandler.callTarCli` → `ProcessBuilder` 启动 `libtar-cli.so` | 标准流重定向到 FIFO；无父进程死亡信号、无超时 |
-| TAR 解包 | io-tar | `TarJNI` → exec `libtar-cli.so` | fork() + dup2() + execve，`PR_SET_PDEATHSIG` |
+| TAR 打包 | provider | Root 进程 `FileSystemHandler.callTarCli` → `ProcessBuilder` 启动 `libtar-cli.so` | 标准流重定向到 FIFO；无父进程死亡信号、无超时；启动前 argv 过 `TarArgvValidator`、三个 I/O 路径过 `TarIoPaths`（只在本应用缓存目录内），被拒返回 -2 |
+| TAR 解包 | io-tar | `TarJNI` → exec `libtar-cli.so` | fork() + dup2() + execve，`PR_SET_PDEATHSIG`；argv 固定为 `tar -xpf - -C <目标>` 并同样过 `TarArgvValidator`；目标目录先经 `RootExtractTargets` 按额外项目允许域的并集判断（含解析符号链接后的路径） |
+
+两条 tar 路径都只对本应用 uid 开放（`RootCallers`），参数规则见 [压缩管线 · tar 进程的两条启动路径](../../architecture/compression-pipeline.md#tar-进程的两条启动路径) 与 AS-13。
 | ZSTD 压缩 | io-zstd | `ZstdOutputStream` | zstd-jni (C) |
 | 流式传输 | provider | `FlowableStreamParallelCopier`、`ReliablePipeTransfer` | 压缩用 FIFO；恢复用匿名管道 |
 | 管线编排 | provider | `FileCompressor` → `ZstdCompressor` | 协程三阶段 |

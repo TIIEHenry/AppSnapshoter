@@ -1,5 +1,6 @@
 package tiiehenry.android.app.snapshot.group
 
+import com.alibaba.fastjson2.JSON
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,6 +8,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import tiiehenry.android.app.snapshot.archive.MemoryArchiveFs
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.main.launch.batch.BatchTestStubAppManager
@@ -55,7 +57,7 @@ class ArchivedAppLoadTest {
             }
         }
         ArchivedApp.metaReader = { _, _ -> testMeta("com.example", dataItems = listOf("data.json")) }
-        ArchivedApp.dataItemsReader = { _, dir ->
+        ArchivedApp.dataItemsReader = { _, _, dir ->
             if (dir == childPath(packageDir, "b")) throw IllegalStateException("items")
             emptyList()
         }
@@ -82,7 +84,7 @@ class ArchivedAppLoadTest {
                 extraItems = linkedMapOf("ok.json" to "kept", "bad.json" to "drop"),
             )
         }
-        ArchivedApp.extraItemReader = { name, _ ->
+        ArchivedApp.extraItemReader = { _, name, _ ->
             if (name == "bad.json") throw IllegalStateException("bad")
             MetaDataItem().apply { this.name = name }
         }
@@ -123,7 +125,7 @@ class ArchivedAppLoadTest {
             }
         }
         ArchivedApp.metaReader = { _, _ -> testMeta("com.example", dataItems = listOf("data.json")) }
-        ArchivedApp.dataItemsReader = { _, dir ->
+        ArchivedApp.dataItemsReader = { _, _, dir ->
             if (failSecond && dir == childPath(packageDir, "b")) {
                 throw IllegalStateException("items")
             }
@@ -229,6 +231,34 @@ class ArchivedAppLoadTest {
         assertTrue(app.archives.isEmpty())
         assertFalse(app.archivesComplete)
         assertFalse(app.hasAppInfo())
+    }
+
+    @Test
+    fun descriptorsAreReadThroughTheFileSystemOnly() {
+        val packageDir = "/data/local/tmp/g/com.example"
+        val archiveDir = childPath(packageDir, "a")
+        val fs = MemoryArchiveFs().install()
+        try {
+            fs.mkdirs(archiveDir)
+            val meta = testMeta(
+                "com.example",
+                dataItems = listOf("user.json"),
+                extraItems = linkedMapOf("extra.json" to "/sdcard/notes"),
+            )
+            fs.write(childPath(archiveDir, MetaInfoHelper.META_INFO_FILE_NAME), JSON.toJSONString(meta))
+            fs.write(childPath(archiveDir, "user.json"), JSON.toJSONString(MetaDataItem().apply { name = "user" }))
+            fs.write(childPath(archiveDir, "extra.json"), JSON.toJSONString(MetaDataItem().apply { name = "extra" }))
+
+            val app = archivedApp(packageDir)
+            app.loadArchives(fs, BatchTestStubAppManager, false)
+
+            val archive = app.archives.getValue("a")
+            assertEquals(listOf("user"), archive.dataItems.map { it.name })
+            assertEquals(mapOf("extra" to "/sdcard/notes"), archive.extraItems.mapKeys { it.key.name })
+            assertTrue(app.archivesComplete)
+        } finally {
+            MetaInfoHelper.resetTextIo()
+        }
     }
 
     @Test

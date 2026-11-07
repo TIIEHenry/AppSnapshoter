@@ -31,7 +31,7 @@ import java.io.InputStream
 /**
  * 所有File文件操作都需要通过IFileSystem
  */
-object ZstdCompressor : IAlgorithmCompressor {
+internal object ZstdCompressor : IAlgorithmCompressor {
     private const val TAG = "ZstdCompressor"
 
     /**
