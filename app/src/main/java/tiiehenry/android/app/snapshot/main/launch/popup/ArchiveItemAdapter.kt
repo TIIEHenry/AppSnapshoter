@@ -30,6 +30,8 @@ import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.databinding.ItemArchiveBinding
+import tiiehenry.android.app.snapshot.group.busyMessageRes
+import tiiehenry.android.app.snapshot.repository.AppDataRepository
 import tiiehenry.android.app.snapshot.utils.ArchiveRenameHelper
 import java.text.SimpleDateFormat
 import java.io.File
@@ -42,8 +44,10 @@ import java.util.Locale
  * @param onDeleteClick 删除按钮点击回调
  * @param onRenameSuccess 重命名成功回调 (oldName, newName)
  * @param onAdvancedRestoreClick 高级恢复点击回调 (archiveItem, selectedTypes)
+ * @param packageDir 这些存档所属的应用目录；锁定和重命名在它的包级占用下执行
  */
 class ArchiveItemAdapter(
+    private val packageDir: String,
     private val onItemClick: (ArchiveItem, Boolean) -> Unit,
     private val onDeleteClick: (ArchiveItem) -> Unit,
     private val onRenameSuccess: ((String, String) -> Unit)? = null,
@@ -360,16 +364,22 @@ class ArchiveItemAdapter(
          */
         private fun executeRename(item: ArchiveItem, context: Context, newName: String) {
             (binding.root.context as? LifecycleOwner)?.lifecycleScope?.launch {
-                val fs = SnapshotApp.Companion.getInstance().fileSystem
-                val success = ArchiveRenameHelper.renameArchive(
-                    fs,
-                    item.path,
-                    item.name,
-                    newName
-                )
+                val guard = AppDataRepository.getInstance().packageOpGuard
+                val success = withContext(Dispatchers.IO) {
+                    guard.withPackageOp(packageDir, busy = null) {
+                        ArchiveRenameHelper.renameArchive(
+                            SnapshotApp.getInstance().fileSystem,
+                            item.path,
+                            item.name,
+                            newName
+                        )
+                    }
+                }
 
                 withContext(Dispatchers.Main) {
-                    if (success) {
+                    if (success == null) {
+                        Toast.makeText(context, guard.busyMessageRes(), Toast.LENGTH_SHORT).show()
+                    } else if (success) {
                         Toast.makeText(
                             context,
                             context.getString(R.string.archive_renamed, item.name, newName),
@@ -391,18 +401,23 @@ class ArchiveItemAdapter(
             val context = binding.root.context
 
             (binding.root.context as? LifecycleOwner)?.lifecycleScope?.launch {
+                val guard = AppDataRepository.getInstance().packageOpGuard
                 val success = withContext(Dispatchers.IO) {
-                    try {
-                        item.metaInfo.setLocked(newLockState)
-                        MetaInfoHelper.writeToArchive(item.metaInfo, item.path, true)
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        false
+                    guard.withPackageOp(packageDir, busy = null) {
+                        try {
+                            item.metaInfo.setLocked(newLockState)
+                            MetaInfoHelper.writeToArchive(item.metaInfo, item.path, true)
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                            false
+                        }
                     }
                 }
 
                 withContext(Dispatchers.Main) {
-                    if (success) {
+                    if (success == null) {
+                        Toast.makeText(context, guard.busyMessageRes(), Toast.LENGTH_SHORT).show()
+                    } else if (success) {
                         updateLockButtonUI(item)
                         val message = if (newLockState) {
                             context.getString(R.string.archive_locked_no_auto_cleanup)

@@ -30,6 +30,10 @@ internal fun childPath(parent: String, name: String): String =
  * the target's entries and owner stay as they were.
  */
 internal class LinkSafeFiles(private val ops: LinkOps) {
+    private companion object {
+        const val MAX_REPORTED_FAILURES = 5
+    }
+
     fun deleteRecursively(path: String): Boolean = runCatching { deleteTree(path) }.isSuccess
 
     fun writeText(path: String, text: String): Boolean = runCatching {
@@ -50,6 +54,50 @@ internal class LinkSafeFiles(private val ops: LinkOps) {
 
     fun setGid(path: String, gid: Int): Boolean =
         runCatching { ops.lchown(path, -1, gid) }.isSuccess
+
+    /**
+     * lchown every entry under [path], like `chown -hR`. Symlinks get the new
+     * owner but are not entered. Keeps going after a failure.
+     *
+     * Fallback for when toybox `chown` cannot be started: names go through Java
+     * strings, so a non-UTF-8 name does not round-trip and is reported as missing.
+     *
+     * @return empty when every entry changed, otherwise the failures.
+     */
+    fun chownRecursive(path: String, uid: Int, gid: Int): String {
+        if (uid < 0 || gid < 0) return "Invalid owner $uid:$gid for $path"
+        val failures = mutableListOf<String>()
+        chownTree(path, uid, gid, failures)
+        if (failures.isEmpty()) return ""
+        val shown = failures.take(MAX_REPORTED_FAILURES).joinToString("; ")
+        val hidden = failures.size - MAX_REPORTED_FAILURES
+        return if (hidden > 0) "$shown; and $hidden more" else shown
+    }
+
+    private fun chownTree(path: String, uid: Int, gid: Int, failures: MutableList<String>) {
+        val kind = try {
+            ops.status(path).kind
+        } catch (error: Exception) {
+            failures += "lstat $path: ${error.message}"
+            return
+        }
+        if (kind == FsKind.MISSING) {
+            failures += "missing $path"
+            return
+        }
+        try {
+            ops.lchown(path, uid, gid)
+        } catch (error: Exception) {
+            failures += "lchown $path: ${error.message}"
+        }
+        if (kind != FsKind.DIRECTORY) return
+        val children = ops.list(path)
+        if (children == null) {
+            failures += "list $path"
+            return
+        }
+        children.forEach { chownTree(childPath(path, it), uid, gid, failures) }
+    }
 
     private fun deleteTree(path: String) {
         when (ops.status(path).kind) {

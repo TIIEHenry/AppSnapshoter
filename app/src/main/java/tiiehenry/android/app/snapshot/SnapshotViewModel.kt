@@ -1,5 +1,8 @@
 package tiiehenry.android.app.snapshot
 
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.StringRes
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 
@@ -7,6 +10,7 @@ import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.group.ArchiveRoot
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.group.SnapGroupSet
+import tiiehenry.android.app.snapshot.group.busyMessageRes
 import tiiehenry.android.app.snapshot.main.launch.ArchiveListItem
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
 import tiiehenry.android.app.snapshot.repository.PathRegistrationResult
@@ -55,9 +59,23 @@ class SnapshotViewModel : ViewModel() {
         return true
     }
 
+    /** [tryBeginBatchOperation] 被拒时的提示：区分批处理在跑和单应用操作占用。 */
+    @StringRes
+    fun batchBusyMessageRes(): Int = repository.packageOpGuard.busyMessageRes()
+
+    /**
+     * 任意线程可调。锁在调用线程同步释放；[isBatchRunning] 在主线程按 guard 当时的状态刷新，
+     * 避免晚到的 false 覆盖紧接着开始的新批处理。
+     */
     fun endBatchOperation() {
         repository.packageOpGuard.endGlobalBatch()
-        isBatchRunning.value = false
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            isBatchRunning.value = repository.packageOpGuard.isGlobalBatchRunning()
+        } else {
+            Handler(Looper.getMainLooper()).post {
+                isBatchRunning.value = repository.packageOpGuard.isGlobalBatchRunning()
+            }
+        }
     }
 
     /** 从 groupList 解析当前 SnapGroup，避免 ViewHolder 闭包持有 stale 实例 */

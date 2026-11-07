@@ -1,20 +1,44 @@
 package tiiehenry.android.app.snapshot.archive.restore
 
+import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
+import tiiehenry.android.app.snapshot.archive.SharedApks
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
+import tiiehenry.android.app.snapshot.archive.bean.MetaPermission
 import tiiehenry.android.app.snapshot.config.CompressItems
 import java.nio.file.Paths
 
 internal class ArchiveValidationException(val invalidPath: String, cause: Throwable? = null) :
     Exception(invalidPath, cause)
 
+/** Restore proceeds, but the user is told what was not restored. */
+internal enum class RestoreWarning {
+    /** Legacy manifest without a permissions state and no permissions.json. */
+    PERMISSIONS_MISSING,
+    /** Legacy manifest without a permissions state whose permissions.json cannot be parsed. */
+    PERMISSIONS_UNREADABLE,
+    PERMISSIONS_NOT_BACKED_UP,
+    SSAID_NOT_BACKED_UP,
+    /** Raised after the data items were applied, so it does not fail the restore. */
+    SSAID_RESTORE_FAILED,
+}
+
 internal data class PreparedRestore(
     val dataItems: MutableList<MetaDataItem>,
-    val extraItems: Map<MetaDataItem, String>
+    val extraItems: Map<MetaDataItem, String>,
+    /** Null when permissions are not checked or the snapshot holds none to restore. */
+    val permissions: List<MetaPermission>? = null,
+    val warnings: List<RestoreWarning> = emptyList(),
 )
 
 /** Checks the original manifest before any application or destination is modified. */
 internal object RestorePreflight {
+    /**
+     * @param checkPermissions the caller will restore permissions and SSAID. A manifest that
+     *   records [MetaInfoHelper.SIDE_STATE_SAVED] then requires a readable permissions.json.
+     * @param readPermissions null when the file does not exist; throws when it cannot be parsed.
+     *   A manifest without a permissions state then restores with a warning instead of failing.
+     */
     fun prepare(
         metaInfo: MetaInfo,
         archiveDir: String,
@@ -22,7 +46,9 @@ internal object RestorePreflight {
         selectedTypes: Set<String>?,
         needInstallApk: Boolean,
         readItem: (String, String) -> MetaDataItem,
-        verifyFile: (MetaDataItem, String) -> Boolean
+        verifyFile: (MetaDataItem, String) -> Boolean,
+        checkPermissions: Boolean = false,
+        readPermissions: (String) -> List<MetaPermission>? = { null },
     ): PreparedRestore {
         fun read(name: String, dir: String): MetaDataItem = try {
             childPath(dir, name)
@@ -74,13 +100,46 @@ internal object RestorePreflight {
         val checkApk = needInstallApk || selectedTypes?.contains(CompressItems.COMPRESS_ITEM_APK) == true ||
             (selectedTypes == null && "apk.json" in declaredItems)
         if (checkApk) {
-            val apkDir = "$packageDir/apks/${metaInfo.packageInfo.versionCode}"
-            val apk = read("${metaInfo.packageInfo.size}.json", apkDir)
+            val packageInfo = metaInfo.packageInfo ?: throw ArchiveValidationException(archiveDir)
+            val apkDir = SharedApks.dir(packageDir, packageInfo.versionCode)
+            val apk = read(SharedApks.descriptorName(packageInfo), apkDir)
             apk.name = CompressItems.COMPRESS_ITEM_APK
             verify(apk, apkDir)
             if (needInstallApk) items.add(0, apk)
         }
-        return PreparedRestore(items, selectedExtras)
+        if (!checkPermissions) return PreparedRestore(items, selectedExtras)
+
+        val warnings = mutableListOf<RestoreWarning>()
+        val permissionsFile = "$archiveDir/${MetaInfoHelper.PERMISSIONS_FILE_NAME}"
+        val permissions = when (metaInfo.permissionsState) {
+            MetaInfoHelper.SIDE_STATE_READ_FAILED -> {
+                warnings += RestoreWarning.PERMISSIONS_NOT_BACKED_UP
+                null
+            }
+            null -> try {
+                readPermissions(permissionsFile).also {
+                    if (it == null) warnings += RestoreWarning.PERMISSIONS_MISSING
+                }
+            } catch (_: Exception) {
+                warnings += RestoreWarning.PERMISSIONS_UNREADABLE
+                null
+            }
+            else -> readPermissionsChecked(permissionsFile, readPermissions)
+                ?: throw ArchiveValidationException(permissionsFile)
+        }
+        if (metaInfo.ssaidState == MetaInfoHelper.SIDE_STATE_READ_FAILED) {
+            warnings += RestoreWarning.SSAID_NOT_BACKED_UP
+        }
+        return PreparedRestore(items, selectedExtras, permissions, warnings)
+    }
+
+    private fun readPermissionsChecked(
+        path: String,
+        readPermissions: (String) -> List<MetaPermission>?,
+    ): List<MetaPermission>? = try {
+        readPermissions(path)
+    } catch (e: Exception) {
+        throw ArchiveValidationException(path, e)
     }
 
     /** Metadata can name only files inside the declared archive directory. */

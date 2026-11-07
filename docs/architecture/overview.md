@@ -106,7 +106,7 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 
 | ViewModel | 实例化方式 | 职责 |
 |-----------|-----------|------|
-| `SnapshotViewModel` | `SnapshotApp.onCreate()` 直接实例化 | 全局分组和应用数据 |
+| `SnapshotViewModel` | `SnapshotApp.onCreate()` 直接实例化 | `AppDataRepository` 的转发层（分组和应用数据实际由 repository 持有），另承载导航事件和批处理门闩 |
 | `LauncherViewModel` | ViewModelProvider | 恢复操作和分组导航 |
 | `AppsViewModel` | ViewModelProvider | 多维过滤应用列表 |
 | `TimelineViewModel` | ViewModelProvider | 时间范围查询和批量操作 |

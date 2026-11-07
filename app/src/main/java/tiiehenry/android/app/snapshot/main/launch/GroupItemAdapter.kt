@@ -4,6 +4,7 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.lifecycle.viewModelScope
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ItemTouchHelper
@@ -17,6 +18,7 @@ import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
+import tiiehenry.android.app.snapshot.archive.manage.ArchiveMutation
 import tiiehenry.android.app.snapshot.main.launch.makearchive.SnapshotCreator
 import tiiehenry.android.app.snapshot.databinding.ItemAppBinding
 import tiiehenry.android.app.snapshot.group.SnapGroup
@@ -304,9 +306,12 @@ class GroupItemAdapter(
                 archiveAdapter: ArchiveItemAdapter
             ) {
                 viewModel.viewModelScope.launch {
-                    val success = ArchiveManager.deleteArchive(item, archiveItem)
-                    val refreshGrid = archiveMutationUi(success).refreshGrid
-                    if (success) {
+                    val ui = archiveMutationUi(
+                        ArchiveManager.deleteArchive(item, archiveItem),
+                        R.string.group_archive_deleted_success,
+                        snapshotViewModel.batchBusyMessageRes(),
+                    )
+                    if (ui.refreshGrid) {
                         // 删除成功后从列表中移除该项
                         val currentList = archiveAdapter.currentList.toMutableList()
                         currentList.removeAll { it.name == archiveItem.name }
@@ -314,13 +319,9 @@ class GroupItemAdapter(
                             archiveAdapter.notifyDataSetChanged()
                         }
                         ArchiveManager.reloadArchives(item, true)
-                        Toast.makeText(binding.root.context, R.string.group_archive_deleted_success, Toast.LENGTH_SHORT)
-                            .show()
-                    } else {
-                        Toast.makeText(binding.root.context, R.string.group_delete_failed, Toast.LENGTH_SHORT)
-                            .show()
                     }
-                    if (refreshGrid) {
+                    Toast.makeText(binding.root.context, ui.messageRes, Toast.LENGTH_SHORT).show()
+                    if (ui.refreshGrid) {
                         groupsHolder.refresh(group, groupsHolder.binding.groupRecyclerView)
                     }
                 }
@@ -369,17 +370,16 @@ class GroupItemAdapter(
 
         private fun clearAllArchives(item: ArchivedApp, onComplete: () -> Unit) {
             viewModel.viewModelScope.launch {
-                val success = ArchiveManager.clearAllArchives(item)
+                val result = ArchiveManager.clearAllArchives(item)
                 withContext(Dispatchers.Main) {
-                    val refreshGrid = archiveMutationUi(success).refreshGrid
-                    if (success) {
-                        Toast.makeText(binding.root.context, R.string.group_delete_archive_success, Toast.LENGTH_SHORT)
-                            .show()
-                    } else {
-                        Toast.makeText(binding.root.context, R.string.group_delete_failed, Toast.LENGTH_SHORT).show()
-                    }
-                    ArchiveManager.reloadArchives(item, true)
-                    if (refreshGrid) {
+                    val ui = archiveMutationUi(
+                        result,
+                        R.string.group_delete_archive_success,
+                        snapshotViewModel.batchBusyMessageRes(),
+                    )
+                    Toast.makeText(binding.root.context, ui.messageRes, Toast.LENGTH_SHORT).show()
+                    if (result is ArchiveMutation.Done) ArchiveManager.reloadArchives(item, true)
+                    if (ui.refreshGrid) {
                         groupsHolder.refresh(group, groupsHolder.binding.groupRecyclerView)
                     }
                     onComplete()
@@ -389,16 +389,16 @@ class GroupItemAdapter(
 
         private fun deleteAppCompletely(item: ArchivedApp, onComplete: () -> Unit) {
             viewModel.viewModelScope.launch {
-                val success = ArchiveManager.deleteAppCompletely(item, group)
+                val result = ArchiveManager.deleteAppCompletely(item, group)
                 withContext(Dispatchers.Main) {
-                    if (success) {
-                        Toast.makeText(binding.root.context, R.string.group_delete_app_success, Toast.LENGTH_SHORT)
-                            .show()
-                    } else {
-                        Toast.makeText(binding.root.context, R.string.group_delete_failed, Toast.LENGTH_SHORT).show()
-                    }
+                    val ui = archiveMutationUi(
+                        result,
+                        R.string.group_delete_app_success,
+                        snapshotViewModel.batchBusyMessageRes(),
+                    )
+                    Toast.makeText(binding.root.context, ui.messageRes, Toast.LENGTH_SHORT).show()
                     applyDeleteAppResult(
-                        success = success,
+                        success = ui.refreshGrid,
                         apps = group.apps,
                         item = item,
                         refresh = { groupsHolder.refresh(group, groupsHolder.binding.groupRecyclerView) },
@@ -469,11 +469,19 @@ class GroupItemAdapter(
     }
 }
 
-/** 删档或清空成功才提交分组网格；失败不刷新角标。 */
-internal data class ArchiveMutationUi(val refreshGrid: Boolean)
+/** 删档、清空或完全删除成功才提交分组网格；失败不刷新角标；包目录被占用时只提示占用，不报删除失败。 */
+internal data class ArchiveMutationUi(val refreshGrid: Boolean, @StringRes val messageRes: Int)
 
-internal fun archiveMutationUi(success: Boolean): ArchiveMutationUi =
-    ArchiveMutationUi(refreshGrid = success)
+internal fun archiveMutationUi(
+    result: ArchiveMutation,
+    @StringRes successRes: Int,
+    @StringRes busyRes: Int,
+): ArchiveMutationUi = when (result) {
+    ArchiveMutation.Busy -> ArchiveMutationUi(refreshGrid = false, messageRes = busyRes)
+    is ArchiveMutation.Done ->
+        if (result.success) ArchiveMutationUi(refreshGrid = true, messageRes = successRes)
+        else ArchiveMutationUi(refreshGrid = false, messageRes = R.string.group_delete_failed)
+}
 
 /** 彻底删除失败时不改成员、不 refresh、不 loadGroups，因此也不会重写已保存的自定义排序。 */
 internal fun applyDeleteAppResult(

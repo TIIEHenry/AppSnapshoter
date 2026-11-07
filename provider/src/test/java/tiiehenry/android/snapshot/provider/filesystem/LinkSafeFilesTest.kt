@@ -152,6 +152,35 @@ class LinkSafeFilesTest {
 
         assertEquals("new", ops.text("/f"))
     }
+
+    @Test fun `chownRecursive changes every entry and does not enter symlinks`() {
+        val ops = MemoryLinkOps()
+        ops.addDir("/outside")
+        ops.addFile("/outside/secret", "s", uid = 1, gid = 1)
+        ops.addDir("/data")
+        ops.addFile("/data/a", "A")
+        ops.addDir("/data/sub")
+        ops.addFile("/data/sub/b", "B")
+        ops.addSymlink("/data/link", "/outside")
+        val files = LinkSafeFiles(ops)
+
+        assertEquals("", files.chownRecursive("/data", 10123, 20123))
+
+        listOf("/data", "/data/a", "/data/sub", "/data/sub/b", "/data/link").forEach {
+            assertEquals(it, 10123, ops.status(it).uid)
+            assertEquals(it, 20123, ops.status(it).gid)
+        }
+        assertEquals(0, ops.status("/outside").uid)
+        assertEquals(1, ops.status("/outside/secret").uid)
+        assertEquals(1, ops.status("/outside/secret").gid)
+    }
+
+    @Test fun `chownRecursive reports a missing root and invalid owners`() {
+        val files = LinkSafeFiles(MemoryLinkOps())
+
+        assertTrue(files.chownRecursive("/nope", 1, 1).contains("/nope"))
+        assertTrue(files.chownRecursive("/nope", -1, 1).contains("Invalid owner"))
+    }
 }
 
 private class MemoryLinkOps : LinkOps {

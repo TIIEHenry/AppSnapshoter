@@ -158,6 +158,7 @@ Insets 与主界面一致：`toolbar_header` 顶栏避让状态栏，`settings_r
 | `AppStatusHelper` | 应用状态检查 |
 | `ApksUtil` | APK 相关工具 |
 | `ArchiveRenameHelper` | 存档重命名 |
+| `BitmapUtils` | `drawableToBitmap`，默认图标转位图 |
 | `GroupPathPickerHelper` | SAF 路径选择器 |
 | `JsonUtils` | JSON 序列化 |
 | `PathHelper` | 路径操作 |

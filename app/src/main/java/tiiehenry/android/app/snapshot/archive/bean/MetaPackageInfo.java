@@ -30,6 +30,10 @@ public class MetaPackageInfo {
     @JSONField(name = "size")
     private long size;
 
+    /** Digest of the installed APK files. Null in manifests written before shared APKs were content-keyed. */
+    @JSONField(name = "apkDigest")
+    private String apkDigest;
+
     // 无参构造函数
     public MetaPackageInfo() {
     }
@@ -112,6 +116,14 @@ public class MetaPackageInfo {
         this.size = size;
     }
 
+    public String getApkDigest() {
+        return apkDigest;
+    }
+
+    public void setApkDigest(String apkDigest) {
+        this.apkDigest = apkDigest;
+    }
+
     @Override
     public String toString() {
         return "MetaPackageInfo{" +
@@ -123,6 +135,7 @@ public class MetaPackageInfo {
                 ", flags=" + flags +
                 ", lastUpdateTime=" + lastUpdateTime +
                 ", size=" + size +
+                ", apkDigest='" + apkDigest + '\'' +
                 '}';
     }
 }

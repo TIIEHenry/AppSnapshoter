@@ -29,7 +29,7 @@ graph LR
 ```
 协程 1: TAR 打包
   └─ FileSystemImpl.createTarArchive()
-       └─ TarJNI.callCli() (fork 子进程)
+       └─ Root 服务 callTarCli()（ProcessBuilder 启动 libtar-cli.so）
             └─ GNU tar → stdout FIFO
 
 协程 2: stderr 读取
@@ -125,6 +125,10 @@ Os.mkfifo(path, 438 /* 0666 */)
 // TAR 写入 stdout FIFO → ZSTD 从 stdout FIFO 读取
 // TAR 写入 stderr FIFO → 并行读取诊断信息
 ```
+
+FIFO 在没有写端时读取会立即返回 EOF，而 tar 打开写端的时刻晚于 app 打开读端。所以 `TarFifoTransfer` 打开两个读端后，app 自己再对每个 FIFO 打开一个占位写端（`BlockingFifo.openHeldFifo`），直到 tar 任务结束才关闭。这样消费端读到 EOF 时，tar 一定已经退出、退出码已经拿到。tar 打开写端前失败、消费端出错或任务被取消时，占位写端同样关闭，读端随之结束，不会挂起。
+
+读端要用能真正关闭描述符的流（`ParcelFileDescriptor.AutoCloseInputStream`）：Android 上 `FileInputStream(FileDescriptor)` 的 `close()` 不关闭也不唤醒阻塞中的读。tar 的 stdout 少于 1024 字节时按失败处理，不交出空归档（AS-04）。
 
 - **零中间文件**：TAR 输出直接流入 ZSTD 输入
 - **内存效率**：流式处理，内存占用与文件大小无关

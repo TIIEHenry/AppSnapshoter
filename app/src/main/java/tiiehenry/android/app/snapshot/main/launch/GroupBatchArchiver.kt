@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.isActive
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.config.AppConfigManager
@@ -17,6 +18,8 @@ import tiiehenry.android.app.snapshot.databinding.ItemErrorAppBinding
 import tiiehenry.android.app.snapshot.databinding.ItemSuccessAppBinding
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.SnapGroup
+import tiiehenry.android.app.snapshot.group.appOpKey
+import tiiehenry.android.app.snapshot.group.busyMessageRes
 import tiiehenry.android.app.snapshot.main.launch.makearchive.SnapshotCreator
 import tiiehenry.android.app.snapshot.main.launch.makearchive.SuccessSnapshotInfo
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.GroupItemsProgressDialog
@@ -60,7 +63,7 @@ class GroupBatchArchiver(
             )
             .setPositiveButton(R.string.confirm) { _, _ ->
                 if (!snapshotViewModel.tryBeginBatchOperation()) {
-                    Toast.makeText(context, R.string.batch_operation_in_progress, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, snapshotViewModel.batchBusyMessageRes(), Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
                 val loadingDialog = GroupItemsProgressDialog(context)
@@ -108,7 +111,7 @@ class GroupBatchArchiver(
         currentIndex: Int,
         totalStartTime: Long
     ) {
-        if (isCancelled.get()) {
+        if (isCancelled.get() || !coroutineScope.isActive) {
             finishBatch(
                 loadingDialog, group, erroredList, succeedList,
                 totalStartTime, cancelled = true,
@@ -128,10 +131,11 @@ class GroupBatchArchiver(
         loadingDialog.setPackageName(item.appInfo.packageName)
         val startTime = System.currentTimeMillis()
         val packageDir = item.packageDir
+        val appKey = appOpKey(item.appInfo.userId, item.appInfo.packageName)
         val guard = AppDataRepository.getInstance().packageOpGuard
-        if (!guard.tryBeginPackageOpWhileBatch(packageDir)) {
+        if (!guard.tryBeginPackageOpWhileBatch(packageDir, appKey)) {
             erroredList[item] = ArchiveFailedException(
-                context.getString(R.string.batch_operation_in_progress)
+                context.getString(guard.busyMessageRes())
             )
             createSnapshotsSequentially(
                 loadingDialog, apps, group, erroredList, succeedList,
@@ -155,8 +159,9 @@ class GroupBatchArchiver(
                     erroredList[item] = e
                 }
 
+                // SnapshotCreator delivers this even when coroutineScope is cancelled; it is the only release point.
                 override fun onFinish() {
-                    guard.endPackageOp(packageDir)
+                    guard.endPackageOp(packageDir, appKey)
                     if (isCancelled.get() && currentIndex < apps.size) {
                         finishBatch(
                             loadingDialog, group, erroredList, succeedList,
@@ -182,9 +187,9 @@ class GroupBatchArchiver(
         totalStartTime: Long,
         cancelled: Boolean,
     ) {
+        snapshotViewModel.endBatchOperation()
         onRefresh(group)
         snapshotViewModel.loadGroups()
-        snapshotViewModel.endBatchOperation()
         updateDialogFinishState(
             loadingDialog, System.currentTimeMillis() - totalStartTime,
             succeedList.size, erroredList.size, cancelled,

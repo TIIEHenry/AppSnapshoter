@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.text.format.Formatter
 import android.util.Log
 import android.widget.Toast
+import androidx.annotation.StringRes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,10 @@ import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.group.ArchivedApp
+import tiiehenry.android.app.snapshot.group.PackageOpGuard
+import tiiehenry.android.app.snapshot.group.appOpKey
+import tiiehenry.android.app.snapshot.group.busyMessageRes
+import tiiehenry.android.app.snapshot.repository.AppDataRepository
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.IItemProgressDialog
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.ItemProgressDialog
 import tiiehenry.android.app.snapshot.main.launch.batch.RestoreRecordWriter
@@ -55,12 +60,17 @@ object ArchiveRestorer {
         }
     }
 
+    /**
+     * 调用方必须已持有 [ArchivedApp.packageDir] 的占用（全局批处理或该目录的包级锁）；
+     * 这里不再取锁，因为锁不可重入，再取会拒绝调用方自己。
+     */
     suspend fun restoreArchiveSuspend(
         context: Context,
         archivedApp: ArchivedApp,
         archiveItem: ArchiveItem,
         recordRestore: Boolean = true,
     ) {
+        requirePackageOpHeld(AppDataRepository.getInstance().packageOpGuard, archivedApp.packageDir)
         val snapShotApp = SnapshotApp.getInstance()
         val fs = snapShotApp.fileSystem
         val appManager = snapShotApp.appManager
@@ -105,32 +115,10 @@ object ArchiveRestorer {
         val fs = snapShotApp.fileSystem
         val appManager = snapShotApp.appManager
 
-        val loadingDialog = ItemProgressDialog(context)
-        loadingDialog.setItemMessage(context.getString(R.string.archive_preparing_restore))
-        loadingDialog.setItemStatus(context.getString(R.string.ellipsis))
-        loadingDialog.showItem()
-
-        scope.launch(Dispatchers.IO) {
-            try {
-                val startTime = System.currentTimeMillis()
-                restoreArchive(context, fs, appManager, archivedApp, archiveItem, loadingDialog)
-                val endTime = System.currentTimeMillis()
-                Log.i(TAG, "恢复存档耗时: ${endTime - startTime} ms")
-            } catch (e: Exception) {
-                e.printStackTrace()
-                withContext(Dispatchers.Main) {
-                    loadingDialog.dismissItem()
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.archive_restore_failed, e.message ?: ""),
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            } finally {
-                withContext(Dispatchers.Main) {
-                    updateCurrent()
-                }
-            }
+        launchSingleRestore(
+            context, archivedApp, R.string.archive_preparing_restore, "恢复存档耗时", updateCurrent, scope,
+        ) { loadingDialog ->
+            restoreArchive(context, fs, appManager, archivedApp, archiveItem, loadingDialog)
         }
     }
 
@@ -146,38 +134,19 @@ object ArchiveRestorer {
         val fs = snapShotApp.fileSystem
         val appManager = snapShotApp.appManager
 
-        val loadingDialog = ItemProgressDialog(context)
-        loadingDialog.setItemMessage(context.getString(R.string.archive_preparing_advanced_restore))
-        loadingDialog.setItemStatus(context.getString(R.string.ellipsis))
-        loadingDialog.showItem()
-
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val startTime = System.currentTimeMillis()
-                restoreArchiveWithSelectedTypes(
-                    context,
-                    fs,
-                    appManager,
-                    archivedApp,
-                    archiveItem,
-                    loadingDialog,
-                    selectedTypes
-                )
-                val endTime = System.currentTimeMillis()
-                Log.i(TAG, "高级恢复存档耗时: ${endTime - startTime} ms")
-            } catch (e: Exception) {
-                e.printStackTrace()
-                withContext(Dispatchers.Main) {
-                    loadingDialog.dismissItem()
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.archive_restore_failed, e.message ?: ""),
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            } finally {
-                withContext(Dispatchers.Main) { updateCurrent() }
-            }
+        launchSingleRestore(
+            context, archivedApp, R.string.archive_preparing_advanced_restore, "高级恢复存档耗时",
+            updateCurrent, viewModelScope,
+        ) { loadingDialog ->
+            restoreArchiveWithSelectedTypes(
+                context,
+                fs,
+                appManager,
+                archivedApp,
+                archiveItem,
+                loadingDialog,
+                selectedTypes
+            )
         }
     }
 
@@ -197,32 +166,65 @@ object ArchiveRestorer {
             return
         }
 
+        launchSingleRestore(
+            context, archivedApp, R.string.archive_preparing_restore, "恢复存档耗时", updateCurrent, viewModelScope,
+        ) { loadingDialog ->
+            restoreArchive(context, fs, appManager, archivedApp, archiveItem, loadingDialog)
+        }
+    }
+
+    /**
+     * 存档页单次恢复的共同入口：在 IO 协程里占住 [ArchivedApp.packageDir] 和该应用（用户+包名）再恢复，
+     * 全局批处理、同目录的快照/删除/恢复或同一应用在别的分组里的快照/恢复进行中则提示占用、不恢复。
+     * 批量恢复和实例恢复已在外层持锁，走 [restoreArchiveSuspend]，不经过这里。
+     */
+    private fun launchSingleRestore(
+        context: Context,
+        archivedApp: ArchivedApp,
+        @StringRes preparingMessage: Int,
+        logLabel: String,
+        updateCurrent: () -> Unit,
+        scope: CoroutineScope,
+        restore: suspend (IItemProgressDialog) -> Unit,
+    ) {
         val loadingDialog = ItemProgressDialog(context)
-        loadingDialog.setItemMessage(context.getString(R.string.archive_preparing_restore))
+        loadingDialog.setItemMessage(context.getString(preparingMessage))
         loadingDialog.setItemStatus(context.getString(R.string.ellipsis))
         loadingDialog.showItem()
 
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val startTime = System.currentTimeMillis()
-                restoreArchive(context, fs, appManager, archivedApp, archiveItem, loadingDialog)
-                val endTime = System.currentTimeMillis()
-                Log.i(TAG, "恢复存档耗时: ${endTime - startTime} ms")
-            } catch (e: Exception) {
-                e.printStackTrace()
-                withContext(Dispatchers.Main) {
-                    loadingDialog.dismissItem()
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.archive_restore_failed, e.message ?: ""),
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            } finally {
-                withContext(Dispatchers.Main) {
-                    updateCurrent()
-                }
-            }
+        scope.launch(Dispatchers.IO) {
+            finishSingleRestore(
+                restore = {
+                    val startTime = System.currentTimeMillis()
+                    restoreUnderPackageOp(
+                        AppDataRepository.getInstance().packageOpGuard,
+                        archivedApp.packageDir,
+                        appOpKey(archivedApp.appInfo.userId, archivedApp.appInfo.packageName),
+                        restore = {
+                            restore(loadingDialog)
+                            Log.i(TAG, "$logLabel: ${System.currentTimeMillis() - startTime} ms")
+                        },
+                        onBusy = { busyMessage ->
+                            withContext(Dispatchers.Main) {
+                                loadingDialog.dismissItem()
+                                Toast.makeText(context, busyMessage, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    )
+                },
+                onFailure = { e ->
+                    e.printStackTrace()
+                    withContext(Dispatchers.Main) {
+                        loadingDialog.dismissItem()
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.archive_restore_failed, e.message ?: ""),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                },
+                updateCurrent = updateCurrent,
+            )
         }
     }
 
@@ -266,7 +268,7 @@ object ArchiveRestorer {
                 }
             }
         }
-        val plan = prepareRestore(context, fs, archivedApp, archiveItem, null, needInstallApk)
+        val plan = prepareRestore(context, fs, archivedApp, archiveItem, null, needInstallApk, checkPermissions = true)
         stopBeforeRestore(context, appManager, packageName, userId, installed, plan)
         val needRestoreDataItems = plan.dataItems
         val extraItems = plan.extraItems
@@ -287,12 +289,39 @@ object ArchiveRestorer {
             )
         ) return
 
-        PermissionRestorer.restorePermissions(loadingDialog, archiveItem, fs, appManager, packageName, userId)
-        if (recordRestore) RestoreRecordWriter.onRestoreSuccess(archivedApp, archiveItem)
+        val sideWarnings = completeRestore(
+            recordRestore,
+            writeRecord = { RestoreRecordWriter.onRestoreSuccess(archivedApp, archiveItem) },
+        ) {
+            PermissionRestorer.restorePermissions(loadingDialog, archiveItem, plan.permissions, appManager, packageName, userId)
+        }
         withContext(Dispatchers.Main) {
             loadingDialog.dismissItem()
-            Toast.makeText(context, R.string.archive_restore_success, Toast.LENGTH_SHORT).show()
+            showRestoreSuccess(context, R.string.archive_restore_success, plan.warnings + sideWarnings)
         }
+    }
+
+    private fun showRestoreSuccess(context: Context, successRes: Int, warnings: List<RestoreWarning>) {
+        if (warnings.isEmpty()) {
+            Toast.makeText(context, successRes, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val text = warnings.joinToString("\n") { warning ->
+            context.getString(
+                when (warning) {
+                    RestoreWarning.PERMISSIONS_MISSING -> R.string.archive_warning_permissions_missing
+                    RestoreWarning.PERMISSIONS_UNREADABLE -> R.string.archive_warning_permissions_unreadable
+                    RestoreWarning.PERMISSIONS_NOT_BACKED_UP -> R.string.archive_warning_permissions_not_backed_up
+                    RestoreWarning.SSAID_NOT_BACKED_UP -> R.string.archive_warning_ssaid_not_backed_up
+                    RestoreWarning.SSAID_RESTORE_FAILED -> R.string.archive_ssaid_restore_failed
+                }
+            )
+        }
+        Toast.makeText(
+            context,
+            context.getString(R.string.archive_restore_success_with_warnings, context.getString(successRes), text),
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     private suspend fun restoreArchiveWithSelectedTypes(
@@ -352,7 +381,12 @@ object ArchiveRestorer {
             return
         }
 
-        val plan = prepareRestore(context, fs, archivedApp, archiveItem, selectedTypes, needInstallApk)
+        val restorePermissions = needInstallApk || selectedTypes.any {
+            it == CompressItems.COMPRESS_ITEM_USER || it == CompressItems.COMPRESS_ITEM_USER_DE
+        }
+        val plan = prepareRestore(
+            context, fs, archivedApp, archiveItem, selectedTypes, needInstallApk, restorePermissions
+        )
         stopBeforeRestore(context, appManager, packageName, userId, installed, plan)
         val needRestoreDataItems = plan.dataItems
         val selectedExtraItems = plan.extraItems
@@ -372,16 +406,19 @@ object ArchiveRestorer {
             )
         ) return
 
-        if (needInstallApk || selectedTypes.any {
-                it == CompressItems.COMPRESS_ITEM_USER || it == CompressItems.COMPRESS_ITEM_USER_DE
-            }) {
-            PermissionRestorer.restorePermissions(loadingDialog, archiveItem, fs, appManager, packageName, userId)
+        val sideWarnings = completeRestore(
+            recordRestore = true,
+            writeRecord = { RestoreRecordWriter.onRestoreSuccess(archivedApp, archiveItem) },
+        ) {
+            if (restorePermissions) {
+                PermissionRestorer.restorePermissions(loadingDialog, archiveItem, plan.permissions, appManager, packageName, userId)
+            } else {
+                emptyList()
+            }
         }
-
-        RestoreRecordWriter.onRestoreSuccess(archivedApp, archiveItem)
         withContext(Dispatchers.Main) {
             loadingDialog.dismissItem()
-            Toast.makeText(context, R.string.archive_advanced_restore_success, Toast.LENGTH_SHORT).show()
+            showRestoreSuccess(context, R.string.archive_advanced_restore_success, plan.warnings + sideWarnings)
         }
     }
 
@@ -391,7 +428,8 @@ object ArchiveRestorer {
         archivedApp: ArchivedApp,
         archiveItem: ArchiveItem,
         selectedTypes: Set<String>?,
-        needInstallApk: Boolean
+        needInstallApk: Boolean,
+        checkPermissions: Boolean,
     ): PreparedRestore = try {
         RestorePreflight.prepare(
             archiveItem.metaInfo, archiveItem.path, archivedApp.packageDir,
@@ -401,7 +439,9 @@ object ArchiveRestorer {
                 val path = RestorePreflight.childPath(dir, item.file)
                 fs.fileType(path) == IFileType.TYPE_FILE &&
                     fs.length(path) == item.targetSize && fs.md5(path).equals(item.md5, ignoreCase = true)
-            }
+            },
+            checkPermissions = checkPermissions,
+            readPermissions = { path -> MetaInfoHelper.readPermissions(fs, path) },
         )
     } catch (e: ArchiveValidationException) {
         throw IllegalStateException(context.getString(R.string.archive_validation_failed, e.invalidPath), e)
@@ -608,6 +648,20 @@ object ArchiveRestorer {
     }
 }
 
+/**
+ * Call once every data item has been applied. The restore record means the snapshot's data
+ * reached the device, so it is written before permissions and SSAID: a later failure there
+ * must not leave the app in the "since last restore" scope to be overwritten again.
+ */
+internal suspend fun completeRestore(
+    recordRestore: Boolean,
+    writeRecord: () -> Unit,
+    restoreSide: suspend () -> List<RestoreWarning>,
+): List<RestoreWarning> {
+    if (recordRestore) writeRecord()
+    return restoreSide()
+}
+
 internal suspend fun <T> beforeEachAppDataOverwrite(
     entries: List<T>,
     beforeOverwrite: suspend () -> Unit,
@@ -619,8 +673,33 @@ internal suspend fun <T> beforeEachAppDataOverwrite(
     }
 }
 
+/**
+ * 占住 [packageDir] 和 [appKey] 执行 [restore]；任一被占用时不执行，改为把提示资源交给 [onBusy]。
+ * [restore] 抛出的异常原样传出，锁在此之前已释放。
+ */
+internal suspend fun restoreUnderPackageOp(
+    guard: PackageOpGuard,
+    packageDir: String,
+    appKey: String,
+    restore: suspend () -> Unit,
+    onBusy: suspend (Int) -> Unit,
+) {
+    val restored = guard.withPackageOp(packageDir, busy = false, appKey = appKey) {
+        restore()
+        true
+    }
+    if (!restored) onBusy(guard.busyMessageRes())
+}
+
+/** 锁不可重入，[ArchiveRestorer.restoreArchiveSuspend] 不自己取锁，只确认调用方已持有全局锁或该目录的锁。 */
+internal fun requirePackageOpHeld(guard: PackageOpGuard, packageDir: String) {
+    check(guard.isBusy(packageDir)) {
+        "restoreArchiveSuspend requires PackageOpGuard to hold $packageDir"
+    }
+}
+
 /** Success and failure both refresh [updateCurrent] on [mainDispatcher], after [onFailure] when [restore] throws. */
-internal suspend fun finishAdvancedRestore(
+internal suspend fun finishSingleRestore(
     restore: suspend () -> Unit,
     onFailure: suspend (Exception) -> Unit,
     updateCurrent: () -> Unit,

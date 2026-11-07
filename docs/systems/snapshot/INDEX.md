@@ -73,7 +73,9 @@ sequenceDiagram
 - `PermissionRestorer` (`app/.../archive/restore/PermissionRestorer.kt`) — 权限和 SSAID 恢复
 - `ZstdDecompressor` — 两阶段管线（ZSTD 解压 → 匿名管道 → `extractTarFromFd`）
 
-**恢复预检**：以 `meta-info.json` 声明的清单为准，恢复前核对数据项描述、压缩文件、大小、校验值和所需共享 APK。缺少声明项时拒绝恢复，不能把加载时跳过的文件视为未备份。选择性恢复只替换选中目录，不因选择 OBB、media 或额外项目而整包清除内部数据。
+**恢复预检**：以 `meta-info.json` 声明的清单为准，恢复前核对数据项描述、压缩文件、大小、校验值和所需共享 APK。缺少声明项时拒绝恢复，不能把加载时跳过的文件视为未备份。权限和 SSAID 按清单里的 `permissionsState` / `ssaidState` 处理（AS-03）：写明已保存权限而 `permissions.json` 缺失或损坏时预检失败；没有 `permissionsState` 的旧快照缺文件或损坏只告警；备份时读取失败的项只告警。数据项全部恢复后先写恢复记录，再写回权限和 SSAID：SSAID 写回失败只告警，权限写回失败报恢复失败，但记录已写，「自上次恢复以来」不会再次覆盖。选择性恢复只替换选中目录，不因选择 OBB、media 或额外项目而整包清除内部数据。
+
+**并发**：单次恢复（三个入口经 `ArchiveRestorer.launchSingleRestore` → `restoreUnderPackageOp`）、锁定切换和重命名取 `PackageOpGuard` 包级锁，与同一存档目录的快照、删除和实例操作互斥。同一应用可以同时在两个分组里，所以读写应用数据的操作（单次恢复、快照、实例备份与恢复、分组批量存档的逐项）除目录键外还取应用键 `appOpKey(userId, packageName)`，两把在同一次同步块里一起取、一起放；删除、锁定、重命名、移动只改存档目录，只取目录键。单次操作进行中不能开始全局批处理。`restoreArchiveSuspend` 不取锁，经 `requirePackageOpHeld` 确认调用方已在外层持锁（批量与实例恢复）。批处理经 `GlobalBatchRunner.launchGlobalBatch` 以 ATOMIC 启动，作用域在启动前已取消也会走到收尾；收尾在挂起前同步释放全局锁。取锁失败的提示用 `busyMessageRes()` 区分批处理和单应用占用；`ArchiveManager` 的删除、清空、完全删除返回 `ArchiveMutation`，被占用（`Busy`）时提示占用而不报删除失败（AS-05）。
 
 **额外普通文件**：数据项使用 `source_file` 标记文件来源，缺省为 `false` 以兼容已有目录快照。普通文件先解压到独立暂存目录，再移动到原目标文件；不得把目标父目录交给会清空目录的解压入口。
 
@@ -82,6 +84,13 @@ sequenceDiagram
 多个应用共享同一 APK 时（如多用户场景），只压缩一次：
 - `PackageManagerDelegate.getInstalledAppStorages()` 计算存储时识别共享 APK
 - `createTarArchiveForMultiple()` 合并多个应用的打包
+
+同一包的各次快照共用 `{packageDir}/apks/{versionCode}/{stem}` 下的 APK（描述文件 `{stem}.json` 加压缩包），命名与判断集中在 `SharedApks.kt`（AS-02）：
+- 新快照的 `stem` 是 `{size}-{摘要}`，摘要由已安装 base 与各 split 的 md5 按顺序合成，写进清单的 `apkDigest`。版本号和大小相同但摘要不同的 APK 各存一份。
+- 没有 `apkDigest` 的旧清单恢复时只找 `{size}`。新代码不复用、不覆盖这个名字。摘要算不出时，勾了 APK 的快照失败；不勾 APK 的快照清单不写 `apkDigest`，退回引用 `{size}`。
+- 删除存档后，回收前重新列出包目录并读取全部清单（含 pending）；任一清单缺失、读不到或解析失败都保留 APK。`IFileSystem.listDir` 列目录失败时返回空表，所以列表里没有 `apks` 就按失败处理，刚列出的条目读成不存在也算读不到。没有 `apkDigest` 的清单在回收时同时算作引用同版本的 `{size}` 和所有 `{size}-*`。清空全部存档时 `apks/` 最后删，且只在其他目录全部删除成功、重新列出的包目录仍含 `apks` 并只剩保留项时才删。
+
+**多设备共享目录要一起升级**：共享目录（如 Syncthing）的所有设备要同时升级到带 `apkDigest` 的版本。旧版本锁定或改名新快照时会整份重写 `meta-info.json`，抹掉 `apkDigest`、`ssaidState`、`permissionsState`；旧版本恢复新快照时只认 `{size}`，可能预检失败或装上内容不同的 APK。升级后、第一次勾 APK 的快照之前，仅数据快照找不到 `{size}-{摘要}`，应用卸载后不能独立重装（见 [r10-2、r10-4](../../../dev/reviews/2026-11-06-architecture/r10-fix-archive.md)）。
 
 ### 保留策略
 

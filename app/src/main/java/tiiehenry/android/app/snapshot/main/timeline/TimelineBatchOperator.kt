@@ -9,18 +9,19 @@ import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
+import tiiehenry.android.app.snapshot.archive.manage.succeeded
 import tiiehenry.android.app.snapshot.archive.restore.ArchiveRestorer
 import tiiehenry.android.app.snapshot.databinding.ItemErrorAppBinding
 import tiiehenry.android.app.snapshot.databinding.ItemSuccessAppBinding
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.SnapGroup
+import tiiehenry.android.app.snapshot.main.launch.batch.launchGlobalBatch
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.GroupItemsProgressDialog
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -43,7 +44,7 @@ class TimelineBatchOperator(
         strategy: RestoreStrategy
     ) {
         if (!snapshotViewModel.tryBeginBatchOperation()) {
-            Toast.makeText(context, R.string.batch_operation_in_progress, Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, snapshotViewModel.batchBusyMessageRes(), Toast.LENGTH_SHORT).show()
             return
         }
         val loadingDialog = GroupItemsProgressDialog(context)
@@ -67,46 +68,45 @@ class TimelineBatchOperator(
             else Toast.makeText(context, R.string.timeline_batch_no_success, Toast.LENGTH_SHORT).show()
         }
 
-        coroutineScope.launch(Dispatchers.IO) {
-            try {
-                var currentIndex = 0
-                while (currentIndex < entries.size && !isCancelled.get()) {
-                    val entry = entries[currentIndex]
-                    withContext(Dispatchers.Main) {
-                        loadingDialog.setProgress(currentIndex + 1)
-                        loadingDialog.setLabel(entry.appLabel)
-                        loadingDialog.setPackageName(entry.key.packageName)
-                        loadingDialog.setCurrentItem(entry.groupName)
-                    }
-
-                    try {
-                        val resolved = TimelineRepository.resolveEntry(entry.key, groups, timeRange)
-                        if (resolved == null) {
-                            result.failed.add(entry.key to IllegalStateException(context.getString(R.string.timeline_entry_stale)))
-                        } else {
-                            val (archivedApp, matchingArchives) = resolved
-                            val archiveToRestore = TimelineRepository.resolveArchive(matchingArchives, strategy)
-                            ArchiveRestorer.restoreArchiveSuspend(context, archivedApp, archiveToRestore)
-                            result.succeeded.add(entry.key to archivedApp)
-                        }
-                    } catch (e: Exception) {
-                        result.failed.add(entry.key to e)
-                    }
-
-                    currentIndex++
-                }
-            } finally {
+        launchGlobalBatch(
+            coroutineScope,
+            endBatch = snapshotViewModel::endBatchOperation,
+            onFinished = {
+                snapshotViewModel.loadGroups()
+                updateDialogFinishState(
+                    loadingDialog,
+                    System.currentTimeMillis() - startTime,
+                    result.succeeded.size,
+                    result.failed.size,
+                    isCancelled.get()
+                )
+            },
+        ) {
+            var currentIndex = 0
+            while (currentIndex < entries.size && !isCancelled.get()) {
+                val entry = entries[currentIndex]
                 withContext(Dispatchers.Main) {
-                    snapshotViewModel.endBatchOperation()
-                    snapshotViewModel.loadGroups()
-                    updateDialogFinishState(
-                        loadingDialog,
-                        System.currentTimeMillis() - startTime,
-                        result.succeeded.size,
-                        result.failed.size,
-                        isCancelled.get()
-                    )
+                    loadingDialog.setProgress(currentIndex + 1)
+                    loadingDialog.setLabel(entry.appLabel)
+                    loadingDialog.setPackageName(entry.key.packageName)
+                    loadingDialog.setCurrentItem(entry.groupName)
                 }
+
+                try {
+                    val resolved = TimelineRepository.resolveEntry(entry.key, groups, timeRange)
+                    if (resolved == null) {
+                        result.failed.add(entry.key to IllegalStateException(context.getString(R.string.timeline_entry_stale)))
+                    } else {
+                        val (archivedApp, matchingArchives) = resolved
+                        val archiveToRestore = TimelineRepository.resolveArchive(matchingArchives, strategy)
+                        ArchiveRestorer.restoreArchiveSuspend(context, archivedApp, archiveToRestore)
+                        result.succeeded.add(entry.key to archivedApp)
+                    }
+                } catch (e: Exception) {
+                    result.failed.add(entry.key to e)
+                }
+
+                currentIndex++
             }
         }
         loadingDialog.show()
@@ -151,7 +151,7 @@ class TimelineBatchOperator(
 
     private fun executeBatchDelete(deletePlan: List<Triple<TimelineEntry, ArchivedApp, List<ArchiveItem>>>) {
         if (!snapshotViewModel.tryBeginBatchOperation()) {
-            Toast.makeText(context, R.string.batch_operation_in_progress, Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, snapshotViewModel.batchBusyMessageRes(), Toast.LENGTH_SHORT).show()
             return
         }
         val loadingDialog = GroupItemsProgressDialog(context)
@@ -167,64 +167,63 @@ class TimelineBatchOperator(
             loadingDialog.setLabel(context.getString(R.string.timeline_batch_cancelled))
         }
 
-        coroutineScope.launch(Dispatchers.IO) {
-            try {
-                var currentIndex = 0
-                while (currentIndex < deletePlan.size && !isCancelled.get()) {
-                    val (entry, archivedApp, archives) = deletePlan[currentIndex]
-                    withContext(Dispatchers.Main) {
-                        loadingDialog.setProgress(currentIndex + 1)
-                        loadingDialog.setLabel(entry.appLabel)
-                        loadingDialog.setPackageName(entry.key.packageName)
-                    }
-
-                    var deletedAny = false
-                    var hasError = false
-                    for (archive in archives) {
-                        if (isCancelled.get()) break
-                        if (archive.metaInfo.isLocked) {
-                            result.skippedLocked++
-                            continue
-                        }
-                        try {
-                            // Batch delete already holds the global package op.
-                            if (ArchiveManager.deleteArchive(archivedApp, archive, packageOpHeld = true)) {
-                                deletedAny = true
-                            } else {
-                                hasError = true
-                                result.failed.add(
-                                    entry.key to IllegalStateException(context.getString(R.string.group_delete_failed)),
-                                )
-                            }
-                        } catch (e: Exception) {
-                            result.failed.add(entry.key to e)
-                            hasError = true
-                        }
-                    }
-                    if (!hasError && deletedAny) {
-                        result.succeeded.add(entry.key to archivedApp)
-                    }
-
-                    currentIndex++
-                }
-            } finally {
+        launchGlobalBatch(
+            coroutineScope,
+            endBatch = snapshotViewModel::endBatchOperation,
+            onFinished = {
+                snapshotViewModel.loadGroups()
+                val skippedMsg = if (result.skippedLocked > 0) context.getString(R.string.timeline_batch_skipped_locked, result.skippedLocked) else ""
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.timeline_batch_delete_done, result.succeeded.size, result.failed.size, skippedMsg),
+                    Toast.LENGTH_LONG
+                ).show()
+                updateDialogFinishState(
+                    loadingDialog,
+                    System.currentTimeMillis() - startTime,
+                    result.succeeded.size,
+                    result.failed.size,
+                    isCancelled.get()
+                )
+            },
+        ) {
+            var currentIndex = 0
+            while (currentIndex < deletePlan.size && !isCancelled.get()) {
+                val (entry, archivedApp, archives) = deletePlan[currentIndex]
                 withContext(Dispatchers.Main) {
-                    snapshotViewModel.endBatchOperation()
-                    snapshotViewModel.loadGroups()
-                    val skippedMsg = if (result.skippedLocked > 0) context.getString(R.string.timeline_batch_skipped_locked, result.skippedLocked) else ""
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.timeline_batch_delete_done, result.succeeded.size, result.failed.size, skippedMsg),
-                        Toast.LENGTH_LONG
-                    ).show()
-                    updateDialogFinishState(
-                        loadingDialog,
-                        System.currentTimeMillis() - startTime,
-                        result.succeeded.size,
-                        result.failed.size,
-                        isCancelled.get()
-                    )
+                    loadingDialog.setProgress(currentIndex + 1)
+                    loadingDialog.setLabel(entry.appLabel)
+                    loadingDialog.setPackageName(entry.key.packageName)
                 }
+
+                var deletedAny = false
+                var hasError = false
+                for (archive in archives) {
+                    if (isCancelled.get()) break
+                    if (archive.metaInfo.isLocked) {
+                        result.skippedLocked++
+                        continue
+                    }
+                    try {
+                        // Batch delete already holds the global package op.
+                        if (ArchiveManager.deleteArchive(archivedApp, archive, packageOpHeld = true).succeeded) {
+                            deletedAny = true
+                        } else {
+                            hasError = true
+                            result.failed.add(
+                                entry.key to IllegalStateException(context.getString(R.string.group_delete_failed)),
+                            )
+                        }
+                    } catch (e: Exception) {
+                        result.failed.add(entry.key to e)
+                        hasError = true
+                    }
+                }
+                if (!hasError && deletedAny) {
+                    result.succeeded.add(entry.key to archivedApp)
+                }
+
+                currentIndex++
             }
         }
         loadingDialog.show()
@@ -284,7 +283,7 @@ class TimelineBatchOperator(
         destinationPath: String
     ) {
         if (!snapshotViewModel.tryBeginBatchOperation()) {
-            Toast.makeText(context, R.string.batch_operation_in_progress, Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, snapshotViewModel.batchBusyMessageRes(), Toast.LENGTH_SHORT).show()
             return
         }
         val loadingDialog = GroupItemsProgressDialog(context)
@@ -302,67 +301,66 @@ class TimelineBatchOperator(
 
         val fs = SnapshotApp.getInstance().fileSystem
 
-        coroutineScope.launch(Dispatchers.IO) {
-            try {
-                fs.mkdirs(destinationPath)
-                var currentIndex = 0
-                while (currentIndex < entries.size && !isCancelled.get()) {
-                    val entry = entries[currentIndex]
-                    withContext(Dispatchers.Main) {
-                        loadingDialog.setProgress(currentIndex + 1)
-                        loadingDialog.setLabel(entry.appLabel)
-                        loadingDialog.setPackageName(entry.key.packageName)
-                        loadingDialog.setCurrentItem(entry.groupName)
-                    }
+        launchGlobalBatch(
+            coroutineScope,
+            endBatch = snapshotViewModel::endBatchOperation,
+            onFinished = {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.timeline_export_done, result.succeeded.size, result.failed.size),
+                    Toast.LENGTH_LONG
+                ).show()
+                updateDialogFinishState(
+                    loadingDialog,
+                    System.currentTimeMillis() - startTime,
+                    result.succeeded.size,
+                    result.failed.size,
+                    isCancelled.get()
+                )
+            },
+        ) {
+            fs.mkdirs(destinationPath)
+            var currentIndex = 0
+            while (currentIndex < entries.size && !isCancelled.get()) {
+                val entry = entries[currentIndex]
+                withContext(Dispatchers.Main) {
+                    loadingDialog.setProgress(currentIndex + 1)
+                    loadingDialog.setLabel(entry.appLabel)
+                    loadingDialog.setPackageName(entry.key.packageName)
+                    loadingDialog.setCurrentItem(entry.groupName)
+                }
 
-                    try {
-                        val resolved = TimelineRepository.resolveEntry(entry.key, groups, timeRange)
-                        if (resolved == null) {
-                            result.failed.add(entry.key to IllegalStateException(context.getString(R.string.timeline_entry_stale)))
-                        } else {
-                            val (archivedApp, matchingArchives) = resolved
-                            val copies = matchingArchives.map { archive ->
-                                archive.path to timelineExportTargetPath(
-                                    destinationPath,
-                                    entry.key,
-                                    archive.name,
-                                )
-                            }
-                            val allCopied = copyExportArchives(
-                                copies,
-                                isCancelled = { isCancelled.get() },
-                                copyRecursively = fs::copyRecursively,
-                            )
-                            recordExportEntry(
-                                allCopied = allCopied,
-                                success = entry.key to archivedApp,
-                                failure = entry.key to exportCopyFailure(isCancelled.get()),
-                                succeeded = result.succeeded,
-                                failed = result.failed,
+                try {
+                    val resolved = TimelineRepository.resolveEntry(entry.key, groups, timeRange)
+                    if (resolved == null) {
+                        result.failed.add(entry.key to IllegalStateException(context.getString(R.string.timeline_entry_stale)))
+                    } else {
+                        val (archivedApp, matchingArchives) = resolved
+                        val copies = matchingArchives.map { archive ->
+                            archive.path to timelineExportTargetPath(
+                                destinationPath,
+                                entry.key,
+                                archive.name,
                             )
                         }
-                    } catch (e: Exception) {
-                        result.failed.add(entry.key to e)
+                        val allCopied = copyExportArchives(
+                            copies,
+                            isCancelled = { isCancelled.get() },
+                            copyRecursively = fs::copyRecursively,
+                        )
+                        recordExportEntry(
+                            allCopied = allCopied,
+                            success = entry.key to archivedApp,
+                            failure = entry.key to exportCopyFailure(isCancelled.get()),
+                            succeeded = result.succeeded,
+                            failed = result.failed,
+                        )
                     }
+                } catch (e: Exception) {
+                    result.failed.add(entry.key to e)
+                }
 
-                    currentIndex++
-                }
-            } finally {
-                withContext(Dispatchers.Main) {
-                    snapshotViewModel.endBatchOperation()
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.timeline_export_done, result.succeeded.size, result.failed.size),
-                        Toast.LENGTH_LONG
-                    ).show()
-                    updateDialogFinishState(
-                        loadingDialog,
-                        System.currentTimeMillis() - startTime,
-                        result.succeeded.size,
-                        result.failed.size,
-                        isCancelled.get()
-                    )
-                }
+                currentIndex++
             }
         }
         loadingDialog.show()

@@ -7,8 +7,8 @@ import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.config.AppConfig
 import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.config.GroupConfig
-import tiiehenry.android.app.snapshot.archive.ArchivedApks
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
+import tiiehenry.android.app.snapshot.archive.SharedApks
 import tiiehenry.android.app.snapshot.archive.prepareExtraItemCompression
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
@@ -123,12 +123,21 @@ object ArchiveMaker {
             val excludePatternsMap = excludeConfig.getItemExcludePatternsMap()
 
             val realCompressItems = mutableSetOf<String>()
+            val installedApks = listOf(applicationInfo.publicSourceDir) +
+                applicationInfo.splitPublicSourceDirs.orEmpty()
+            // Recorded even when the APK item is off: an APK-less snapshot still installs
+            // the shared APK of the same content when the app is missing.
+            val apkDigest = SharedApks.contentDigest(installedApks.map { apk ->
+                try { fileSystem.md5(apk) } catch (_: Exception) { null }
+            })
+            if (apkDigest == null) Log.w("ArchiveMaker", "cannot hash installed APKs of ${appInfo.packageName}")
             val handler =
                 createMetaInfoTask(
                     appInfo,
                     appManager,
                     packageInfo,
                     applicationInfo,
+                    apkDigest,
                     realCompressItems,
                     extraItemsMap,
                     archiveDir
@@ -170,43 +179,44 @@ object ArchiveMaker {
             for (item in compressItems) {
                 when (item) {
                     CompressItems.COMPRESS_ITEM_APK -> {
-                        val apkDataItemDir = ArchivedApks.getArchivedApkDir(
+                        val apkDataItemDir = SharedApks.dir(
                             archivedApp.packageDir,
                             packageInfo.longVersionCode
                         )
                         val apkPath = applicationInfo.publicSourceDir
                         val extension = compressor.fileExtension(algorithm, item, apkPath)
-                        val id = ApksUtil.calculateInstalledApkSize(fileSystem, applicationInfo)
-                            .toString()
+                        val size = ApksUtil.calculateInstalledApkSize(fileSystem, applicationInfo)
+                        if (apkDigest == null) throw IOException("APK digest unavailable: $apkPath")
+                        val id = SharedApks.stem(size, apkDigest)
                         val fileName = "$id$extension"
-                        //使用版本号作为文件夹名
-                        //文件大小作为文件名唯一标识
-                        val filePath = Paths.get(apkDataItemDir, fileName)
+                        val filePath = Paths.get(apkDataItemDir, fileName).absolutePathString()
                         realCompressItems.add(item)
                         val savedApk = MetaInfoHelper.readSharedApkDataItem(
                             MetaInfo().also { meta ->
                                 meta.packageInfo = MetaPackageInfo().also {
                                     it.versionCode = packageInfo.longVersionCode
-                                    it.size = id.toLong()
+                                    it.size = size
+                                    it.apkDigest = apkDigest
                                 }
                             }, archivedApp.packageDir
                         )
-                        if (savedApk != null && fileSystem.exists(filePath.absolutePathString()) &&
-                            fileSystem.length(filePath.absolutePathString()) == savedApk.targetSize &&
-                            fileSystem.md5(filePath.absolutePathString()).equals(savedApk.md5, ignoreCase = true)) {
+                        if (SharedApks.payloadReusable(
+                                savedApk,
+                                fileSystem.fileType(filePath) == IFileType.TYPE_FILE,
+                                { fileSystem.length(filePath) },
+                                { fileSystem.md5(filePath) },
+                            )) {
                             continue
                         }
-                        // A failed earlier backup may leave a payload without its descriptor.
-                        if (fileSystem.exists(filePath.absolutePathString()) &&
-                            !fileSystem.delete(filePath.absolutePathString())) throw IOException(filePath.toString())
+                        // Same stem means the same installed content, so replacing a payload
+                        // whose descriptor is missing or stale cannot change what others restore.
+                        if (fileSystem.exists(filePath) && !fileSystem.delete(filePath)) throw IOException(filePath)
                         val compressLevel = 3// apk use static compress level 高level 压缩不了太多内存了
-                        val apks = mutableListOf<String>()
-                        apks.add(apkPath)
-                        applicationInfo.splitPublicSourceDirs?.forEach { apks.add(it) }
+                        val apks = installedApks.toMutableList()
                         val task = compressor.compressMultiple(
                             algorithm,
                             apks,
-                            filePath.absolutePathString(),
+                            filePath,
                             compressLevel,
                             createCompressCallback(
                                 callback,
@@ -389,6 +399,7 @@ object ArchiveMaker {
         appManager: IAppManager,
         packageInfo: PackageInfo,
         applicationInfo: ApplicationInfo,
+        apkDigest: String?,
         compressItems: Set<String>,
         extraItemsMap: Map<String, String>,
         archiveDir: String
@@ -419,31 +430,40 @@ object ArchiveMaker {
                         packageInfo.lastUpdateTime,
                         ApksUtil.calculateInstalledApkSize(appInfo.fs, applicationInfo)
                     )
-                    val permissions = appInfo.getPermissions(appManager)
-                        .map { MetaPermission.fromAppPermission(it) }
+                    metaPackageInfo.apkDigest = apkDigest
+                    val logReadFailure = { what: String, e: Exception ->
+                        Log.e("SnapShotMaker", "$what read failed for ${appInfo.packageName}", e)
+                    }
+                    val permissions = readPermissionsForSnapshot({ logReadFailure("permissions", it) }) {
+                        appManager.getPermissions(appInfo.packageName, appInfo.userId)
+                            .filterNotNull()
+                            .map { MetaPermission.fromAppPermission(it) }
+                    }
                     val dataItems = compressItems.map { "${it}.json" }
                     val uid = appManager.getPackageUid(appInfo.packageName, appInfo.userId)
-                    val ssaid = try {
+                    val ssaid = readSsaidForSnapshot(uid, { logReadFailure("ssaid", it) }) {
                         appManager.getPackageSsaidAsUser(appInfo.packageName, uid, appInfo.userId)
-                            ?: ""
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        ""
                     }
                     val metaInfo = MetaInfo(
                         metaPackageInfo,
                         appInfo.userId,
-                        ssaid,
+                        ssaid.value,
                         dataItems,
                         extraItemsMap,
                         permissions,
                         makeTime,
                         false
                     )
+                    metaInfo.ssaidState = ssaid.state
+                    metaInfo.permissionsState = if (permissions != null) {
+                        MetaInfoHelper.SIDE_STATE_SAVED
+                    } else {
+                        MetaInfoHelper.SIDE_STATE_READ_FAILED
+                    }
 
                     // 分别保存 meta-info.json（使用 compressItems）、permissions.json 和各个 data-item.json
                     MetaInfoHelper.writePendingMetaInfo(metaInfo, File(archiveDir))
-                    if (!MetaInfoHelper.writePermissions(permissions, File(archiveDir))) {
+                    if (permissions != null && !MetaInfoHelper.writePermissions(permissions, File(archiveDir))) {
                         throw IOException(File(archiveDir, MetaInfoHelper.PERMISSIONS_FILE_NAME).absolutePath)
                     }
                     state = CompressState.COMPRESS_STATE_COMPLETE
@@ -612,6 +632,52 @@ object ArchiveMaker {
  * 禁止用 `group.rootPath + packageName` 重算（多组同包时会写到另一组）。
  */
 internal fun snapshotWritePackageDir(cardPackageDir: String): String = cardPackageDir
+
+internal data class SsaidSnapshot(val value: String, val state: String)
+
+/**
+ * An unresolved uid or a thrown read records [MetaInfoHelper.SIDE_STATE_READ_FAILED], so a
+ * failure is never stored as "the app has no SSAID". Null or empty from a successful read is
+ * [MetaInfoHelper.SIDE_STATE_NONE].
+ */
+internal fun readSsaidForSnapshot(
+    uid: Int,
+    onError: (Exception) -> Unit,
+    read: () -> String?,
+): SsaidSnapshot {
+    if (uid == -1) {
+        onError(IllegalStateException("uid unavailable"))
+        return SsaidSnapshot("", MetaInfoHelper.SIDE_STATE_READ_FAILED)
+    }
+    val value = try {
+        read()
+    } catch (e: Exception) {
+        onError(e)
+        return SsaidSnapshot("", MetaInfoHelper.SIDE_STATE_READ_FAILED)
+    }
+    return if (value.isNullOrEmpty()) {
+        SsaidSnapshot("", MetaInfoHelper.SIDE_STATE_NONE)
+    } else {
+        SsaidSnapshot(value, MetaInfoHelper.SIDE_STATE_SAVED)
+    }
+}
+
+/** Null on failure; an empty list is a successful read of an app with no recorded permissions. */
+internal fun <T> readPermissionsForSnapshot(onError: (Exception) -> Unit, read: () -> List<T>): List<T>? =
+    try {
+        read()
+    } catch (e: Exception) {
+        onError(e)
+        null
+    }
+
+/** User-visible backup warnings recorded in a pending manifest. */
+internal fun snapshotWarnings(meta: MetaInfo): List<SnapshotWarning> = buildList {
+    if (meta.ssaidState == MetaInfoHelper.SIDE_STATE_READ_FAILED) add(SnapshotWarning.SSAID_READ_FAILED)
+    if (meta.permissionsState == MetaInfoHelper.SIDE_STATE_READ_FAILED) add(SnapshotWarning.PERMISSIONS_READ_FAILED)
+}
+
+internal enum class SnapshotWarning { SSAID_READ_FAILED, PERMISSIONS_READ_FAILED }
 
 internal fun snapshotWritePathMismatch(
     cardPackageDir: String,

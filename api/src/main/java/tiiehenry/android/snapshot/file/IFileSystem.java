@@ -39,6 +39,23 @@ public interface IFileSystem {
 
     boolean setGid(String path, int gid);
 
+    /**
+     * Sets the owner of every entry under {@code path} without following symlinks.
+     *
+     * @return empty on success, otherwise the failure reason
+     */
+    String chownRecursive(String path, int uid, int gid);
+
+    /** @return the SELinux label of {@code path} itself, or empty when it cannot be read */
+    String getFileSecurityContext(String path);
+
+    /**
+     * Relabels {@code path} (and its tree when {@code recursive}) without following symlinks.
+     *
+     * @return empty on success, otherwise the failure reason
+     */
+    String setFileSecurityContext(String path, String context, boolean recursive);
+
     ParcelFileDescriptor openFile(String path, int mode);
 
     ParcelFileDescriptor openInputStream(String path);

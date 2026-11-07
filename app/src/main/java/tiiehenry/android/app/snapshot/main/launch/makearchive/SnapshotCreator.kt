@@ -4,8 +4,14 @@ import android.content.Context
 import android.text.format.Formatter
 import android.util.Log
 import android.widget.Toast
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
@@ -15,6 +21,8 @@ import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
 import tiiehenry.android.app.snapshot.archive.manage.RetentionPolicyExecutor
 import tiiehenry.android.app.snapshot.archive.make.ArchiveMaker
 import tiiehenry.android.app.snapshot.archive.make.commitSnapshot
+import tiiehenry.android.app.snapshot.archive.make.SnapshotWarning
+import tiiehenry.android.app.snapshot.archive.make.snapshotWarnings
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.restore.RestorePreflight
 import tiiehenry.android.app.snapshot.config.CompressItems
@@ -23,6 +31,8 @@ import java.nio.file.Paths
 import java.io.IOException
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.group.ArchivedApp
+import tiiehenry.android.app.snapshot.group.appOpKey
+import tiiehenry.android.app.snapshot.group.busyMessageRes
 import tiiehenry.android.app.snapshot.main.launch.exception.ArchiveFailedException
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.IItemProgressDialog
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.ItemProgressDialog
@@ -96,24 +106,28 @@ class SnapshotCreator(
             reportError(ArchiveFailedException(msg))
         }
 
-        viewModelScope.launch(Dispatchers.Default) {
+        launchWithFinish(
+            viewModelScope,
+            Dispatchers.Default,
+            Dispatchers.Main,
+            onFinish = { callback?.onFinish() },
+        ) {
             val packageDir = item.packageDir
             val guard = tiiehenry.android.app.snapshot.repository.AppDataRepository.getInstance().packageOpGuard
             val packageOp = beginSnapshotPackageOp(
                 packageDir,
+                appOpKey(item.appInfo.userId, item.appInfo.packageName),
                 callerHoldsPackageOp,
                 guard::tryBeginPackageOp
             )
             if (!snapshotPackagingAllowed(packageOp)) {
+                val busyMessage = guard.busyMessageRes()
                 withContext(Dispatchers.Main) {
-                    val ex = ArchiveFailedException(
-                        context.getString(R.string.batch_operation_in_progress)
-                    )
+                    val ex = ArchiveFailedException(context.getString(busyMessage))
                     reportError(ex)
                     callback?.onError(ex)
-                    callback?.onFinish()
                 }
-                return@launch
+                return@launchWithFinish
             }
             var unfinishedSnapshotDir: String? = null
             try {
@@ -207,18 +221,19 @@ class SnapshotCreator(
                                 errorMessage.get()
                                     ?: "task ${entry.key} failed (state=${entry.value.state()})"
                             )
-                            return@launch
+                            return@launchWithFinish
                         }
                     }
                     if (failed.get()) {
                         failAndAbort(errorMessage.get() ?: context.getString(R.string.snapshot_payload_failed))
-                        return@launch
+                        return@launchWithFinish
                     }
                     if (isCanceled.get()) {
                         fs.delete(snapshotTasks.dir)
-                        return@launch
+                        return@launchWithFinish
                     }
                     var published = false
+                    var backupWarnings = emptyList<SnapshotWarning>()
                     fun checkCanceled() {
                         if (isCanceled.get()) {
                             throw ArchiveFailedException(context.getString(R.string.group_batch_archive_cancelled))
@@ -246,8 +261,11 @@ class SnapshotCreator(
                                         fs.fileType(path) == IFileType.TYPE_FILE &&
                                             fs.length(path) == data.targetSize &&
                                             fs.md5(path).equals(data.md5, ignoreCase = true)
-                                    }
+                                    },
+                                    checkPermissions = true,
+                                    readPermissions = { path -> MetaInfoHelper.readPermissions(fs, path) },
                                 )
+                                backupWarnings = snapshotWarnings(meta)
                             },
                             publish = {
                                 checkCanceled()
@@ -285,6 +303,21 @@ class SnapshotCreator(
                     withContext(Dispatchers.Main) {
                         callback?.onSuccess()
                         loadingDialog.dismissItem()
+                        if (backupWarnings.isNotEmpty()) {
+                            val text = backupWarnings.joinToString("\n") { warning ->
+                                context.getString(
+                                    when (warning) {
+                                        SnapshotWarning.SSAID_READ_FAILED -> R.string.snapshot_warning_ssaid_read_failed
+                                        SnapshotWarning.PERMISSIONS_READ_FAILED -> R.string.snapshot_warning_permissions_read_failed
+                                    }
+                                )
+                            }
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.snapshot_saved_with_warnings, item.appInfo.packageName, text),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 } else {
                     withContext(Dispatchers.Main) {
@@ -303,21 +336,20 @@ class SnapshotCreator(
                 unfinishedSnapshotDir?.let { pending ->
                     runCatching { SnapshotApp.getInstance().fileSystem.delete(pending) }
                 }
-                endSnapshotPackageOp(packageOp) { guard.endPackageOp(it) }
-                val packageName = item.appInfo.packageName
-                val userId = group.userId
-                if (!AppStatusHelper.releasePackageAfterSnapshot(packageName, userId)) {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.snapshot_unsuspend_failed, packageName),
-                            Toast.LENGTH_LONG
-                        ).show()
+                endSnapshotPackageOp(packageOp, guard::endPackageOp)
+                withContext(NonCancellable) {
+                    val packageName = item.appInfo.packageName
+                    val userId = group.userId
+                    if (!AppStatusHelper.releasePackageAfterSnapshot(packageName, userId)) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.snapshot_unsuspend_failed, packageName),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
-                }
-                ArchiveManager.reloadArchives(item, true)
-                withContext(Dispatchers.Main) {
-                    callback?.onFinish()
+                    ArchiveManager.reloadArchives(item, true)
                 }
             }
         }
@@ -370,20 +402,41 @@ class SnapshotCreator(
     }
 }
 
+/**
+ * [onFinish] 在 [mainDispatcher] 上恰好执行一次：[scope] 在启动前已取消（[body] 不执行）、
+ * 执行中被取消、正常或异常结束都一样。调用方在 launch 之前取的锁（如批量存档的包目录锁）
+ * 只能在 onFinish 里释放，所以这里用 ATOMIC 启动，不能因为取消而跳过整个协程。
+ */
+@OptIn(DelicateCoroutinesApi::class)
+internal fun launchWithFinish(
+    scope: CoroutineScope,
+    dispatcher: CoroutineDispatcher,
+    mainDispatcher: CoroutineDispatcher,
+    onFinish: () -> Unit,
+    body: suspend CoroutineScope.() -> Unit,
+): Job = scope.launch(dispatcher, start = CoroutineStart.ATOMIC) {
+    try {
+        if (isActive) body()
+    } finally {
+        withContext(NonCancellable + mainDispatcher) { onFinish() }
+    }
+}
+
 internal sealed class SnapshotPackageOp {
     data object HeldByCaller : SnapshotPackageOp()
     data object Denied : SnapshotPackageOp()
-    data class Acquired(val packageDir: String) : SnapshotPackageOp()
+    data class Acquired(val packageDir: String, val appKey: String) : SnapshotPackageOp()
 }
 
 internal fun beginSnapshotPackageOp(
     packageDir: String,
+    appKey: String,
     callerHoldsPackageOp: Boolean,
-    tryBeginPackageOp: (String) -> Boolean
+    tryBeginPackageOp: (String, String) -> Boolean
 ): SnapshotPackageOp {
     if (callerHoldsPackageOp) return SnapshotPackageOp.HeldByCaller
-    return if (tryBeginPackageOp(packageDir)) {
-        SnapshotPackageOp.Acquired(packageDir)
+    return if (tryBeginPackageOp(packageDir, appKey)) {
+        SnapshotPackageOp.Acquired(packageDir, appKey)
     } else {
         SnapshotPackageOp.Denied
     }
@@ -394,9 +447,9 @@ internal fun snapshotPackagingAllowed(op: SnapshotPackageOp): Boolean =
 
 internal fun endSnapshotPackageOp(
     op: SnapshotPackageOp,
-    endPackageOp: (String) -> Unit
+    endPackageOp: (String, String) -> Unit
 ) {
     if (op is SnapshotPackageOp.Acquired) {
-        endPackageOp(op.packageDir)
+        endPackageOp(op.packageDir, op.appKey)
     }
 }

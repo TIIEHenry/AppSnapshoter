@@ -79,6 +79,12 @@ interface ISnapShotRootService {
     boolean setUid(String path, int uid);
     int getGid(String path);
     boolean setGid(String path, int gid);
+    // lchown every entry under path; symlinks are not entered. Returns "" on success, else the failures.
+    String chownRecursive(String path, int uid, int gid);
+    // Label of path itself; "" when it cannot be read.
+    String getFileSecurityContext(String path);
+    // chcon -h[R] in argv form. Returns "" on success, else the reason.
+    String setFileSecurityContext(String path, String context, boolean recursive);
     ParcelFileDescriptor openFile(String path, int mode);
     String md5(String file);
     boolean extractTar(String tarFifo, String targetDir);

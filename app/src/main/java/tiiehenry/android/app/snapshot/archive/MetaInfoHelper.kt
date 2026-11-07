@@ -7,6 +7,7 @@ import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPermission
 import tiiehenry.android.app.snapshot.utils.JsonUtils
 import tiiehenry.android.snapshot.file.IFileSystem
+import tiiehenry.android.snapshot.fs.IFileType
 import java.io.File
 import java.io.FileReader
 import java.io.IOException
@@ -22,11 +23,18 @@ object MetaInfoHelper {
     const val PERMISSIONS_FILE_NAME = "permissions.json"
     const val DATA_ITEM_FILE_EXTENSION = ".json"
 
-    /** Resolve APKs shared by all snapshots of this installed version and size. */
+    /** [MetaInfo.getSsaidState] / [MetaInfo.getPermissionsState]: read and stored. */
+    const val SIDE_STATE_SAVED = "saved"
+    /** [MetaInfo.getSsaidState]: read succeeded and the app has no SSAID. */
+    const val SIDE_STATE_NONE = "none"
+    /** Reading failed during backup, so the snapshot holds nothing for this state. */
+    const val SIDE_STATE_READ_FAILED = "read_failed"
+
+    /** Resolve the shared APK this manifest identifies; see [SharedApks]. */
     fun readSharedApkDataItem(metaInfo: MetaInfo, packageDir: String): MetaDataItem? = try {
         readDataItemSafe(
-            "${metaInfo.packageInfo.size}$DATA_ITEM_FILE_EXTENSION",
-            File(ArchivedApks.getArchivedApkDir(packageDir, metaInfo.packageInfo.versionCode))
+            SharedApks.descriptorName(metaInfo.packageInfo),
+            File(SharedApks.dir(packageDir, metaInfo.packageInfo.versionCode))
         )?.also { it.name = "apk" }
     } catch (_: Exception) {
         null
@@ -193,19 +201,15 @@ object MetaInfoHelper {
 
     /**
      * 读取 permissions.json 文件
-     * @param fs 文件系统接口
-     * @param permissionsFile permissions.json 文件路径
-     * @return 权限列表，文件不存在或读取失败时返回空列表
+     * @return 文件不存在时返回 null；存在但读取或解析失败时抛出，不当成空列表
      */
-    fun readPermissions(fs: IFileSystem, permissionsFile: String): List<MetaPermission> {
-        return try {
-            fs.openFile(permissionsFile, ParcelFileDescriptor.MODE_READ_ONLY).use {
-                val jsonStr = FileReader(it.fileDescriptor).readText()
-                JSON.parseArray(jsonStr, MetaPermission::class.java) ?: emptyList()
-            }
-        } catch (e: Exception) {
-            // 文件不存在或解析失败时返回空列表
-            emptyList()
+    fun readPermissions(fs: IFileSystem, permissionsFile: String): List<MetaPermission>? {
+        if (fs.fileType(permissionsFile) == IFileType.TYPE_NONE) return null
+        val pfd = fs.openFile(permissionsFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            ?: throw IOException(permissionsFile)
+        return pfd.use {
+            val jsonStr = FileReader(it.fileDescriptor).readText()
+            JSON.parseArray(jsonStr, MetaPermission::class.java) ?: throw IOException(permissionsFile)
         }
     }
 

@@ -111,7 +111,10 @@ class FileCompressor(val fs: IFileSystem, val context: Context) : IFileCompresso
         size: Long,
         md5: String?
     ): Boolean {
-        return fs.calculateSize(path) == size && fs.md5(path) == md5
+        if (md5 == null) return false
+        if (fs.calculateSize(path) != size) return false
+        val actual = fs.md5(path) ?: return false
+        return actual == md5
     }
 
     override fun decompress(

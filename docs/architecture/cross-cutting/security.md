@@ -42,7 +42,7 @@ summary: "Root 权限管理、IPC 安全、数据安全和威胁模型"
 - libsu 管理 Root Shell 连接，`RootService.bind()`/`unbind()` 控制生命周期
 - Shell 超时由 libsu 内部管理
 - `ProcessManager` 中的 shell 命令有显式超时：`forceStopPackage` 30s、`clearAppData` 60s
-- Root 服务崩溃时 libsu 自动重连，客户端 `runBlocking` 抛出异常由 `safeCall` 捕获
+- Root 服务崩溃后不会主动重连：仓库里没有 `addConnectionObserver` 调用，`IServiceClient.onBinderDied` 没有消费者。下一次调用经 `FileSystemProviderImpl.awaitRootService` 懒绑定，正在运行的任务按异常失败，已显示的列表不会自动刷新。客户端 `runBlocking` 抛出的异常由 `safeCall` 捕获
 
 ### 中途撤销 Root
 

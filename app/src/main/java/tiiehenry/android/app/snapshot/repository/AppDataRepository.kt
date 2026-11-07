@@ -3,6 +3,8 @@ package tiiehenry.android.app.snapshot.repository
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.MutableLiveData
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,7 +60,11 @@ class AppDataRepository private constructor() {
         }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+            Log.e(TAG, "repository coroutine failed", error)
+        }
+    )
     private val loadGroupsMutex = Mutex()
     private val loadAppsMutex = Mutex()
     private val reconciledInstanceDirs = ConcurrentHashMap.newKeySet<String>()
@@ -93,16 +99,36 @@ class AppDataRepository private constructor() {
     fun loadData(context: Context, fileSystem: IFileSystem, appManager: IAppManager) {
         scope.launch {
             isAppsLoading.postValue(true)
-            val groups = loadGroups(context, fileSystem, appManager)
-            reconcileInstances(fileSystem, groups)
-            loadApps(fileSystem, appManager)
+            // loadApps 返回后已在自己的 finally 里清加载态。提前失败或取消时必须在这里清掉，
+            // 否则 isAppsLoading 一直为 true，目录重试条件 !isAppsLoading 永不成立。
+            var appsLoadFinished = false
+            try {
+                val groups = loadGroups(context, fileSystem, appManager)
+                reconcileInstances(fileSystem, groups)
+                loadApps(fileSystem, appManager)
+                appsLoadFinished = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "loadData failed", e)
+            } finally {
+                if (!appsLoadFinished) {
+                    isAppsLoading.postValue(false)
+                }
+            }
         }
     }
 
     fun scheduleLoadGroups(context: Context, fileSystem: IFileSystem, appManager: IAppManager) {
         scope.launch {
-            val groups = loadGroups(context, fileSystem, appManager)
-            reconcileInstances(fileSystem, groups)
+            try {
+                val groups = loadGroups(context, fileSystem, appManager)
+                reconcileInstances(fileSystem, groups)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "scheduleLoadGroups failed", e)
+            }
         }
     }
 
@@ -207,12 +233,16 @@ class AppDataRepository private constructor() {
         }
     }
 
-    suspend fun loadGroups(context: Context, fileSystem: IFileSystem, appManager: IAppManager): List<SnapGroup> {
-        return loadGroupsMutex.withLock {
-            reloadGroupsLocked(context, fileSystem, appManager)
-            loadedGroups
-        }
-    }
+    private val groupsReloads = ReloadGenerations()
+
+    /** 启动时 loadData 与 onResume 的并发请求可以合并到同一轮重载；写操作后的刷新总会得到写之后读盘的结果。 */
+    suspend fun loadGroups(context: Context, fileSystem: IFileSystem, appManager: IAppManager): List<SnapGroup> =
+        reloadCoalesced(
+            loadGroupsMutex,
+            groupsReloads,
+            reload = { reloadGroupsLocked(context, fileSystem, appManager) },
+            current = { loadedGroups },
+        )
 
     /** 已加载分组的最新快照；等待进行中的 loadGroups 完成，避免读到 postValue 的旧值。 */
     suspend fun loadedGroupsSnapshot(): List<SnapGroup> = loadGroupsMutex.withLock { loadedGroups }
@@ -222,6 +252,7 @@ class AppDataRepository private constructor() {
         fileSystem: IFileSystem,
         appManager: IAppManager,
     ) {
+        val generation = groupsReloads.begin()
         Log.i(TAG, "loadGroups")
         GlobalConfig.ensureArchiveRootsMigrated()
 
@@ -263,6 +294,7 @@ class AppDataRepository private constructor() {
         if (corrupt.isNotEmpty()) {
             Log.w(TAG, "exclusive multi-owner corruption: $corrupt")
         }
+        groupsReloads.complete(generation)
     }
 
     /**
@@ -404,6 +436,8 @@ class AppDataRepository private constructor() {
                     appsList.postValue(appsMap)
                     markAppsCatalogLoaded()
                     succeeded = true
+                    val totalApps = appsMap.values.sumOf { it.size }
+                    Log.i(TAG, "loadApps: done, ${appsMap.size} users, $totalApps apps")
                 } else if (catalog.noUsers) {
                     Log.e(TAG, "loadApps: no users, catalog not ready")
                 }

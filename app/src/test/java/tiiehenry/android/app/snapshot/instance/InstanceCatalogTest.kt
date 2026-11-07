@@ -259,6 +259,9 @@ private class MemoryFs : IFileSystem {
     override fun setUid(path: String, uid: Int) = true
     override fun getGid(path: String) = 0
     override fun setGid(path: String, gid: Int) = true
+    override fun chownRecursive(path: String, uid: Int, gid: Int): String = ""
+    override fun getFileSecurityContext(path: String): String = ""
+    override fun setFileSecurityContext(path: String, context: String, recursive: Boolean): String = ""
     override fun openFile(path: String, mode: Int): ParcelFileDescriptor? = null
     override fun openInputStream(path: String): ParcelFileDescriptor? = null
     override fun openOutputStream(path: String): ParcelFileDescriptor? = null

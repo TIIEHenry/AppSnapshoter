@@ -55,12 +55,12 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 | 类 | 职责 |
 |---|------|
 | `AppManagementHandler` | 门面，委托给 3 个子 Handler |
-| `PackageManagerDelegate` | 包枚举、信息查询、安装/卸载（`getInstalledPackagesAsUser()`、`PmShell.install()`） |
+| `PackageManagerDelegate` | 包枚举、信息查询、安装/卸载（`getInstalledPackagesAsUser()`、`pm install` / session 安装的 argv） |
 | `ProcessManager` | 进程管理（`am force-stop`、`pm clear`、`pm suspend`、`isRunning`） |
 | `AppLauncher` | 应用启动（`am moveTaskToFront` 或 `am start --user`） |
 | `PermissionManagementHandler` | 权限操作（`PackageManagerHidden` + `AppOpsManagerHidden` 反射） |
 | `SsaidManagementHandler` | SSAID 读写（直接操作 `settings_ssaid.xml`，API 26/31 双实现） |
-| `FileSystemHandler` | 文件系统操作（`calculateTreeSize`、`callTarCli`、`chown`、`md5`、`extractTar`） |
+| `FileSystemHandler` | 文件系统操作（`calculateTreeSize`、`callTarCli`、`chown`、`chownRecursive`（argv `chown -hR`，不可用时逐项 `Os.lchown`）、SELinux 上下文读写、`md5`、`extractTar`） |
 
 ### `appmanager` — 客户端应用管理（App 进程）
 | 类 | 职责 |
@@ -90,12 +90,15 @@ ProvidersImpl ────── AIDL ─────────→ SnapshotRoo
 |---|------|
 | `FileSystemManagerRootService` | 独立 Root 服务，暴露 libsu-nio `FileSystemManager` binder |
 
-### `root` — Shell 命令工具
+### `root` — Root 进程命令工具
+Root 进程执行的命令一律是显式 argv，用 `ProcessBuilder` 启动，不经 `sh` 解析。包名、APK 路径、tar 成员名和额外项目路径都来自快照，按不可信输入处理。
+
 | 类 | 职责 |
 |---|------|
-| `PmShell` | `pm` 命令封装（install 版本适配、session 安装、uninstall） |
-| `SELinuxShell` | SELinux 操作（`chown`、`chcon`、`getContext`） |
-| `ShellResult` | Shell 执行结果数据类 |
+| `RootArgv` | `pm` / `am` / `appops`（直接以 `/system/bin/cmd` 加 `package`、`activity`、`appops` 开头，绕过不 `exec` 的 sh 包装）/ `dumpsys` / `chcon` / `chown` / `ls -Zd` 的 argv 构造（install 版本适配、session 安装、uninstall），以及 `pm install-create`、`ls -Zd` 输出解析 |
+| `RootCommand` | 在当前进程用 `ProcessBuilder` 执行 argv，合并输出，带超时；超时强杀后再等进程退出，返回 `code = -1` 和 “may still be running” 说明；返回 `CommandResult` |
+| `ShellArgs` | 拒绝含换行或 NUL 的参数、要求绝对路径；仍需交给 `sh` 的字符串用 `quote` 单引号转义 |
+| `PackageNames` / `SecurityContexts` | 包名与 SELinux 上下文格式校验，不合规抛 `IllegalArgumentException` |
 
 ### `appmanager.util` — 工具类
 | 类 | 职责 |

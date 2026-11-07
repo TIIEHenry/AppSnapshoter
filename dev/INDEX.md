@@ -3,10 +3,11 @@
 | 什么时候读 | 记录 |
 |---|---|
 | 看进行中的工作和已落地计划 | [实施计划总览](plans/overview.md) |
-| 接架构加固（阻塞，步骤未作废） | [2026-08 架构加固](plans/2026-08-arch-hardening.md) |
+| 接架构加固 | [架构加固第二期](plans/2026-11-arch-hardening.md)（接替 [2026-08 架构加固](plans/2026-08-arch-hardening.md)，旧计划待归档） |
 | 提交尚未分诊的事项 | [待办收件箱](inbox/README.md) |
 | 看 2026-08 审查结论 | [架构审查](reviews/2026-08-architecture/README.md) |
 | 看 2026-10-24 分路审查 | [审查索引](reviews/2026-10-24/review-2026-10-24.md) |
+| 看 2026-11-06 架构重审（43 条已核对，待签收） | [架构审查](reviews/2026-11-06-architecture/README.md) |
 | 查旧的决策编号 | [dev/decisions](decisions/INDEX.md)；新决定写在 [docs/decisions](../docs/decisions/document-system.md) |
 | 查接入前的文档系统任务单 | `dev/roadmap/active/phase-doc-system.md` 已替代，不要按它新建文档。现行约定见 [文档系统决策](../docs/decisions/document-system.md) |
 

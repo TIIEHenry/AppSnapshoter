@@ -11,6 +11,7 @@ summary: "落实架构审查报告的 P1/P2 项：任务契约重写、FIFO 看�
 
 状态：阻塞。范围：架构加固 Phase A–C。原因：2026-08 之后没有提交推进正文里的步骤；步骤未作废，重新排期时改回「执行中」。
 覆盖需求：无（架构加固尚未编号）。
+2026-11-05 核对：正文所有任务仍未勾选，`CompressErrorCode`、`FifoGuard`、`TaskSession`、`TarArgvValidator`、`BoundaryImportTest` 在仓库中不存在；正文里的行号已漂移（例如 `ZstdCompressor.kt:446-456` 的 `exists()` 轮询已不存在），`TaskCancellation.kt`、`TarFifoTransfer.kt`、`BlockingFifo.kt` 已部分落地 I1/I2 的思路。重新排期前先按现状更新行号和任务。
 
 > 阶段：架构加固（Arch Hardening）
 > 预计工期：A–C 约 9 天（正确性批次，A 与 B 需联合验收）；D–E 约 5 天（可独立排期）

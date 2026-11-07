@@ -60,8 +60,10 @@ summary: "AIDL 接口 + Java/Kotlin 接口契约，7 个 AIDL + 19 个源文件"
 
 - `IPackageManager`、`IPermissionManager`、`IFileSystem` 和 AIDL 只放接口与数据类，不写 Root 业务实现。
 - `IServiceClient`、`Providers` 放在本模块，包含绑定实现，并依赖 Android framework。
-- 会改系统状态的调用返回 `boolean`，失败不再用 `void` 吞掉。目前包括 `forceStopPackage`、`suspendPackage`、`unsuspendPackage`、`setAppPermission`、`setAppPermissions`、`setOpsMode`、`resetAppOps`。
+- 会改系统状态的调用返回 `boolean`，失败不再用 `void` 吞掉。目前包括 `forceStopPackage`、`suspendPackage`、`unsuspendPackage`、`setAppPermission`、`setAppPermissions`、`setOpsMode`、`resetAppOps`、`setPackageSsaidAsUser`。
+- `getPermissions`、`getPackageSsaidAsUser` 读不到时抛异常，不返回空列表或 null 冒充「没有」；返回空才表示确实没有。
 - `IFileSystem.extractTarFromFd(ParcelFileDescriptor, String)` 从已经打开的描述符解压 tar。调用方保留自己的那份描述符。
+- `IFileSystem.chownRecursive`、`getFileSecurityContext`、`setFileSecurityContext` 由 Root 进程执行；`chownRecursive` 用 argv `chown -hR`，不可用时逐项 `Os.lchown`，都不跟随符号链接。`chownRecursive` 和 `setFileSecurityContext` 返回空串表示成功，否则返回失败原因；`getFileSecurityContext` 读不到时返回空串。
 
 ## 混合 AIDL/纯接口设计
 

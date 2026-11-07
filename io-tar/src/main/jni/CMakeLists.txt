@@ -337,6 +337,5 @@ target_link_libraries(tar-cli
         libgnu
 )
 add_dependencies(tar-cli tar-jni)
-add_custom_command(TARGET tar-cli POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:tar-cli> $<TARGET_FILE_DIR:tar-jni>/libtar-cli.so
-)
+# AGP packages a CMake output only when its file name ends in .so.
+set_target_properties(tar-cli PROPERTIES OUTPUT_NAME "libtar-cli.so")

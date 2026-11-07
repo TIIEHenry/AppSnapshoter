@@ -18,6 +18,8 @@ import tiiehenry.android.app.snapshot.config.AppConfigManager
 import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.app.snapshot.external.InstanceProtocol
 import tiiehenry.android.app.snapshot.group.ArchivedApp
+import tiiehenry.android.app.snapshot.group.appOpKey
+import tiiehenry.android.app.snapshot.group.busyMessageRes
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.IItemProgressDialog
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
@@ -363,8 +365,9 @@ class InstanceStore(
     private suspend fun <T> guarded(block: suspend InstanceStore.() -> T): T {
         val guard = AppDataRepository.getInstance().packageOpGuard
         val dir = archivedApp.packageDir
-        if (guard.isGlobalBatchRunning() || !guard.tryBeginPackageOp(dir)) {
-            throw InstanceException(context.getString(R.string.batch_operation_in_progress), InstanceError.BUSY)
+        val appKey = appOpKey(userId, packageName)
+        if (guard.isGlobalBatchRunning() || !guard.tryBeginPackageOp(dir, appKey)) {
+            throw InstanceException(context.getString(guard.busyMessageRes()), InstanceError.BUSY)
         }
         try {
             return withContext(Dispatchers.IO) {
@@ -377,7 +380,7 @@ class InstanceStore(
             }
             throw e
         } finally {
-            guard.endPackageOp(dir)
+            guard.endPackageOp(dir, appKey)
             AppStatusHelper.releasePackageAfterSnapshot(packageName, userId)
         }
     }

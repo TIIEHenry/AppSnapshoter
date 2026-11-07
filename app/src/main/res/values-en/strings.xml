@@ -126,6 +126,7 @@
 
     <!-- Group batch operations -->
     <string name="batch_operation_in_progress">A batch task is already in progress</string>
+    <string name="package_operation_busy">This app is busy with another operation. Try again later.</string>
     <string name="group_batch_menu_title">Batch actions</string>
     <string name="group_batch_menu_archive">Archive all</string>
     <string name="group_batch_menu_restore">Batch restore…</string>
@@ -481,6 +482,15 @@
     <string name="snapshot_metadata_failed">Could not save snapshot metadata</string>
     <string name="snapshot_uninstall_failed">Snapshot saved, but the app could not be uninstalled</string>
     <string name="snapshot_payload_failed">Snapshot data failed verification</string>
+    <string name="snapshot_saved_with_warnings">Snapshot of %1$s saved, but:\n%2$s</string>
+    <string name="snapshot_warning_ssaid_read_failed">Could not read the SSAID. This snapshot has none, so the app\'s device ID may change after restore</string>
+    <string name="snapshot_warning_permissions_read_failed">Could not read permissions. This snapshot has none</string>
+    <string name="archive_restore_success_with_warnings">%1$s, but:\n%2$s</string>
+    <string name="archive_warning_permissions_missing">The archive has no permissions file, so permissions were not restored</string>
+    <string name="archive_warning_permissions_unreadable">The old snapshot\'s permissions file is corrupt, so permissions were not restored</string>
+    <string name="archive_warning_permissions_not_backed_up">Permissions could not be read during backup, so they were not restored</string>
+    <string name="archive_warning_ssaid_not_backed_up">The SSAID could not be read during backup, so it was not restored</string>
+    <string name="archive_ssaid_restore_failed">The SSAID could not be written back, so it was not restored</string>
 
     <!-- Fixed instances -->
     <string name="instance_open">Instances</string>

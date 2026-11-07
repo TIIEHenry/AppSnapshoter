@@ -1,8 +1,8 @@
 package tiiehenry.android.snapshot.provider.service.handler
 
 import android.os.RemoteException
-import com.topjohnwu.superuser.Shell
-import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
+import tiiehenry.android.snapshot.provider.root.RootArgv
+import tiiehenry.android.snapshot.provider.root.RootCommand
 
 /**
  * 应用启动器 - 负责启动应用，支持 moveTaskToFront 和 am start
@@ -13,17 +13,10 @@ class AppLauncher(
 
     fun launchApp(packageName: String, userId: Int): Boolean {
         return try {
-            val shell = Shell.Builder.create()
-                .setFlags(Shell.FLAG_MOUNT_MASTER)
-                .setTimeout(30)
-                .build()
-
             val isRunning = processManager.isPackageRunning(packageName, userId)
             if (isRunning) {
-                val dumpsysResult = shell.newJob().to(null, null)
-                    .add("dumpsys activity tasks")
-                    .exec()
-                val lines = dumpsysResult.out
+                val dumpsysResult = RootCommand.run(RootArgv.dumpsysActivityTasks(), 30)
+                val lines = dumpsysResult.output.lines()
                 var taskId: Int? = null
                 var pendingTaskId: Int? = null
                 var pendingUserId: Int? = null
@@ -57,19 +50,12 @@ class AppLauncher(
                     }
                 }
                 if (taskId != null) {
-                    val moveResult = shell.newJob().to(null, null)
-                        .add("am moveTaskToFront $taskId")
-                        .exec()
-                    shell.close()
+                    val moveResult = RootCommand.run(RootArgv.amMoveTaskToFront(taskId), 30)
                     if (moveResult.isSuccess) return true
                 }
             }
 
-            val cmd =
-                "am start --user $userId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $packageName"
-            val result = shell.newJob().to(null, null).add(cmd).exec()
-            shell.close()
-            result.isSuccess
+            RootCommand.run(RootArgv.amStartLauncher(userId, packageName), 30).isSuccess
         } catch (e: Exception) {
             throw RemoteException("Failed to launch app: $packageName: ${e.message}")
         }

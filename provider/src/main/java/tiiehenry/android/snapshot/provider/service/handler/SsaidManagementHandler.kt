@@ -12,12 +12,18 @@ import java.io.File
 
 class SsaidManagementHandler {
 
+    /**
+     * Null only when the app has no SSAID. Failures throw [IllegalStateException]: Binder
+     * parcels it to the caller, whereas a [RemoteException] from a service method is not
+     * carried across and the caller would read an empty reply as "no SSAID".
+     */
     fun getPackageSsaidAsUser(packageName: String, uid: Int, userId: Int): String? {
+        if (uid < 0) throw IllegalStateException("Invalid uid $uid for $packageName")
         return try {
             val settingsState = getSettingsState(userId)
             settingsState.getSettingLocked(getSsaidName(packageName, uid))?.value
         } catch (e: Exception) {
-            throw RemoteException("Failed to get ssaid for: $packageName: ${e.message}")
+            throw IllegalStateException("Failed to get ssaid for: $packageName: ${e.message}")
         }
     }
 

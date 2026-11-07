@@ -9,7 +9,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.appcompat.content.res.AppCompatResources
 import tiiehenry.android.app.snapshot.SnapshotApp
-import tiiehenry.android.snapshot.provider.utils.drawableToBitmap
+import tiiehenry.android.app.snapshot.utils.drawableToBitmap
 import tiiehenry.android.snapshot.app.AppPermission
 import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.IFileSystem

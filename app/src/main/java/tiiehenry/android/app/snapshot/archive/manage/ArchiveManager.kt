@@ -2,13 +2,14 @@ package tiiehenry.android.app.snapshot.archive.manage
 
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
-import tiiehenry.android.app.snapshot.archive.ArchivedApks
+import tiiehenry.android.app.snapshot.archive.SharedApks
+import tiiehenry.android.app.snapshot.archive.readSnapshotManifest
+import tiiehenry.android.app.snapshot.archive.sharedApkReferencedOnDisk
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.instance.InstanceCatalog
 import tiiehenry.android.app.snapshot.instance.InstancePaths
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
-import java.io.File
 import kotlin.io.path.absolutePathString
 import java.nio.file.Paths
 
@@ -24,13 +25,13 @@ object ArchiveManager {
      * 删除单个存档
      * @param item 应用快照项
      * @param archiveItem 要删除的存档项
-     * @return 是否删除成功
+     * @return 包目录被占用时 [ArchiveMutation.Busy]，否则是否删除成功
      */
     suspend fun deleteArchive(
         item: ArchivedApp,
         archiveItem: ArchiveItem,
         packageOpHeld: Boolean = false,
-    ): Boolean = withPackageOp(item.packageDir, packageOpHeld, false) {
+    ): ArchiveMutation = mutate(item.packageDir, packageOpHeld) {
         val fs = SnapshotApp.getInstance().fileSystem
         deleteArchiveThenCleanup(
             delete = { fs.delete(archiveItem.path) },
@@ -44,60 +45,49 @@ object ArchiveManager {
      * @param archiveItem 存档项
      */
     private fun cleanupArchivedApks(item: ArchivedApp, archiveItem: ArchiveItem) {
-        val archivedApkDirPath = ArchivedApks.getArchivedApkDir(
-            item.packageDir,
-            archiveItem.metaInfo.packageInfo.versionCode
+        val fs = SnapshotApp.getInstance().fileSystem
+        val packageInfo = archiveItem.metaInfo.packageInfo ?: return
+        val versionCode = packageInfo.versionCode
+        val stem = SharedApks.stem(packageInfo)
+        val referencedBySnapshot = sharedApkReferencedOnDisk(
+            entries = { fs.listDir(item.packageDir) },
+            manifestOf = { name ->
+                readSnapshotManifest(fs, Paths.get(item.packageDir, name).absolutePathString())
+            },
+            versionCode = versionCode,
+            stem = stem,
         )
-        val archivedApkDir = File(archivedApkDirPath)
-        val archiveFiles = archivedApkDir.listFiles {
-            it.name.substringBefore(".") == archiveItem.metaInfo.packageInfo.size.toString()
-        }
-
-        // 检查是否有其他archiveItem引用了相同的versionCode和size
-        val versionCode = archiveItem.metaInfo.packageInfo.versionCode
-        val size = archiveItem.metaInfo.packageInfo.size
-        val isReferencedByOther = synchronized(item.archives) {
-            item.archives.values.any { other ->
-                other != archiveItem &&
-                        other.metaInfo.packageInfo.versionCode == versionCode &&
-                        other.metaInfo.packageInfo.size == size
-            }
-        }
         // If the instance catalog cannot be read, keep the APK: deleting a
         // shared payload that an instance may still need is worse than leaking.
-        val isReferencedByInstance = try {
-            InstanceCatalog(
-                SnapshotApp.getInstance().fileSystem,
-                item.packageDir,
-            ).referencesApk(versionCode, size)
+        val referencedByInstance = try {
+            InstanceCatalog(fs, item.packageDir).referencesApk(versionCode, packageInfo.size)
         } catch (e: Exception) {
             true
         }
+        if (referencedBySnapshot || referencedByInstance) return
 
-        // 如果没有被引用，删除archiveFiles
-        if (!isReferencedByOther && !isReferencedByInstance && archiveFiles != null) {
-            archiveFiles.forEach { file ->
-                try {
-                    file.delete()
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
+        val apkDir = SharedApks.dir(item.packageDir, versionCode)
+        try {
+            val names = fs.listDir(apkDir)
+            val own = names.filter { SharedApks.belongsTo(it, stem) }
+            own.forEach { fs.delete(Paths.get(apkDir, it).absolutePathString()) }
+            // delete() is recursive and a failed listing is empty, so the directory goes
+            // only when the first listing showed nothing but this stem's files.
+            if (own.isNotEmpty() && own.size == names.size && fs.listDir(apkDir).isEmpty()) {
+                fs.delete(apkDir)
             }
-        }
-
-        // 如果目录为空，删除目录
-        if (archivedApkDir.list()?.isEmpty() == true) {
-            archivedApkDir.delete()
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
     /**
      * 清空应用的所有存档（保留图标文件）
      * @param item 应用快照项
-     * @return 是否清空成功
+     * @return 包目录被占用时 [ArchiveMutation.Busy]，否则是否清空成功
      */
-    suspend fun clearAllArchives(item: ArchivedApp, packageOpHeld: Boolean = false): Boolean =
-        withPackageOp(item.packageDir, packageOpHeld, false) {
+    suspend fun clearAllArchives(item: ArchivedApp, packageOpHeld: Boolean = false): ArchiveMutation =
+        mutate(item.packageDir, packageOpHeld) {
         val fs = SnapshotApp.getInstance().fileSystem
 
         try {
@@ -107,14 +97,24 @@ object ArchiveManager {
             // must not make clear-all delete the shared APKs it still needs.
             val hasInstances = InstanceCatalog(fs, item.packageDir).hasSlots()
             val deleted = mutableListOf<Boolean>()
+            val apksPath = Paths.get(item.packageDir, SharedApks.DIR_NAME).absolutePathString()
+            fun isKept(name: String, path: String) =
+                name == InstancePaths.ROOT_DIR || name == SharedApks.DIR_NAME || path == item.iconFile
             for (archiveName in archiveNames) {
-                if (archiveName == InstancePaths.ROOT_DIR) continue
-                if (archiveName == "apks" && hasInstances) continue
                 val archivePath = Paths.get(item.packageDir, archiveName).absolutePathString()
                 // 跳过图标文件，只删除存档目录。跳过的路径不参与成败。
-                if (archivePath != item.iconFile) {
+                if (!isKept(archiveName, archivePath)) {
                     deleted += fs.delete(archivePath)
                 }
+            }
+            // Shared APKs go last: a snapshot that failed to delete, or was synced in
+            // meanwhile, still needs them.
+            if (SharedApks.DIR_NAME in archiveNames && !hasInstances && deleted.all { it } &&
+                sharedApksRemovable(fs.listDir(item.packageDir)) {
+                    isKept(it, Paths.get(item.packageDir, it).absolutePathString())
+                }
+            ) {
+                deleted += fs.delete(apksPath)
             }
             clearedArchivesSucceeded(deleted)
         } catch (e: Exception) {
@@ -127,13 +127,13 @@ object ArchiveManager {
      * 完全删除应用及其所有数据
      * @param item 应用快照项
      * @param group 所属组
-     * @return 是否删除成功
+     * @return 包目录被占用时 [ArchiveMutation.Busy]，否则是否删除成功
      */
     suspend fun deleteAppCompletely(
         item: ArchivedApp,
         group: SnapGroup,
         packageOpHeld: Boolean = false,
-    ): Boolean = withPackageOp(item.packageDir, packageOpHeld, false) {
+    ): ArchiveMutation = mutate(item.packageDir, packageOpHeld) {
         val fs = SnapshotApp.getInstance().fileSystem
 
         try {
@@ -176,22 +176,27 @@ object ArchiveManager {
      * packageDir. Callers already holding the guard (single snapshot, global
      * batch) pass [alreadyHeld] so this does not try to re-enter it.
      */
-    private suspend fun <T> withPackageOp(
+    private suspend fun mutate(
         packageDir: String,
         alreadyHeld: Boolean,
-        busy: T,
-        block: suspend () -> T,
-    ): T {
-        if (alreadyHeld) return block()
-        val guard = AppDataRepository.getInstance().packageOpGuard
-        if (guard.isGlobalBatchRunning() || !guard.tryBeginPackageOp(packageDir)) return busy
-        return try {
-            block()
-        } finally {
-            guard.endPackageOp(packageDir)
-        }
-    }
+        block: suspend () -> Boolean,
+    ): ArchiveMutation = AppDataRepository.getInstance().packageOpGuard.withPackageOp(
+        packageDir,
+        busy = ArchiveMutation.Busy,
+        alreadyHeld = alreadyHeld,
+        block = { ArchiveMutation.Done(block()) },
+    )
 }
+
+/** 删除类操作的结果：包目录被占用时没有执行（[Busy]），与真正删不掉（`Done(false)`）分开。 */
+sealed interface ArchiveMutation {
+    data object Busy : ArchiveMutation
+    data class Done(val success: Boolean) : ArchiveMutation
+}
+
+/** 已持锁的调用方（保留策略、时间线批删）不会得到 [ArchiveMutation.Busy]，只看是否成功。 */
+val ArchiveMutation.succeeded: Boolean
+    get() = (this as? ArchiveMutation.Done)?.success == true
 
 /** A failed filesystem delete leaves its APK references intact. */
 internal fun deleteArchiveThenCleanup(delete: () -> Boolean, cleanup: () -> Unit): Boolean {
@@ -199,6 +204,14 @@ internal fun deleteArchiveThenCleanup(delete: () -> Boolean, cleanup: () -> Unit
     if (deleted) cleanup()
     return deleted
 }
+
+/**
+ * Whether clear-all may delete `apks/` after removing the snapshots. [remaining] is the
+ * package directory listed again; `IFileSystem.listDir` returns an empty list when listing
+ * fails, so it must still show `apks/` itself, and every other entry must be kept.
+ */
+internal fun sharedApksRemovable(remaining: List<String>, isKept: (String) -> Boolean): Boolean =
+    SharedApks.DIR_NAME in remaining && remaining.all(isKept)
 
 /** Empty means nothing had to be deleted, which is success. Any false fails the batch. */
 internal fun clearedArchivesSucceeded(deleteResults: List<Boolean>): Boolean = deleteResults.all { it }

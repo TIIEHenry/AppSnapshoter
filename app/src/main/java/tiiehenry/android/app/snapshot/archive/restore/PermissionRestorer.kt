@@ -10,9 +10,8 @@ import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
-import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
+import tiiehenry.android.app.snapshot.archive.bean.MetaPermission
 import tiiehenry.android.snapshot.app.IAppManager
-import tiiehenry.android.snapshot.file.IFileSystem
 import java.io.File
 
 /**
@@ -22,14 +21,19 @@ object PermissionRestorer {
 
     private const val TAG = "PermissionRestorer"
 
-    suspend fun restorePermissions(
+    /**
+     * @param metaPermissions permissions checked by [RestorePreflight]; null when the
+     *   snapshot has none to restore (the preflight already produced a warning).
+     * @return warnings for side state that was not written back; permission failures throw.
+     */
+    internal suspend fun restorePermissions(
         loadingDialog: tiiehenry.android.app.snapshot.main.launch.makearchive.progress.IItemProgressDialog,
         archiveItem: ArchiveItem,
-        fs: IFileSystem,
+        metaPermissions: List<MetaPermission>?,
         appManager: IAppManager,
         packageName: String,
         userId: Int
-    ) {
+    ): List<RestoreWarning> {
         val fixedPermissionsFile =
             File(SnapshotApp.getInstance().globalRootPath, "fixed_permissions.json")
         val fixedPermissions = if (fixedPermissionsFile.exists()) {
@@ -50,10 +54,8 @@ object PermissionRestorer {
             loadingDialog.setItemMessage(app.getString(R.string.archive_restoring_permissions))
             loadingDialog.setItemStatus(app.getString(R.string.ellipsis))
         }
-        val permissionsFile = "${archiveItem.path}/${MetaInfoHelper.PERMISSIONS_FILE_NAME}"
-        val metaPermissions = MetaInfoHelper.readPermissions(fs, permissionsFile)
         val newFixedPermissions = mutableListOf<String>()
-        if (metaPermissions.isNotEmpty()) {
+        if (!metaPermissions.isNullOrEmpty()) {
             Log.i(TAG, "Permissions size: ${metaPermissions.size}...")
             val uid = appManager.getPackageUid(packageName, userId)
             val user = appManager.getUserHandle(userId)
@@ -83,8 +85,8 @@ object PermissionRestorer {
             Log.i(TAG, "未找到权限数据或权限列表为空")
         }
 
-        if (archiveItem.metaInfo.ssaid.isNotEmpty()) {
-            appManager.setPackageSsaidAsUser(packageName, userId, archiveItem.metaInfo.ssaid)
+        val ssaidWarnings = restoreSsaid(archiveItem.metaInfo.ssaid) { ssaid ->
+            appManager.setPackageSsaidAsUser(packageName, userId, ssaid)
         }
 
         if (newFixedPermissions.isNotEmpty()) {
@@ -96,7 +98,21 @@ object PermissionRestorer {
                 Log.e(TAG, "保存 fixed_permissions.json 失败：${e.message}")
             }
         }
+        if (ssaidWarnings.isNotEmpty()) {
+            Log.e(TAG, "setPackageSsaidAsUser failed for $packageName")
+        }
+        return ssaidWarnings
     }
+}
+
+/**
+ * Empty or missing means the app had no SSAID when backed up. A failed write is only a
+ * warning: the data items are already on the device and the restore record is written.
+ */
+internal fun restoreSsaid(ssaid: String?, write: (String) -> Boolean): List<RestoreWarning> {
+    if (ssaid.isNullOrEmpty()) return emptyList()
+    val written = try { write(ssaid) } catch (_: Exception) { false }
+    return if (written) emptyList() else listOf(RestoreWarning.SSAID_RESTORE_FAILED)
 }
 
 internal data class ArchivedPermission(

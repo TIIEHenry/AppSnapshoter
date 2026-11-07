@@ -6,6 +6,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 验收：AS-03.3。 */
 class PermissionRestoreTest {
     private fun write(
         permissions: List<ArchivedPermission>,
@@ -156,6 +157,19 @@ class PermissionRestoreTest {
         )
         assertTrue(recorded.isEmpty())
         assertFalse(reset)
+    }
+
+    @Test fun `failed SSAID write-back is a warning, not a failure`() {
+        assertEquals(listOf(RestoreWarning.SSAID_RESTORE_FAILED), restoreSsaid("abc") { false })
+        assertEquals(listOf(RestoreWarning.SSAID_RESTORE_FAILED), restoreSsaid("abc") { error("binder") })
+        assertTrue(restoreSsaid("abc") { it == "abc" }.isEmpty())
+    }
+
+    @Test fun `archive without SSAID skips the write`() {
+        var written = false
+        assertTrue(restoreSsaid("") { written = true; false }.isEmpty())
+        assertTrue(restoreSsaid(null) { written = true; false }.isEmpty())
+        assertFalse(written)
     }
 
     @Test fun `missing uid or user fails permission restore`() {

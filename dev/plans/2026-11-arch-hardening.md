@@ -1,0 +1,86 @@
+# 架构加固第二期
+
+状态：执行中。范围：2026-11-06 架构审查之后的加固批次。负责：agent:main。
+覆盖需求：AS-06、AS-07。
+
+接替 [架构加固实施计划](2026-08-arch-hardening.md)。旧计划阻塞期间，D3 第 1 点、D4、D7 已经按别的方式落地或被替代，D1 的取消语义已有决策，行号全部漂移，所以另立本计划。旧计划 I1–I5 的不变量表仍是本计划的目标框架，读那张表即可，这里不再抄一遍。问题来源是 [2026-11-06 架构审查](../reviews/2026-11-06-architecture/README.md) 的 r01–r11。
+
+## 承接与作废
+
+| 旧计划项 | 去向 |
+|---|---|
+| D1 `TaskSession` 与两级取消 | 第 1 批，语义以 [恢复取消](../../docs/decisions/restore-cancellation.md) 为准 |
+| D1 余项（`int start()`、删 `state()`、删三处死轮询、`ArchiveMaker` 手写 handler） | 第 5 批 |
+| D2 错误码通道 | 第 5 批 |
+| D3 FIFO 看门狗 | 作废。原设计基于 FIFO 打开会阻塞的错误假设，已由 r03-1 的占位写端替代 |
+| D4 属主与 SELinux 下沉 root 服务 | 作废。r01-1 已改为返回错误文本的 `IFileSystem` 方法 |
+| D5 `callTarCli` argv 白名单 | 第 3 批 |
+| D6 边界机械检查 | 第 4 批 |
+| D7 libsu-nio binder 重连 | 作废，已完成 |
+| Phase E 结构清理 | 第 6 批之后 |
+| Phase F 数据项表驱动 | 维持原触发条件：下次新增数据项类型时做 |
+
+## 开工门槛
+
+这些不算计划项，但下面各批要在它们之后开始：
+
+- 2026-11-06 修复的 7 条 P1 与修复复审的本轮修完成真机验收，步骤见各问题的「落地」段。复审额外要验的：r07-1 的 `BlockingFifoTest` 仪器化用例；r08-1 的 `cmd package install`（含 split APK）在 Magisk、KernelSU、APatch 上各一台；root 服务里 `ProcessBuilder` 退出码是否可靠（卸载不存在的包应非零）；r08-2 的 GBK 文件名恢复后属主；r10-1 在 SSAID 写回失败的 ROM 上恢复后有记录、不再落入「自上次恢复以来」。
+- r06 的六条文档漂移改掉。
+- r04-4、r03-6 涉及的他人未提交改动在提交前处理。已处理（2026-11-06），见两条的落地记录；`assembleRelease` 已于 2026-11-07 通过。
+- r04-2（主线程取 `fileSystem`）单独先修。
+
+## 任务清单
+
+### 第 1 批：恢复取消语义（AS-07）
+
+- [ ] 按 [恢复取消](../../docs/decisions/restore-cancellation.md) 的实施清单落地 `TaskSession`、改写起点和 `NonCancellable` 区段，覆盖 r05-7、r03-2。
+- [ ] 改掉决策里列出的仍写旧取消语义的文档。
+
+### 第 2 批：额外项目允许域（AS-06）
+
+- [ ] 按 [额外项目的路径允许域](../../docs/decisions/extra-item-restore-target.md) 落地 `ExtraItemTargets` 与三处接入，覆盖 r02-2 余项。
+- [ ] `security.md` 威胁模型改为「快照内容与共享存储上的配置是不可信输入」。
+- [ ] 处理 [meta 包名与存档目录不一致](../inbox/security/meta-package-name-mismatch.md) 的分诊结论。
+
+### 第 3 批：Root 表面收窄
+
+- [ ] D5：`TarArgvValidator`，`callTarCli` 只接受白名单 argv。
+- [ ] r02-3：`stdOut`、`stdErr`、`pipeFile` 限定在缓存目录；`onTransact` 校验调用方 uid。
+- [ ] r02-1：11 处 `RemoteException` 换成能过 Binder 的异常，加源码扫描测试。
+- [ ] 第 2 批的目标允许域下沉到 root 解压入口。
+- [ ] `AppLauncher` 的 `am moveTaskToFront` 在 Android 16 上是未知命令（退出 255），每次都靠回退到 `am start`；换成可用的调用或删掉这一步。
+- [ ] r10-3 余项：`IFileSystem.listDirOrNull`，让列目录失败和空目录可区分；之后去掉 `SharedApks` 里「列表须含 `apks`」的间接判断。
+
+### 第 4 批：边界机械检查
+
+- [ ] D6：`:provider` 内部类 `internal` 化，加 `BoundaryImportTest`（r01-2 的 allow-list 版），防止 r01-1 回归。
+
+### 第 5 批：任务契约与错误通道
+
+- [ ] D1 余项与 D2，见旧计划对应小节。
+- [ ] r03-3 小步、r03-5 tar 终止令牌。
+- [ ] 按现状重写 I1、I2 的联合验收。
+- [ ] r09-4 余项：`GroupBatchArchiver` 逐项推进链抽成可测函数并补测试。
+- [ ] r11-2：实例备份的读取告警进结果（`instance-sdk` AIDL 末尾追加警告字段），批量存档完成对话框汇总告警，替代逐项 Toast。
+- [ ] 剩余三处固定「已有批量任务进行中」提示（`AppsFragment` 卸载、`AddAppsResultUi` 两处）：要先让 `AppDataRepository` 的 `Busy` 带上占用原因。
+
+### 第 6 批：快照域结构债
+
+- [ ] r05-2 清单原子更新、r05-5 提交器、r05-6 布局类与清扫、r05-8 有效配置解析。
+- [ ] r10-2 余项：清单 `formatVersion`，与 r05-2 一起设计，让旧版本不再整份重写新格式清单。
+- [ ] r10-5：APK 摘要缓存、可取消的摘要计算、批量删除只扫一次清单。
+- [ ] r10-7：并入 r05-6 的清扫入口，清掉残留的无清单目录。
+- [ ] `ArchiveManager.cleanupArchivedApks` 删版本目录的条件抽成纯函数并补单测。
+- [ ] 之后再排旧计划 Phase E 与 r02-5、r02-6、r02-7。
+
+## 验收标准
+
+- [ ] 每批的验收写在对应决策记录或审查问题的「方案」里，该批完成时逐项打勾并引用测试名。
+- [ ] 旧计划 I1–I5 在第 5 批结束时全部成立。
+
+## 风险与依赖
+
+| 风险或依赖 | 缓解 |
+|---|---|
+| 第 1 批改动 `ArchiveRestorer` 与四个批处理入口，和 r09 的锁修复交叠 | 先合入本轮修复复审的结论再开工 |
+| 旧计划文件有他人未提交的一行改动 | 那行提交后，再把旧计划状态改为「被替代」并用 `wiki.py archive` 归档 |

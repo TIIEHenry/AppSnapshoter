@@ -10,7 +10,6 @@ import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.ICompressCallback
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.CompressState
-import tiiehenry.android.snapshot.provider.root.SELinuxShell
 import java.nio.file.Paths
 import java.util.UUID
 import tiiehenry.android.snapshot.fs.IFileType
@@ -47,10 +46,7 @@ object DataRestorer {
             archiveItem.metaInfo.packageInfo.packageName
         )
 
-        val pathContext: String
-        SELinuxShell.getContext(path = targetDir).also { result ->
-            pathContext = if (result.isSuccess) result.outString else ""
-        }
+        val pathContext = fs.getFileSecurityContext(targetDir).orEmpty()
 
         Log.i(TAG, "Original SELinux context: $pathContext.")
         val parentDir = fs.getParent(targetDir) ?: ""
@@ -91,33 +87,31 @@ object DataRestorer {
             delay(100)
             state = task.state()
         }
-        var isSuccess = state == CompressState.COMPRESS_STATE_COMPLETE
+        val isSuccess = state == CompressState.COMPRESS_STATE_COMPLETE
 
         if (!isSuccess) {
             throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, errorMsg)
         } else {
-            var gid: UInt = uid.toUInt()
+            var gid = uid
             if (dataItem.name == tiiehenry.android.app.snapshot.config.CompressItems.COMPRESS_ITEM_DATA ||
                 dataItem.name == tiiehenry.android.app.snapshot.config.CompressItems.COMPRESS_ITEM_OBB ||
                 dataItem.name == tiiehenry.android.app.snapshot.config.CompressItems.COMPRESS_ITEM_MEDIA
             ) {
-                val pathGid = fs.getGid(targetDir)
-                gid = pathGid.toUInt()
+                gid = fs.getGid(targetDir)
             }
-            val out = mutableListOf<String>()
-            SELinuxShell.chown(uid = uid.toUInt(), gid = gid, path = targetDir).also { result ->
-                isSuccess = isSuccess && result.isSuccess
-                out.addAll(result.out)
+            val errors = mutableListOf<String>()
+            if (gid < 0) {
+                errors += "Cannot read gid of $targetDir"
+            } else {
+                fs.chownRecursive(targetDir, uid, gid).orEmpty().takeIf { it.isNotEmpty() }?.let(errors::add)
             }
             if (pathContext.isNotEmpty()) {
-                SELinuxShell.chcon(context = pathContext, path = targetDir).also { result ->
-                    isSuccess = isSuccess && result.isSuccess
-                    out.addAll(result.out)
-                }
+                fs.setFileSecurityContext(targetDir, pathContext, true).orEmpty()
+                    .takeIf { it.isNotEmpty() }?.let(errors::add)
             }
-            Log.i(TAG, "Restore SELinux context: ${out.joinToString(", ")}")
-            if (!isSuccess) {
-                throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, out.joinToString(", "))
+            Log.i(TAG, "Restore owner and SELinux context: ${errors.joinToString(", ").ifEmpty { "ok" }}")
+            if (errors.isNotEmpty()) {
+                throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, errors.joinToString(", "))
             }
         }
     }
@@ -136,10 +130,7 @@ object DataRestorer {
             throw MissingDataFileException(dataItem, dataFile)
         }
 
-        val pathContext: String
-        SELinuxShell.getContext(path = targetPath).also { result ->
-            pathContext = if (result.isSuccess) result.outString else ""
-        }
+        val pathContext = fs.getFileSecurityContext(targetPath).orEmpty()
 
         Log.i(TAG, "额外项目原始 SELinux context: $pathContext.")
 
@@ -206,16 +197,12 @@ object DataRestorer {
         if (!isSuccess) {
             throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, errorMsg)
         } else {
-            val out = mutableListOf<String>()
-            if (pathContext.isNotEmpty()) {
-                SELinuxShell.chcon(context = pathContext, path = targetPath).also { result ->
-                    isSuccess = isSuccess && result.isSuccess
-                    out.addAll(result.out)
-                }
-            }
-            Log.i(TAG, "恢复额外项目 SELinux context: ${out.joinToString(", ")}")
-            if (!isSuccess) {
-                throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, out.joinToString(", "))
+            val error = if (pathContext.isNotEmpty()) {
+                fs.setFileSecurityContext(targetPath, pathContext, true).orEmpty()
+            } else ""
+            Log.i(TAG, "恢复额外项目 SELinux context: ${error.ifEmpty { "ok" }}")
+            if (error.isNotEmpty()) {
+                throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, error)
             }
         }
     }

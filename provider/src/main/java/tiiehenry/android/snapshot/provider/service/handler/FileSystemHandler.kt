@@ -16,6 +16,10 @@ import tiiehenry.android.snapshot.provider.filesystem.FsKind
 import tiiehenry.android.snapshot.provider.filesystem.FsStatus
 import tiiehenry.android.snapshot.provider.filesystem.LinkOps
 import tiiehenry.android.snapshot.provider.filesystem.LinkSafeFiles
+import tiiehenry.android.snapshot.provider.root.RootArgv
+import tiiehenry.android.snapshot.provider.root.RootCommand
+import tiiehenry.android.snapshot.provider.root.SecurityContexts
+import tiiehenry.android.snapshot.provider.root.ShellArgs
 import tiiehenry.android.snapshot.provider.service.bean.StatFsResult
 import tiiehenry.android.snapshot.provider.filesystem.resolveExtractedTarCli
 import tiiehenry.android.snapshot.provider.filesystem.tarCliCommand
@@ -26,6 +30,10 @@ import java.io.IOException
 import java.security.MessageDigest
 
 class FileSystemHandler(private val context: Context) {
+    private companion object {
+        const val SELINUX_XATTR = "security.selinux"
+    }
+
     private val linkSafe = LinkSafeFiles(AndroidLinkOps())
 
     // ==================== 通用工具方法 ====================
@@ -224,6 +232,69 @@ class FileSystemHandler(private val context: Context) {
     }
 
     fun setGid(path: String, gid: Int): Boolean = linkSafe.setGid(path, gid)
+
+    /** @return empty on success, otherwise the reason. */
+    fun chownRecursive(path: String, uid: Int, gid: Int): String {
+        val error = try {
+            val argv = RootArgv.chown(uid, gid, path)
+            val result = try {
+                RootCommand.run(argv, 300)
+            } catch (e: IOException) {
+                LogHelper.w("FileSystemHandler", "chownRecursive", "chown unavailable, using lchown walk: ${e.message}")
+                null
+            }
+            when {
+                result == null -> linkSafe.chownRecursive(path, uid, gid)
+                result.isSuccess -> ""
+                else -> "chown $path exit ${result.code}: ${result.output}"
+            }
+        } catch (e: Exception) {
+            "chown $path: ${e.message}"
+        }
+        if (error.isNotEmpty()) LogHelper.e("FileSystemHandler", "chownRecursive", error)
+        return error
+    }
+
+    /** @return the label of [path] itself, or empty when it cannot be read. */
+    fun getFileSecurityContext(path: String): String {
+        try {
+            ShellArgs.requireAbsolutePath(path)
+        } catch (e: IllegalArgumentException) {
+            LogHelper.e("FileSystemHandler", "getFileSecurityContext", e.message ?: path)
+            return ""
+        }
+        val mode = try {
+            Os.lstat(path).st_mode
+        } catch (e: ErrnoException) {
+            LogHelper.w("FileSystemHandler", "getFileSecurityContext", "lstat $path: ${e.message}")
+            return ""
+        }
+        // getxattr follows a symlink at the path, so a link is read through ls -Zd.
+        if (mode and OsConstants.S_IFMT != OsConstants.S_IFLNK) {
+            runCatching {
+                String(Os.getxattr(path, SELINUX_XATTR), Charsets.UTF_8).trimEnd('\u0000')
+            }.getOrNull()?.takeIf { SecurityContexts.isValid(it) }?.let { return it }
+        }
+        val result = runCatching { RootCommand.run(RootArgv.lsContext(path), 30) }
+        val label = result.getOrNull()?.takeIf { it.isSuccess }?.let { RootArgv.parseLsContext(it.output) }
+        if (label == null) {
+            val reason = result.exceptionOrNull()?.message ?: result.getOrNull()?.output
+            LogHelper.e("FileSystemHandler", "getFileSecurityContext", "Cannot read context of $path: $reason")
+        }
+        return label ?: ""
+    }
+
+    /** @return empty on success, otherwise the reason. */
+    fun setFileSecurityContext(path: String, securityContext: String, recursive: Boolean): String {
+        val error = try {
+            val result = RootCommand.run(RootArgv.chcon(securityContext, path, recursive), 300)
+            if (result.isSuccess) "" else "chcon $path exit ${result.code}: ${result.output}"
+        } catch (e: Exception) {
+            "chcon $path: ${e.message}"
+        }
+        if (error.isNotEmpty()) LogHelper.e("FileSystemHandler", "setFileSecurityContext", error)
+        return error
+    }
 
     fun openFile(path: String, mode: Int): ParcelFileDescriptor? {
         return runCatching {

@@ -18,6 +18,7 @@ import nota.android.hiddenapi.castTo
 import tiiehenry.android.snapshot.app.AppInfo
 import tiiehenry.android.snapshot.app.AppPermission
 import tiiehenry.android.snapshot.app.AppStorage
+import tiiehenry.android.snapshot.provider.root.PackageNames
 import tiiehenry.android.snapshot.provider.service.bean.StatFsResult
 import tiiehenry.android.snapshot.provider.service.handler.AppManagementHandler
 import tiiehenry.android.snapshot.provider.service.handler.FileSystemHandler
@@ -96,25 +97,25 @@ class SnapshotRootService : RootService() {
             appManager.installApks(files, userId)
 
         override fun uninstallApk(packageName: String, userId: Int): Boolean =
-            appManager.uninstallApk(packageName, userId)
+            appManager.uninstallApk(PackageNames.require(packageName), userId)
 
         override fun forceStopPackage(packageName: String, userId: Int): Boolean =
-            appManager.forceStopPackage(packageName, userId)
+            appManager.forceStopPackage(PackageNames.require(packageName), userId)
 
         override fun clearAppData(packageName: String, userId: Int): Boolean =
-            appManager.clearAppData(packageName, userId)
+            appManager.clearAppData(PackageNames.require(packageName), userId)
 
         override fun suspendPackage(packageName: String, userId: Int): Boolean =
-            appManager.suspendPackage(packageName, userId)
+            appManager.suspendPackage(PackageNames.require(packageName), userId)
 
         override fun unsuspendPackage(packageName: String, userId: Int): Boolean =
-            appManager.unsuspendPackage(packageName, userId)
+            appManager.unsuspendPackage(PackageNames.require(packageName), userId)
 
         override fun isPackageRunning(packageName: String, userId: Int): Boolean =
             appManager.isPackageRunning(packageName, userId)
 
         override fun launchApp(packageName: String, userId: Int): Boolean =
-            appManager.launchApp(packageName, userId)
+            appManager.launchApp(PackageNames.require(packageName), userId)
 
         // ==================== 权限管理 ====================
 
@@ -165,7 +166,7 @@ class SnapshotRootService : RootService() {
             permissionManager.setOpsMode(code, uid, packageName, mode)
 
         override fun resetAppOps(userId: Int, packageName: String?): Boolean =
-            permissionManager.resetAppOps(userId, packageName)
+            permissionManager.resetAppOps(userId, packageName?.let { PackageNames.require(it) })
 
         // ==================== SSAID 管理 ====================
 
@@ -214,6 +215,15 @@ class SnapshotRootService : RootService() {
         override fun getGid(path: String): Int = fileSystem.getGid(path)
 
         override fun setGid(path: String, gid: Int): Boolean = fileSystem.setGid(path, gid)
+
+        override fun chownRecursive(path: String, uid: Int, gid: Int): String =
+            fileSystem.chownRecursive(path, uid, gid)
+
+        override fun getFileSecurityContext(path: String): String =
+            fileSystem.getFileSecurityContext(path)
+
+        override fun setFileSecurityContext(path: String, context: String, recursive: Boolean): String =
+            fileSystem.setFileSecurityContext(path, context, recursive)
 
         override fun openFile(path: String, mode: Int): ParcelFileDescriptor? =
             fileSystem.openFile(path, mode)

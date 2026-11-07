@@ -212,6 +212,7 @@ class ArchiveItemPopupMenu(
         lateinit var archiveAdapter: ArchiveItemAdapter
 
         archiveAdapter = ArchiveItemAdapter(
+            packageDir = item.packageDir,
             onItemClick = { archiveItem, needConfirm ->
                 callback.onArchiveItemClick(item, archiveItem, needConfirm, archiveAdapter)
                 popupWindow.dismiss()

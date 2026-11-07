@@ -14,7 +14,8 @@ import tiiehenry.android.snapshot.app.AppStorage
 import tiiehenry.android.snapshot.app.AppStorageDetail
 import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
 import tiiehenry.android.snapshot.provider.appmanager.util.PathHelper
-import tiiehenry.android.snapshot.provider.root.PmShell
+import tiiehenry.android.snapshot.provider.root.RootArgv
+import tiiehenry.android.snapshot.provider.root.RootCommand
 import tiiehenry.android.snapshot.provider.utils.drawableToBitmap
 import java.io.File
 
@@ -192,7 +193,7 @@ class PackageManagerDelegate(
 
     fun installApk(file: String, userId: Int): Boolean {
         return try {
-            val result = PmShell.install(userId, file)
+            val result = RootCommand.run(RootArgv.pmInstall(userId, file), INSTALL_TIMEOUT_SECONDS)
             if (result.isSuccess) {
                 LogHelper.i(
                     "SnapshotRootService",
@@ -201,7 +202,11 @@ class PackageManagerDelegate(
                 )
                 true
             } else {
-                LogHelper.e("SnapshotRootService", "installApk", "Failed to install APK: $file")
+                LogHelper.e(
+                    "SnapshotRootService",
+                    "installApk",
+                    "Failed to install APK: $file, exit ${result.code}: ${result.output}"
+                )
                 false
             }
         } catch (e: Exception) {
@@ -216,30 +221,31 @@ class PackageManagerDelegate(
             return false
         }
         return try {
-            val create = PmShell.Installer.create(userId)
-            val output = create.outString
+            val create = RootCommand.run(RootArgv.pmInstallCreate(userId), INSTALL_TIMEOUT_SECONDS)
             if (!create.isSuccess) {
-                throw Exception("Failed to create install session: $output")
+                throw Exception("Failed to create install session: ${create.output}")
             }
-            val sessionId = parseInstallSessionId(output)
+            val sessionId = RootArgv.parseInstallSessionId(create.output)
             if (sessionId == null) {
                 LogHelper.e(
                     "SnapshotRootService",
                     "installApks",
-                    "Failed to get session ID from output: $output"
+                    "Failed to get session ID from output: ${create.output}"
                 )
                 return false
             }
             for ((index, filePath) in files.withIndex()) {
-                val file = File(filePath)
-                val fileSize = file.length()
                 val splitName = if (index == 0) "base" else "split_$index"
-                if (!PmShell.Installer.write(sessionId, splitName, filePath).isSuccess) {
-                    PmShell.Installer.abandon(sessionId)
-                    throw Exception("Failed to write APK: $filePath")
+                val write = runCatching {
+                    RootCommand.run(RootArgv.pmInstallWrite(sessionId, splitName, filePath), INSTALL_TIMEOUT_SECONDS)
+                }
+                if (write.getOrNull()?.isSuccess != true) {
+                    runCatching { RootCommand.run(RootArgv.pmInstallAbandon(sessionId), INSTALL_TIMEOUT_SECONDS) }
+                    val reason = write.exceptionOrNull()?.message ?: write.getOrNull()?.output
+                    throw Exception("Failed to write APK: $filePath: $reason")
                 }
             }
-            val commit = PmShell.Installer.commit(sessionId)
+            val commit = RootCommand.run(RootArgv.pmInstallCommit(sessionId), INSTALL_TIMEOUT_SECONDS)
             if (commit.isSuccess) {
                 LogHelper.i(
                     "SnapshotRootService",
@@ -251,7 +257,7 @@ class PackageManagerDelegate(
                 LogHelper.e(
                     "SnapshotRootService",
                     "installApks",
-                    "Failed to install APKs: ${files.joinToString(", ")}"
+                    "Failed to install APKs: ${files.joinToString(", ")}, exit ${commit.code}: ${commit.output}"
                 )
                 false
             }
@@ -262,28 +268,13 @@ class PackageManagerDelegate(
     }
 
     fun uninstallApk(packageName: String, userId: Int): Boolean {
-        val uninstallCmd = "pm uninstall --user $userId $packageName"
-        val shell = com.topjohnwu.superuser.Shell.Builder.create()
-            .setFlags(com.topjohnwu.superuser.Shell.FLAG_MOUNT_MASTER)
-            .setTimeout(60)
-            .build()
-        val result = shell.newJob().to(null, null).add(uninstallCmd).exec()
-        shell.close()
-        val output = result.out.joinToString("\n")
-        val errorOutput = result.err.joinToString("\n")
-        val fullOutput = "$output\n$errorOutput"
-
-        val success = result.code == 0 || (
-                result.isSuccess && (
-                        output.contains("Success") ||
-                                output.contains("success") ||
-                                output.contains("not installed") ||
-                                output.contains("Success!") ||
-                                fullOutput.contains("package uninstalled successfully")
-                        )
-                )
-
-        if (success) {
+        val result = try {
+            RootCommand.run(RootArgv.pmUninstall(userId, packageName), 60)
+        } catch (e: Exception) {
+            LogHelper.e("SnapshotRootService", "uninstallApk", "Error: ${e.message}")
+            return false
+        }
+        if (result.isSuccess) {
             LogHelper.i(
                 "SnapshotRootService",
                 "uninstallApk",
@@ -294,17 +285,15 @@ class PackageManagerDelegate(
             LogHelper.e(
                 "SnapshotRootService",
                 "uninstallApk",
-                "Failed to uninstall APK: $packageName, Output: $fullOutput, Exit code: ${result.code}"
+                "Failed to uninstall APK: $packageName, Output: ${result.output}, Exit code: ${result.code}"
             )
             return false
         }
     }
 
-    /** pm install-create 输出可能是 [123] 或 grep 后的纯数字行。 */
-    private fun parseInstallSessionId(output: String): String? {
-        Regex("\\[(\\d+)]").find(output)?.groupValues?.get(1)?.let { return it }
-        return output.lineSequence()
-            .map { it.trim() }
-            .firstOrNull { it.isNotEmpty() && it.all(Char::isDigit) }
+    private companion object {
+        // A multi-GB APK plus dexopt on slow storage takes minutes; a timeout reports failure
+        // while system_server may still finish the install.
+        const val INSTALL_TIMEOUT_SECONDS = 1800L
     }
 }

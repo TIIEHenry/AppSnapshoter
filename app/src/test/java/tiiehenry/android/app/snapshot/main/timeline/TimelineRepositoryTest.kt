@@ -217,6 +217,9 @@ private object StubFileSystem : IFileSystem {
     override fun setUid(path: String, uid: Int) = true
     override fun getGid(path: String) = 0
     override fun setGid(path: String, gid: Int) = true
+    override fun chownRecursive(path: String, uid: Int, gid: Int): String = ""
+    override fun getFileSecurityContext(path: String): String = ""
+    override fun setFileSecurityContext(path: String, context: String, recursive: Boolean): String = ""
     override fun openFile(path: String, mode: Int) = null
     override fun openInputStream(path: String) = null
     override fun openOutputStream(path: String) = null
@@ -265,5 +268,5 @@ private object StubAppManager : IAppManager {
     override fun setOpsMode(code: Int, uid: Int, packageName: String, mode: Int) = true
     override fun resetAppOps(userId: Int, packageName: String) = true
     override fun getPackageSsaidAsUser(packageName: String, uid: Int, userId: Int) = ""
-    override fun setPackageSsaidAsUser(packageName: String, userId: Int, ssaid: String) {}
+    override fun setPackageSsaidAsUser(packageName: String, userId: Int, ssaid: String) = true
 }

@@ -11,10 +11,11 @@ import android.os.RemoteException
 import android.os.UserHandle
 import android.os.UserHandleHidden
 import androidx.core.content.pm.PermissionInfoCompat
-import com.topjohnwu.superuser.ShellUtils
 import nota.lang.reflect.ReflectionCache
 import tiiehenry.android.snapshot.app.AppPermission
 import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
+import tiiehenry.android.snapshot.provider.root.RootArgv
+import tiiehenry.android.snapshot.provider.root.RootCommand
 
 class PermissionManagementHandler(
     private val context: Context,
@@ -24,6 +25,7 @@ class PermissionManagementHandler(
     private val mAppOpsManagerHidden: AppOpsManagerHidden
 ) {
 
+    /** Failures throw [IllegalStateException] so Binder carries them; see [SsaidManagementHandler]. */
     fun getPermissions(packageName: String, userId: Int): List<AppPermission> {
         return try {
             val permissions = mutableListOf<AppPermission>()
@@ -86,7 +88,7 @@ class PermissionManagementHandler(
             }
             permissions
         } catch (e: Exception) {
-            throw RemoteException("Failed to get permissions: $packageName: ${e.message}")
+            throw IllegalStateException("Failed to get permissions: $packageName: ${e.message}")
         }
     }
 
@@ -350,13 +352,21 @@ class PermissionManagementHandler(
             return false
         }
         return try {
-            ShellUtils.fastCmd("appops reset --user $userId $packageName")
-            LogHelper.i(
-                "SnapshotRootService",
-                "resetAppOps",
-                "Successfully reset appops for $packageName"
-            )
-            true
+            val result = RootCommand.run(RootArgv.appopsReset(userId, packageName), 30)
+            if (result.isSuccess) {
+                LogHelper.i(
+                    "SnapshotRootService",
+                    "resetAppOps",
+                    "Successfully reset appops for $packageName"
+                )
+            } else {
+                LogHelper.e(
+                    "SnapshotRootService",
+                    "resetAppOps",
+                    "Failed to reset appops for $packageName, exit ${result.code}: ${result.output}"
+                )
+            }
+            result.isSuccess
         } catch (e: Exception) {
             LogHelper.e(
                 "SnapshotRootService",

@@ -6,16 +6,21 @@ import tiiehenry.android.app.snapshot.group.ArchivedApp
 object RestoreRecordWriter {
 
     fun onRestoreSuccess(archivedApp: ArchivedApp, archiveItem: ArchiveItem) {
-        if (archiveItem.name.isBlank()) return
+        val record = recordOf(archiveItem, System.currentTimeMillis()) ?: return
         RestoreRecordStore.put(
             group = archivedApp.group,
             packageName = archiveItem.appInfo.packageName,
             userId = archiveItem.appInfo.userId,
-            record = RestoreRecord(
-                restoredAt = System.currentTimeMillis(),
-                archiveName = archiveItem.name,
-                archiveMakeTime = archiveItem.metaInfo.makeTime
-            )
+            record = record
+        )
+    }
+
+    internal fun recordOf(archiveItem: ArchiveItem, restoredAt: Long): RestoreRecord? {
+        if (archiveItem.name.isBlank()) return null
+        return RestoreRecord(
+            restoredAt = restoredAt,
+            archiveName = archiveItem.name,
+            archiveMakeTime = archiveItem.metaInfo.makeTime
         )
     }
 }

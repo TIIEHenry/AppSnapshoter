@@ -128,7 +128,8 @@ class AppManagerImpl(
     // ==================== 权限 ====================
 
     override fun getPermissions(packageName: String, userId: Int): List<AppPermission?> {
-        return runBlocking { safeCall("getPermissions", emptyList()) { getPermissions(packageName, userId) } }
+        return runBlocking { rootService().getPermissions(packageName, userId) }
+            ?: throw IllegalStateException("Failed to read permissions for $packageName")
     }
 
     override fun setAppPermission(packageName: String, userId: Int, permission: AppPermission?): Boolean {
@@ -213,18 +214,17 @@ class AppManagerImpl(
     // ==================== SSAID ====================
 
     override fun getPackageSsaidAsUser(packageName: String, uid: Int, userId: Int): String? {
-        return runBlocking {
-            safeCall("getPackageSsaidAsUser", null) { getPackageSsaidAsUser(packageName, uid, userId) }
-        }
+        return runBlocking { rootService().getPackageSsaidAsUser(packageName, uid, userId) }
     }
 
-    override fun setPackageSsaidAsUser(packageName: String, userId: Int, ssaid: String) {
-        runBlocking {
+    override fun setPackageSsaidAsUser(packageName: String, userId: Int, ssaid: String): Boolean {
+        return runBlocking {
             val uid = safeCall("getPackageUid", -1) { getPackageUid(packageName, userId) }
             if (uid != -1) {
-                safeRun("setPackageSsaidAsUser") { setPackageSsaidAsUser(packageName, uid, userId, ssaid) }
+                safeCall("setPackageSsaidAsUser", false) { setPackageSsaidAsUser(packageName, uid, userId, ssaid) }
             } else {
                 LogHelper.e(TAG, "setPackageSsaidAsUser", "Failed to get uid for $packageName")
+                false
             }
         }
     }

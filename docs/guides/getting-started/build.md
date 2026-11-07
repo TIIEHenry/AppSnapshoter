@@ -33,6 +33,8 @@ summary: "编译、调试和安装 AppSnapshoter 开发版本"
 
 `:app` 和 `:provider` 都设置了 `packaging.jniLibs.useLegacyPackaging = true`，安装后 `android:extractNativeLibs="true"`。打包和解压要 `execve` `libtar-cli.so`。`extractNativeLibs` 为 false 时这个文件留在 APK 里，`nativeLibraryDir` 是空的；`targetSdk` 36 的应用私有目录又是 `noexec`，不能把二进制拷出来再执行。所以它必须跟其他 `.so` 一起解到 `nativeLibraryDir`。
 
+`libtar-cli.so` 是 PIE 可执行文件，不是共享库。`io-tar/src/main/jni/CMakeLists.txt` 用 `add_executable(tar-cli …)` 构建，并把 `OUTPUT_NAME` 设成 `libtar-cli.so`。AGP 只打包文件名以 `.so` 结尾的 CMake 产物，命名对了，它就和 `libtar-jni.so` 一样由各变体自己的 `buildCMake*` 任务产出、合并、strip、打进 APK，不需要 Gradle 侧另写拷贝任务，也不要把它放进 `src/main/jniLibs/`。改这个目标的名字前，先确认 APK 的 `lib/<abi>/` 里仍有它。
+
 ## 项目结构
 
 ```

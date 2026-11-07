@@ -4,7 +4,6 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -20,7 +19,7 @@ class AdvancedRestoreRefreshTest {
             suspend fun attempt(fail: Boolean): List<String> {
                 val events = mutableListOf<String>()
                 withContext(io) {
-                    finishAdvancedRestore(
+                    finishSingleRestore(
                         restore = {
                             events += "work:${Thread.currentThread().name}"
                             if (fail) error("restore failed")
@@ -43,25 +42,29 @@ class AdvancedRestoreRefreshTest {
         }
     }
 
-    @Test fun `restoreAdvanced finally updates the current row on the main dispatcher`() {
-        val body = restoreAdvancedSource()
-        val tryAt = body.indexOf("try {")
-        val catchAt = body.indexOf("catch (e: Exception)")
-        val finallyAt = body.lastIndexOf("finally {")
-        assertTrue(tryAt >= 0 && catchAt > tryAt && finallyAt > catchAt)
-        val finallyBlock = body.substring(finallyAt)
-        assertTrue(finallyBlock.contains("withContext(Dispatchers.Main) { updateCurrent() }"))
-        assertFalse(Regex("""finally \{\s*updateCurrent\(\)\s*}""").containsMatchIn(body))
+    @Test fun `every single restore entry goes through the guarded launcher that refreshes via finishSingleRestore`() {
+        val text = restorerSource()
+        for ((entry, next) in listOf(
+            "fun restoreArchiveItem(" to "fun restoreAdvanced(",
+            "fun restoreAdvanced(" to "fun restoreLatest(",
+            "fun restoreLatest(" to "private fun launchSingleRestore(",
+        )) {
+            assertTrue(entry, section(text, entry, next).contains("launchSingleRestore("))
+        }
+        val launcher = section(text, "private fun launchSingleRestore(", "private suspend fun restoreArchive(")
+        assertTrue(launcher.contains("finishSingleRestore("))
+        assertTrue(launcher.contains("restoreUnderPackageOp("))
+        assertTrue(launcher.contains("archivedApp.packageDir"))
+        assertTrue(launcher.contains("appOpKey(archivedApp.appInfo.userId, archivedApp.appInfo.packageName)"))
     }
 
     private fun threadNames(events: List<String>): List<String> =
         events.map { it.substringAfter(':').substringBefore(" @") }
 
-    private fun restoreAdvancedSource(): String {
-        val text = restorerSource()
-        val start = text.indexOf("fun restoreAdvanced(")
-        val end = text.indexOf("fun restoreLatest(")
-        check(start >= 0 && end > start) { "restoreAdvanced not found" }
+    private fun section(text: String, startMarker: String, endMarker: String): String {
+        val start = text.indexOf(startMarker)
+        val end = text.indexOf(endMarker, start + 1)
+        check(start >= 0 && end > start) { "$startMarker not found before $endMarker" }
         return text.substring(start, end)
     }
 

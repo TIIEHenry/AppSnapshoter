@@ -126,6 +126,7 @@
 
     <!-- Group 批量操作 -->
     <string name="batch_operation_in_progress">已有批量任务进行中</string>
+    <string name="package_operation_busy">该应用正在进行其他操作，请稍后再试</string>
     <string name="group_batch_menu_title">批量操作</string>
     <string name="group_batch_menu_archive">全部归档</string>
     <string name="group_batch_menu_restore">批量恢复…</string>
@@ -481,6 +482,15 @@
     <string name="snapshot_metadata_failed">无法保存快照元数据</string>
     <string name="snapshot_uninstall_failed">快照已保存，但无法卸载应用</string>
     <string name="snapshot_payload_failed">快照数据校验失败</string>
+    <string name="snapshot_saved_with_warnings">%1$s 的快照已保存，但：\n%2$s</string>
+    <string name="snapshot_warning_ssaid_read_failed">未能读取 SSAID，这份快照不含 SSAID，恢复后应用的设备标识可能改变</string>
+    <string name="snapshot_warning_permissions_read_failed">未能读取权限，这份快照不含权限</string>
+    <string name="archive_restore_success_with_warnings">%1$s，但：\n%2$s</string>
+    <string name="archive_warning_permissions_missing">存档里没有权限文件，未恢复权限</string>
+    <string name="archive_warning_permissions_unreadable">旧快照的权限文件损坏，未恢复权限</string>
+    <string name="archive_warning_permissions_not_backed_up">备份时未能读取权限，未恢复权限</string>
+    <string name="archive_warning_ssaid_not_backed_up">备份时未能读取 SSAID，未恢复 SSAID</string>
+    <string name="archive_ssaid_restore_failed">无法写回 SSAID，未恢复 SSAID</string>
 
     <!-- 固定实例 -->
     <string name="instance_open">实例</string>

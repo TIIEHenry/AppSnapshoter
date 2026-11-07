@@ -35,6 +35,14 @@ public class MetaInfo {
     @JSONField(name = "locked")
     private boolean locked;
 
+    /** One of MetaInfoHelper.SIDE_STATE_*; null in manifests written before the state was recorded. */
+    @JSONField(name = "ssaidState")
+    private String ssaidState;
+
+    /** One of MetaInfoHelper.SIDE_STATE_*; null in manifests written before the state was recorded. */
+    @JSONField(name = "permissionsState")
+    private String permissionsState;
+
     // 无参构造函数
     public MetaInfo() {
     }
@@ -123,6 +131,22 @@ public class MetaInfo {
         this.locked = locked;
     }
 
+    public String getSsaidState() {
+        return ssaidState;
+    }
+
+    public void setSsaidState(String ssaidState) {
+        this.ssaidState = ssaidState;
+    }
+
+    public String getPermissionsState() {
+        return permissionsState;
+    }
+
+    public void setPermissionsState(String permissionsState) {
+        this.permissionsState = permissionsState;
+    }
+
     @Override
     public String toString() {
         return "MetaInfo{" +
@@ -134,6 +158,8 @@ public class MetaInfo {
                ", permissions=" + permissions +
                ", makeTime=" + makeTime +
                ", locked=" + locked +
+               ", ssaidState='" + ssaidState + '\'' +
+               ", permissionsState='" + permissionsState + '\'' +
                '}';
     }
 }

@@ -169,6 +169,27 @@ class FileSystemImpl(
         return runBlocking { rootService.setGid(path, gid) }
     }
 
+    override fun chownRecursive(path: String, uid: Int, gid: Int): String = try {
+        getRootService().chownRecursive(path, uid, gid).orEmpty()
+    } catch (e: Exception) {
+        Log.e("FileSystemProvider", "chownRecursive failed: $path", e)
+        "chownRecursive $path: ${e.message ?: e.javaClass.simpleName}"
+    }
+
+    override fun getFileSecurityContext(path: String): String = try {
+        getRootService().getFileSecurityContext(path).orEmpty()
+    } catch (e: Exception) {
+        Log.e("FileSystemProvider", "getFileSecurityContext failed: $path", e)
+        ""
+    }
+
+    override fun setFileSecurityContext(path: String, context: String, recursive: Boolean): String = try {
+        getRootService().setFileSecurityContext(path, context, recursive).orEmpty()
+    } catch (e: Exception) {
+        Log.e("FileSystemProvider", "setFileSecurityContext failed: $path", e)
+        "setFileSecurityContext $path: ${e.message ?: e.javaClass.simpleName}"
+    }
+
     override fun openFile(path: String, mode: Int): ParcelFileDescriptor? {
         return getRootService().openFile(path, mode)
     }

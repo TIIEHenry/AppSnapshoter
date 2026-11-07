@@ -10,6 +10,7 @@ import java.util.List;
 public interface IPermissionManager {
 
     // ========== 权限查询与设置 ==========
+    /** Throws when the permissions cannot be read; an empty list means the package has none. */
     List<AppPermission> getPermissions(String packageName, int userId);
 
     boolean setAppPermission(String packageName, int userId, AppPermission permission);
@@ -34,7 +35,9 @@ public interface IPermissionManager {
     boolean resetAppOps(int userId, String packageName);
 
     // ========== SSAID 管理 ==========
+    /** Null means the package has no SSAID; a read failure throws instead. */
     String getPackageSsaidAsUser(String packageName, int uid, int userId);
 
-    void setPackageSsaidAsUser(String packageName, int userId, String ssaid);
+    /** False when the uid cannot be resolved or the write was not applied. */
+    boolean setPackageSsaidAsUser(String packageName, int userId, String ssaid);
 }

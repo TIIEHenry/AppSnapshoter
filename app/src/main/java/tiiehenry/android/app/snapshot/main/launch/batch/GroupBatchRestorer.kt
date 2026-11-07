@@ -35,7 +35,7 @@ class GroupBatchRestorer(
     fun execute(group: SnapGroup, tasks: List<GroupRestoreTask>) {
         if (tasks.isEmpty()) return
         if (!snapshotViewModel.tryBeginBatchOperation()) {
-            Toast.makeText(context, R.string.batch_operation_in_progress, Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, snapshotViewModel.batchBusyMessageRes(), Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -65,52 +65,51 @@ class GroupBatchRestorer(
             else Toast.makeText(context, R.string.timeline_batch_no_success, Toast.LENGTH_SHORT).show()
         }
 
-        coroutineScope.launch(Dispatchers.IO) {
-            try {
-                runGroupRestoreLoop(
-                    taskCount = tasks.size,
-                    isCancelled = isCancelled,
-                    isForceCancelled = isForceCancelled,
-                    currentRestore = currentRestore,
-                    resolve = { index ->
-                        GroupBatchRestorePlanner.resolveTaskAt(
-                            tasks[index],
-                            snapshotViewModel.groupList.value.orEmpty()
-                        )
-                    },
-                    onItem = { index, task ->
-                        withContext(Dispatchers.Main) {
-                            loadingDialog.setProgress(index + 1)
-                            loadingDialog.setLabel(task.app.appInfo.label)
-                            loadingDialog.setPackageName(task.app.appInfo.packageName)
-                            loadingDialog.setCurrentItem(task.archive.name)
-                        }
-                    },
-                    onStale = { index ->
-                        failed[tasks[index].app] = IllegalStateException(
-                            context.getString(R.string.timeline_entry_stale)
-                        )
-                    },
-                    restore = { task ->
-                        ArchiveRestorer.restoreArchiveSuspend(context, task.app, task.archive)
-                    },
-                    onSucceeded = { app -> succeeded.add(app) },
-                    onFailed = { app, error -> failed[app] = error }
+        launchGlobalBatch(
+            coroutineScope,
+            endBatch = snapshotViewModel::endBatchOperation,
+            onFinished = {
+                snapshotViewModel.loadGroups()
+                onRefresh(group)
+                updateDialogFinishState(
+                    loadingDialog,
+                    System.currentTimeMillis() - startTime,
+                    succeeded.size,
+                    failed.size,
+                    isCancelled.get()
                 )
-            } finally {
-                withContext(Dispatchers.Main) {
-                    snapshotViewModel.endBatchOperation()
-                    snapshotViewModel.loadGroups()
-                    onRefresh(group)
-                    updateDialogFinishState(
-                        loadingDialog,
-                        System.currentTimeMillis() - startTime,
-                        succeeded.size,
-                        failed.size,
-                        isCancelled.get()
+            },
+        ) {
+            runGroupRestoreLoop(
+                taskCount = tasks.size,
+                isCancelled = isCancelled,
+                isForceCancelled = isForceCancelled,
+                currentRestore = currentRestore,
+                resolve = { index ->
+                    GroupBatchRestorePlanner.resolveTaskAt(
+                        tasks[index],
+                        snapshotViewModel.groupList.value.orEmpty()
                     )
-                }
-            }
+                },
+                onItem = { index, task ->
+                    withContext(Dispatchers.Main) {
+                        loadingDialog.setProgress(index + 1)
+                        loadingDialog.setLabel(task.app.appInfo.label)
+                        loadingDialog.setPackageName(task.app.appInfo.packageName)
+                        loadingDialog.setCurrentItem(task.archive.name)
+                    }
+                },
+                onStale = { index ->
+                    failed[tasks[index].app] = IllegalStateException(
+                        context.getString(R.string.timeline_entry_stale)
+                    )
+                },
+                restore = { task ->
+                    ArchiveRestorer.restoreArchiveSuspend(context, task.app, task.archive)
+                },
+                onSucceeded = { app -> succeeded.add(app) },
+                onFailed = { app, error -> failed[app] = error }
+            )
         }
         loadingDialog.show()
     }

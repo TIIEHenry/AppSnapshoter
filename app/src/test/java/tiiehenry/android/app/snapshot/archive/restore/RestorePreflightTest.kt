@@ -2,11 +2,13 @@ package tiiehenry.android.app.snapshot.archive.restore
 
 import org.junit.Assert.*
 import org.junit.Test
+import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPackageInfo
+import tiiehenry.android.app.snapshot.archive.bean.MetaPermission
 
-/** 验收：AS-01.1、AS-01.2。预检失败时抛出 ArchiveValidationException，计划阶段不改写目标数据。 */
+/** 验收：AS-01.1、AS-01.2、AS-03.2。预检失败时抛出 ArchiveValidationException，计划阶段不改写目标数据。 */
 class RestorePreflightTest {
     private fun data(name: String) = MetaDataItem("zstd", name, "$name.tar.zst", 20, 10, "digest", 0, 0, 3)
     private fun meta(vararg names: String) = MetaInfo().apply {
@@ -95,4 +97,81 @@ class RestorePreflightTest {
         assertThrows(ArchiveValidationException::class.java) { plan(MetaInfo(), emptyMap()) }
     }
 
+    @Test fun `digest-keyed manifest resolves its own shared APK, not the legacy size name`() {
+        val metadata = meta("apk.json").apply { packageInfo.apkDigest = "AA" }
+        val legacyOnly = mapOf("/group/pkg/apks/7/123.json" to data("123"))
+        assertThrows(ArchiveValidationException::class.java) {
+            plan(metadata, legacyOnly, selected = setOf("apk"), installApk = true)
+        }
+        val prepared = plan(metadata, mapOf("/group/pkg/apks/7/123-aa.json" to data("123-aa")),
+            selected = setOf("apk"), installApk = true)
+        assertEquals("apk", prepared.dataItems.single().name)
+    }
+
+    private val permissionsPath = "/group/pkg/snapshot/permissions.json"
+    private val camera = MetaPermission(true, 0, "CAMERA", 26)
+
+    private fun permissionPlan(
+        meta: MetaInfo,
+        read: (String) -> List<MetaPermission>?,
+        check: Boolean = true,
+    ) = RestorePreflight.prepare(meta, "/group/pkg/snapshot", "/group/pkg", null, false,
+        { _, _ -> error("unused") }, { _, _ -> true }, check, read)
+
+    @Test fun `saved permissions state with a missing permissions file fails preflight`() {
+        val metadata = meta().apply { permissionsState = MetaInfoHelper.SIDE_STATE_SAVED }
+        val e = assertThrows(ArchiveValidationException::class.java) { permissionPlan(metadata, { null }) }
+        assertEquals(permissionsPath, e.invalidPath)
+    }
+
+    @Test fun `unparsable permissions file fails preflight instead of becoming an empty list`() {
+        val corrupt: (String) -> List<MetaPermission>? = { error("bad json") }
+        val saved = meta().apply { permissionsState = MetaInfoHelper.SIDE_STATE_SAVED }
+        assertThrows(ArchiveValidationException::class.java) { permissionPlan(saved, corrupt) }
+    }
+
+    @Test fun `legacy manifest with a corrupt permissions file restores with a warning`() {
+        val prepared = permissionPlan(meta(), { error("bad json") })
+        assertNull(prepared.permissions)
+        assertEquals(listOf(RestoreWarning.PERMISSIONS_UNREADABLE), prepared.warnings)
+    }
+
+    @Test fun `saved permissions are handed to the restore plan`() {
+        val metadata = meta().apply { permissionsState = MetaInfoHelper.SIDE_STATE_SAVED }
+        val prepared = permissionPlan(metadata, { path -> listOf(camera).takeIf { path == permissionsPath } })
+        assertEquals(listOf("CAMERA"), prepared.permissions!!.map { it.name })
+        assertTrue(prepared.warnings.isEmpty())
+    }
+
+    @Test fun `legacy manifest without permissions file restores with a warning`() {
+        val prepared = permissionPlan(meta(), { null })
+        assertNull(prepared.permissions)
+        assertEquals(listOf(RestoreWarning.PERMISSIONS_MISSING), prepared.warnings)
+    }
+
+    @Test fun `legacy manifest with permissions file restores them`() {
+        val prepared = permissionPlan(meta(), { listOf(camera) })
+        assertEquals(1, prepared.permissions!!.size)
+        assertTrue(prepared.warnings.isEmpty())
+    }
+
+    @Test fun `permissions or SSAID unread at backup produce warnings without reading the file`() {
+        val metadata = meta().apply {
+            permissionsState = MetaInfoHelper.SIDE_STATE_READ_FAILED
+            ssaidState = MetaInfoHelper.SIDE_STATE_READ_FAILED
+        }
+        val prepared = permissionPlan(metadata, { error("must not read") })
+        assertNull(prepared.permissions)
+        assertEquals(
+            listOf(RestoreWarning.PERMISSIONS_NOT_BACKED_UP, RestoreWarning.SSAID_NOT_BACKED_UP),
+            prepared.warnings,
+        )
+    }
+
+    @Test fun `restore without permission step does not require the permissions file`() {
+        val metadata = meta().apply { permissionsState = MetaInfoHelper.SIDE_STATE_SAVED }
+        val prepared = permissionPlan(metadata, { error("must not read") }, check = false)
+        assertNull(prepared.permissions)
+        assertTrue(prepared.warnings.isEmpty())
+    }
 }

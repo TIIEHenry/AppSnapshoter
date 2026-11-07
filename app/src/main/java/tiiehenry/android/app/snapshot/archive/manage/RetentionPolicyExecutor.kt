@@ -72,7 +72,7 @@ object RetentionPolicyExecutor {
             for (archive in toDelete) {
                 try {
                     // applyPolicy runs inside SnapshotCreator's package op.
-                    if (ArchiveManager.deleteArchive(item, archive, packageOpHeld = true)) {
+                    if (ArchiveManager.deleteArchive(item, archive, packageOpHeld = true).succeeded) {
                         deletedCount++
                         Log.d(TAG, "已删除存档: ${archive.name}")
                     } else {
