@@ -10,7 +10,6 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import com.bumptech.glide.Glide
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
@@ -22,6 +21,7 @@ import tiiehenry.android.app.snapshot.databinding.FragmentIgnoreAppsBinding
 import tiiehenry.android.app.snapshot.databinding.ItemIgnoreAppBinding
 import tiiehenry.android.app.snapshot.main.apps.AppsCatalogUi
 import tiiehenry.android.app.snapshot.main.selectapp.SelectAppFragment
+import tiiehenry.android.app.snapshot.ui.loadAppIcon
 import tiiehenry.android.app.snapshot.ui.widget.CollapsibleSearchController
 
 /**
@@ -208,11 +208,7 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
                 binding.appName.text = appInfo.label
                 binding.appPackage.text = appInfo.packageName
 
-                // 使用 Glide 加载图标
-                Glide.with(binding.root.context)
-                    .load(appInfo)
-                    .error(android.R.drawable.sym_def_app_icon)
-                    .into(binding.appIcon)
+                binding.appIcon.loadAppIcon(appInfo)
 
                 binding.root.setOnClickListener {
                     onItemClick(appInfo)

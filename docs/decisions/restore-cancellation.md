@@ -78,6 +78,8 @@ agent:cancel-fixer，2026-11-07。按上面的清单落地，和清单不同的�
 - 时间线批量删除和导出也改用 `TaskSession`，它们的「强制取消」按钮调用普通 `cancel()`，去掉了只写不读的 `isForceCancelled`。
 - 分组批量存档（`GroupBatchArchiver` / `SnapshotCreator`）的强制取消不在本篇范围。2026-11-07 第 5 批已让它经同一个 `TaskSession` 中断当前压缩任务，语义见 AS-25.1 与 [r03-2](../../dev/reviews/2026-11-06-architecture/r03-compression-pipeline.md) 落地记录。
 
+2026-11-07 agent:ssaid-fixer 补：真机上预检阶段的取消要等正在算的整文件 md5 做完（1.2 GB 约 3.8 秒）才停。预检现在把会话与协程状态传给 `RestorePreflight.prepare`，每个载荷校验之前查一次，md5 改用 `FileMd5` 在调用进程里分块读、每 1 MiB 查一次；停下按第 1 条的「已取消，未改动」结束（AS-07.5）。
+
 验收测试：`RestoreCancellationTest`（起点前普通取消与协程取消都不改写任何项；起点后协程取消不中断、全部项完成并写记录；第二项之前强制取消得到已替换 `[data]`、未替换 `[user, user_de]`、不写记录；阻塞中的解压任务被强制取消后该项目标不变；普通取消不中断当前应用）、`TaskSessionTest`、`GroupRestoreLoopTest`（部分恢复进入失败名单并停止，起点前取消不进任何名单，普通取消与作用域取消都做完当前应用、不开始下一个）。真机验收未做。
 
 ## 现行入口

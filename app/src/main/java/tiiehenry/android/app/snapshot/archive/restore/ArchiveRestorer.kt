@@ -9,6 +9,8 @@ import androidx.annotation.StringRes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
@@ -265,6 +267,7 @@ object ArchiveRestorer {
         val appInfo = archiveItem.appInfo
         val packageName = appInfo.packageName
         val userId = appInfo.userId
+        ExtractScratchSweeper.sweepPackage(fs, userId, packageName)
 
         val callback = itemCallback(loadingDialog, context)
         val installed = appManager.isInstalled(packageName, userId)
@@ -273,7 +276,7 @@ object ArchiveRestorer {
             null, installed, installed && installedApkMatchesArchive(fs, appManager, archiveItem, packageName, userId),
         )
         val plan = prepareRestore(
-            context, fs, archivedApp, archiveItem, null, selection.needInstallApk, selection.restorePermissions,
+            context, fs, archivedApp, archiveItem, null, selection.needInstallApk, selection.restorePermissions, session,
         )
         val sideWarnings = rewriteFromStart(
             session,
@@ -348,6 +351,7 @@ object ArchiveRestorer {
         val appInfo = archiveItem.appInfo
         val packageName = appInfo.packageName
         val userId = appInfo.userId
+        ExtractScratchSweeper.sweepPackage(fs, userId, packageName)
 
         val callback = itemCallback(loadingDialog, context)
 
@@ -417,7 +421,8 @@ object ArchiveRestorer {
         }
     }
 
-    private fun prepareRestore(
+    /** Any cancel of [session] or of the coroutine stops the md5 checks (AS-07.5). */
+    private suspend fun prepareRestore(
         context: Context,
         fs: IFileSystem,
         archivedApp: ArchivedApp,
@@ -425,21 +430,30 @@ object ArchiveRestorer {
         selectedTypes: Set<String>?,
         needInstallApk: Boolean,
         checkPermissions: Boolean,
-    ): PreparedRestore = try {
-        RestorePreflight.prepare(
-            archiveItem.metaInfo, archiveItem.path, archivedApp.packageDir,
-            selectedTypes, needInstallApk,
-            readItem = { name, dir -> MetaInfoHelper.readDataItem(fs, name, dir) },
-            verifyFile = RestorePreflight.verifyOnDisk(fs),
-            checkPermissions = checkPermissions,
-            readPermissions = { path -> MetaInfoHelper.readPermissions(fs, path) },
-            targetUserId = archiveItem.appInfo.userId,
-            allowLegacyApk = true,
-        )
-    } catch (e: ArchiveValidationException) {
-        val message = e.extraItemName?.let { context.getString(R.string.extra_item_path_not_allowed, it, e.invalidPath) }
-            ?: context.getString(R.string.archive_validation_failed, e.invalidPath)
-        throw IllegalStateException(message, e)
+        session: TaskSession? = null,
+    ): PreparedRestore {
+        val job = currentCoroutineContext()[Job]
+        val isCancelled = { session?.isCancelled == true || job?.isActive == false }
+        return try {
+            RestorePreflight.prepare(
+                archiveItem.metaInfo, archiveItem.path, archivedApp.packageDir,
+                selectedTypes, needInstallApk,
+                readItem = { name, dir -> MetaInfoHelper.readDataItem(fs, name, dir) },
+                verifyFile = RestorePreflight.verifyOnDisk(fs, isCancelled),
+                checkPermissions = checkPermissions,
+                readPermissions = { path -> MetaInfoHelper.readPermissions(fs, path) },
+                targetUserId = archiveItem.appInfo.userId,
+                allowLegacyApk = true,
+                isCancelled = isCancelled,
+            )
+        } catch (e: ArchiveValidationException) {
+            val message = e.extraItemName?.let { context.getString(R.string.extra_item_path_not_allowed, it, e.invalidPath) }
+                ?: context.getString(R.string.archive_validation_failed, e.invalidPath)
+            throw IllegalStateException(message, e)
+        } catch (e: PreflightCancelledException) {
+            throw RestoreCancelledException(context.getString(R.string.archive_restore_cancelled_untouched))
+                .apply { initCause(e) }
+        }
     }
 
     private fun stopBeforeRestore(

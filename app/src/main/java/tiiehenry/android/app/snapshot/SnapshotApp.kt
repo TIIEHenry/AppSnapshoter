@@ -8,6 +8,8 @@ import android.os.Looper
 import android.util.Log
 import com.tencent.mmkv.MMKV
 import com.topjohnwu.superuser.Shell
+import tiiehenry.android.app.snapshot.config.GroupLocalStorage
+import tiiehenry.android.app.snapshot.archive.restore.ExtractScratchSweeper
 import tiiehenry.android.app.snapshot.external.ExternalRuntime
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
 import tiiehenry.android.app.snapshot.utils.AppShell
@@ -50,6 +52,7 @@ class SnapshotApp : Application() {
         // 初始化MMKV
         MMKV.initialize(this)
         mmkv = MMKV.defaultMMKV()
+        GroupLocalStorage.purgeDiscarded()
 
         AppShell.initMainShell(this)
 
@@ -69,19 +72,26 @@ class SnapshotApp : Application() {
             },
             bindRootService = { mainHandler.post { _providers.bindRootService() } },
             waitForConnection = { _providers.waitForConnection() },
-            afterConnection = { recoverSuspensionsUnlessBusy(orphanedSuspensions) },
+            afterConnection = { recoverUnlessBusy(orphanedSuspensions) },
         )
         rootSession.checkInBackground()
         ExternalRuntime.refresh(this)
     }
 
-    /** 占住全局批处理锁再解冻，避免和刚开始的快照或恢复交错；被占用时返回 false，等下一次 root 检查重试。 */
-    private fun recoverSuspensionsUnlessBusy(entries: List<Pair<String, Int>>): Boolean {
-        if (entries.isEmpty()) return true
+    /**
+     * 占住全局批处理锁再解冻遗留挂起、清掉中断的恢复留下的解压暂存目录，避免和刚开始的快照或恢复交错；
+     * 被占用时返回 false，等下一次 root 检查重试。暂存目录删不掉不算失败，下一次恢复同一应用前还会再清。
+     */
+    private fun recoverUnlessBusy(entries: List<Pair<String, Int>>): Boolean {
         val guard = AppDataRepository.getInstance().packageOpGuard
         if (!guard.tryBeginGlobalBatch()) return false
         try {
-            AppStatusHelper.recoverOrphanedSuspensions(entries)
+            if (entries.isNotEmpty()) AppStatusHelper.recoverOrphanedSuspensions(entries)
+            try {
+                ExtractScratchSweeper.sweepAll(fileSystem)
+            } catch (e: Exception) {
+                Log.w("SnapShotApp", "extraction scratch sweep failed", e)
+            }
         } finally {
             guard.endGlobalBatch()
         }

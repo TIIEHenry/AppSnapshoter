@@ -37,4 +37,14 @@ class ArchiveMutationUiTest {
         )
         assertEquals(true, ArchiveMutation.Done(true).succeeded)
     }
+
+    /** 验收：AS-41.2。 */
+    @Test
+    fun `a snapshot locked on disk is kept and the row is not refreshed`() {
+        assertEquals(
+            ArchiveMutationUi(refreshGrid = false, messageRes = R.string.archive_delete_locked),
+            archiveMutationUi(ArchiveMutation.Locked, success, busy),
+        )
+        assertEquals(false, ArchiveMutation.Locked.succeeded)
+    }
 }

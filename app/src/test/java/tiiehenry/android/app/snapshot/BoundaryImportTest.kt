@@ -113,12 +113,15 @@ class BoundaryImportTest {
         const val PROVIDER_NS = "tiiehenry.android.snapshot.provider"
 
         /**
-         * `ProvidersImpl` is the only entry to root. `ExtraItemTargets` is a pure path check that
-         * the root extraction entry also applies, so both processes share one table.
+         * `ProvidersImpl` is the only entry to root. The filesystem types are pure helpers both
+         * processes share: path checks, cancellable md5, and extraction scratch names.
          */
         val PROVIDER_SURFACE = setOf(
             "$PROVIDER_NS.appmanager.ProvidersImpl",
             "$PROVIDER_NS.filesystem.ExtraItemTargets",
+            "$PROVIDER_NS.filesystem.FileMd5",
+            "$PROVIDER_NS.filesystem.Md5CancelledException",
+            "$PROVIDER_NS.filesystem.ExtractScratchNames",
         )
 
         const val LIBSU = "com.topjohnwu.superuser"

@@ -456,6 +456,15 @@ internal class FileSystemHandler(private val context: Context) {
         LogHelper.e("FileSystemHandler", "moveExtracted", "Refused or failed to move $source to $target: ${e.message}")
         false
     }
+
+    /** Deletes one leftover extraction directory without following symlinks; refuses other names and paths outside the domain. */
+    fun deleteExtractScratch(path: String): Boolean = try {
+        extractTargets.requireLeftoverScratch(path)
+        linkSafe.deleteRecursively(path)
+    } catch (e: Exception) {
+        LogHelper.e("FileSystemHandler", "deleteExtractScratch", "Refused or failed to delete $path: ${e.message}")
+        false
+    }
 }
 
 internal fun extractTarArgv(targetDir: String): Array<String> =

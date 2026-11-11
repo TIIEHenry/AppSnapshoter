@@ -3,6 +3,7 @@ package tiiehenry.android.app.snapshot.archive.make
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
+import tiiehenry.android.app.snapshot.archive.restore.PreflightCancelledException
 import tiiehenry.android.app.snapshot.archive.restore.RestorePreflight
 import tiiehenry.android.app.snapshot.config.CompressItems
 import tiiehenry.android.snapshot.file.IFileSystem
@@ -41,9 +42,10 @@ internal class SnapshotPublishTarget(
  * uninstall task. A snapshot that is not published leaves neither its pending directory nor a
  * shared APK it moved into `apks/` that nothing on disk references.
  *
- * @param isCancelled checked before each payload task and before every commit step until
- *   publication; never afterwards. True at any of these points, or a payload task that returns
- *   `ERR_CANCELLED` while it is true, ends the commit as [SnapshotCommitOutcome.Cancelled].
+ * @param isCancelled checked before each payload task, before every commit step until
+ *   publication, and between and inside the payload md5 checks of the validation; never after
+ *   publication. True at any of these points, or a payload task that returns `ERR_CANCELLED`
+ *   while it is true, ends the commit as [SnapshotCommitOutcome.Cancelled].
  * @param failed set by compress callbacks that report a failure the caller shows itself.
  * @param startTask runs one payload task, blocks until it ends and returns its code.
  * @param beforeTask progress hook, called with a 1-based index.
@@ -55,7 +57,7 @@ internal class SnapshotCommitter(
     private val failed: () -> Boolean = { false },
     private val startTask: (ITaskHandler) -> Int = { it.start() },
     private val beforeTask: suspend (index: Int, total: Int, name: String) -> Unit = { _, _, _ -> },
-    private val verifyFile: (MetaDataItem, String) -> Boolean = RestorePreflight.verifyOnDisk(fs),
+    private val verifyFile: (MetaDataItem, String) -> Boolean = RestorePreflight.verifyOnDisk(fs, isCancelled),
 ) {
     /**
      * @param afterMetadata writes destination files into the pending directory after the
@@ -105,7 +107,12 @@ internal class SnapshotCommitter(
                     },
                     validate = {
                         checkCancelled()
-                        warnings = stage(SnapshotCommitStage.VALIDATE) { validate(tasks) }
+                        warnings = try {
+                            stage(SnapshotCommitStage.VALIDATE) { validate(tasks) }
+                        } catch (e: SnapshotCommitException) {
+                            if (e.cause is PreflightCancelledException) throw CancelledBeforePublish()
+                            throw e
+                        }
                     },
                     publish = {
                         checkCancelled()
@@ -159,6 +166,7 @@ internal class SnapshotCommitter(
             verifyFile = verifyFile,
             checkPermissions = true,
             readPermissions = { path -> MetaInfoHelper.readPermissions(fs, path) },
+            isCancelled = isCancelled,
         )
         return snapshotWarnings(meta)
     }

@@ -42,6 +42,7 @@ import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.databinding.ActivityMainBinding
 import tiiehenry.android.app.snapshot.databinding.DialogProviderCheckBinding
+import tiiehenry.android.app.snapshot.main.launch.batch.BatchProgressHost
 import tiiehenry.android.app.snapshot.main.launch.groupset.GroupSetJumpTouchSession
 import tiiehenry.android.app.snapshot.main.settings.SettingsActivity
 import tiiehenry.android.app.snapshot.main.timeline.TimelineFragment
@@ -84,6 +85,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        BatchProgressHost(this).attach()
 
         setupSystemBars()
         setupWindowInsets()

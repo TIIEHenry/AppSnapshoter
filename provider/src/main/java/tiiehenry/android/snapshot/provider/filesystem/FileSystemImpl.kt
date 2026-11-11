@@ -374,6 +374,13 @@ internal class FileSystemImpl(
         false
     }
 
+    override fun deleteExtractScratch(path: String): Boolean = try {
+        getRootService().deleteExtractScratch(path)
+    } catch (e: Exception) {
+        Log.e("FileSystemProvider", "Failed to delete extraction scratch '$path'", e)
+        false
+    }
+
     override fun move(sourcePath: String, targetPath: String): Boolean {
         return try {
             val sourceFile = fileSystemManager.getFile(sourcePath)

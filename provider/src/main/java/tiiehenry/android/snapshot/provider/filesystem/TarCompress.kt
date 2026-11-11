@@ -95,7 +95,7 @@ internal suspend fun compressThroughTar(
         when (finishCompress(cancellation.cancelled.get(), fileSystem.exists(targetFile))) {
             CompressResult.DONE -> {
                 val compressedSize = fileSystem.length(targetFile)
-                val md5 = fileSystem.md5(targetFile)
+                val md5 = FileMd5.of(fileSystem, targetFile, cancellation.cancelled::get)
                     ?: throw CompressFailure(CompressErrorCode.ERR_IO, "MD5 calculation failed")
                 events.done(originalSize, compressedSize, md5)
             }

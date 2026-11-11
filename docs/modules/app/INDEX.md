@@ -40,8 +40,8 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | `archive` | `ArchiveItem`, `MetaInfoHelper`, `SnapshotManifests`, `PackageDirLayout`, `SharedApks` | 存档数据类、元数据读写；`SnapshotManifests` 是已提交清单的唯一改写入口（原子替换、`formatVersion`）；`PackageDirLayout` 定义包目录里的保留名、待提交目录名和 APK 路径 |
 | `archive.bean` | `MetaDataItem`, `MetaInfo` | 存档元数据结构 |
 | `archive.make` | `ArchiveMaker`, `SnapshotTasks`, `SnapshotCommitter`, `TaskSession` | 快照创建核心逻辑、异步任务；`SnapshotCommitter` 是普通存档与实例备份共用的提交协议；`TaskSession` 是批处理、存档与恢复的用户取消信号（普通/强制），`startAttached` 返回任务错误码；`LocalTaskRun` 是清单与卸载两步的 `ITaskHandler` 实现 |
-| `archive.manage` | `ArchiveManager`, `RetentionPolicyExecutor`, `PackageDirSweeper` | 存档管理、保留策略；`PackageDirSweeper` 在包级锁内清扫包目录里的半成品 |
-| `archive.restore` | `ArchiveRestorer`, `ApkInstaller`, `DataRestorer`, `PermissionRestorer`, `RestoreCancellation.kt` | 恢复流程（APK 安装 → 数据恢复 → 权限修复）；改写起点与不可取消区段、部分恢复见 AS-07 |
+| `archive.manage` | `ArchiveManager`, `RetentionPolicyExecutor`, `PackageDirSweeper` | 存档管理、保留策略；创建快照和执行保留策略前，`PackageDirOwnership` 要求包目录是分组根的直接子目录，对不上就拒绝（AS-42）；`PackageDirSweeper` 在包级锁内清扫包目录里的半成品 |
+| `archive.restore` | `ArchiveRestorer`, `ApkInstaller`, `DataRestorer`, `PermissionRestorer`, `RestoreCancellation.kt`, `ExtractScratchSweeper` | 恢复流程（APK 安装 → 数据恢复 → 权限修复）；改写起点与不可取消区段、部分恢复见 AS-07；`ExtractScratchSweeper` 在恢复前清本应用、Root 连上后清全部应用中断恢复留下的 `.{包名}.extract-{uuid}`（AS-38） |
 
 ### `config` — 配置管理
 | 类 | 职责 |
@@ -50,6 +50,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | `AppConfig` | 每应用配置（ShotConfig、ExcludeConfig、ActionConfig、ExtraItemsConfig） |
 | `AppConfigManager` | 单例管理器，缓存 AppConfig 实例 |
 | `GroupConfig` | 每分组 MMKV 实例配置 |
+| `GroupLocalStorage` | 分组移出登记表时清空该分组 MMKV，下次进程启动再删文件（AS-18.5） |
 | `CompressItems` | 压缩项常量（DATA、USER、OBB、MEDIA 等） |
 
 ### `group` — 分组模型
@@ -62,7 +63,8 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | 包 | 关键类 | 职责 |
 |---|--------|------|
 | `main` | `MainActivity` | 主 Activity：竖屏锁定、紧凑顶栏、悬浮毛玻璃底栏、权限检查、`floatingNavContentPaddingBottom()` |
-| `main.launch` | `LauncherFragment`, `LauncherViewModel`, `GroupsAdapter`, `GroupItemAdapter`, `GroupActionsController`, `GroupBatchArchiver` | 存档 Tab：分组列表、快照/恢复操作；格子的安装状态分已安装、未安装、未知（`AppStatusHelper.installState`），单击时在 IO 线程重查，确认未安装才恢复，状态未知时等 Root 服务连上再刷新格子（AS-34） |
+| `main.launch` | `LauncherFragment`, `LauncherViewModel`, `GroupsAdapter`, `GroupItemAdapter`, `GroupActionsController`, `GroupBatchArchiver` | 存档 Tab：分组列表、快照/恢复操作；格子的安装状态分已安装、未安装、未知（`AppStatusHelper.installState`），单击时在 IO 线程重查，确认未安装才恢复，状态未知时等 Root 服务连上再刷新格子（AS-34）；图标经 `loadAppIcon`，宿主 Activity 已销毁时不调用 Glide，格子回收池挂在 `GroupsAdapter` 实例上（AS-40） |
+| `main.launch.batch` | `GroupBatchRestorer`, `GlobalBatchRunner`, `BatchProgress`, `BatchProgressHost` | 分组批量恢复；`BatchProgressCenter` 持有批处理的进程级作用域和进度状态（`BatchProgressStore`），`MainActivity` 的 `BatchProgressHost` 在前台时订阅并显示进度框，关闭结果框才消费结果（AS-39） |
 | `main.launch.addgroup` | `AddGroupBottomSheet` | 创建分组 BottomSheet |
 | `main.launch.app` | `AppConfigFragment` | 应用配置 BottomSheet |
 | `main.launch.config` | `ActionConfigManager`, `ExcludePatternsManager`, `ExtraItemsManager`, `ShotOptionsManager`, `VersionRetentionManager` | 配置管理器集合 |
@@ -96,7 +98,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | `TimelineModels` | 数据模型（TimelineEntry、TimeRange、TimePreset） |
 | `TimelineGrouping` | 时间段分组逻辑 |
 | `TimelineDateFormats` | 按界面语言取日期格式 |
-| `TimelineBatchOperator` | 批量恢复/删除/导出 |
+| `TimelineBatchOperator` | 批量恢复/删除/导出；删除以磁盘 `locked` 为准（AS-41）；导出带上快照引用的共享 APK（AS-12.3） |
 | `TimelineHeatmapView` | 热力图自定义 View |
 | `TimelineStickyHeaderDecoration` | RecyclerView 粘性头部 |
 | `TimelineListItem`, `TimelineTextHighlight` | 列表项模型、搜索高亮 |

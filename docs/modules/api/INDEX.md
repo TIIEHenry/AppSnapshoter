@@ -56,6 +56,7 @@ summary: "进程内接口、压缩器 AIDL 类型和数据类，不含实现"
 - `getPermissions`、`getPackageSsaidAsUser` 读不到时抛异常，不返回空列表或 null 冒充「没有」；返回空才表示确实没有。
 - `IFileSystem.extractTarFromFd(ParcelFileDescriptor, String)` 从已经打开的描述符解压 tar。调用方保留自己的那份描述符。返回 `fs.TarExtractResult`（Parcelable，`CompressErrorCode` 加原因；声明在 `src/main/aidl/.../fs/TarExtractResult.aidl`，Root AIDL 也直接返回它）：tar 失败是 `ERR_TAR_FAILED` 并带 stderr 摘要，目标不在允许域是 `ERR_ARGV_REJECTED`。
 - `IFileSystem.moveExtracted(source, target)` 只用于发布解压结果：Root 侧要求两条路径都在解压允许域内才改名。其他改名用 `move`。
+- `IFileSystem.deleteExtractScratch(path)` 只删中断的恢复留下的 `.{包名}.extract-{uuid}`：Root 侧再按名字和同一个允许域判断，不跟随符号链接（AS-38.3）。
 - 任务契约写在 `ITaskHandler.aidl` 的注释里：`int start()` 同步阻塞到终态并返回 `CompressErrorCode`，至多执行一次；返回时恰好已有一次终态回调（`onDone`，或带同一错误码的 `onError`），之后不再有 `onProgress`；`cancel()` 线程安全，正在运行的 `start()` 返回 `ERR_CANCELLED`。没有 `state()`，调用方只看返回值。
 - `IFileSystem.stopTar(stdOut)` 结束以该 stdout 启动的 Root 侧 tar（tar 阻塞在读源、不再写输出时也能结束）；在 tar 启动之前调用则拒绝那次启动。
 - `IFileSystem.listDir` 在路径不存在、不是目录或远端失败时也返回空表；要据列表删除或注销东西的调用方用 `listDirOrNull`，它只在可读的空目录返回空表，读不到返回 null。

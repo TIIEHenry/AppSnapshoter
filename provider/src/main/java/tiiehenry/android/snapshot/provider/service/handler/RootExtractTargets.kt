@@ -1,6 +1,7 @@
 package tiiehenry.android.snapshot.provider.service.handler
 
 import tiiehenry.android.snapshot.provider.filesystem.ExtraItemTargets
+import tiiehenry.android.snapshot.provider.filesystem.ExtractScratchNames
 import java.io.File
 
 /**
@@ -20,6 +21,13 @@ internal class RootExtractTargets(
      * symlink at the last component, so only the parent's symlinks are resolved.
      */
     fun requireEntry(path: String) = check(path, "move path") { resolveParent(it, resolve) }
+
+    /** For deleting a leftover extraction directory: [requireEntry] plus an exact scratch name. */
+    fun requireLeftoverScratch(path: String) {
+        val name = path.trimEnd('/').substringAfterLast('/')
+        requireNotNull(ExtractScratchNames.leftoverOwner(name)) { "scratch path $path: not a leftover extraction name" }
+        requireEntry(path)
+    }
 
     /** @throws IllegalArgumentException naming the path and why it is refused. */
     private fun check(path: String, what: String, resolver: (String) -> String) {

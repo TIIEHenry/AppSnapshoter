@@ -8,11 +8,12 @@ import android.view.ViewOutlineProvider
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import com.bumptech.glide.Glide
 import com.google.android.material.color.MaterialColors
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.databinding.ItemTimelineDateHeaderBinding
 import tiiehenry.android.app.snapshot.databinding.ItemTimelineEntryBinding
+import tiiehenry.android.app.snapshot.ui.clearAppIcon
+import tiiehenry.android.app.snapshot.ui.loadAppIcon
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -217,12 +218,9 @@ class TimelineAdapter(
 
             val iconFile = entry.iconFile
             if (File(iconFile).exists()) {
-                Glide.with(binding.appIcon)
-                    .load(iconFile)
-                    .into(binding.appIcon)
+                binding.appIcon.loadAppIcon(iconFile)
             } else {
-                Glide.with(binding.appIcon).clear(binding.appIcon)
-                binding.appIcon.setImageResource(android.R.drawable.sym_def_app_icon)
+                binding.appIcon.clearAppIcon()
             }
         }
 

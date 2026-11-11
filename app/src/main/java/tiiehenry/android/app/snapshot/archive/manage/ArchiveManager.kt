@@ -33,18 +33,24 @@ object ArchiveManager {
      * 删除单个存档
      * @param item 应用快照项
      * @param archiveItem 要删除的存档项
-     * @return 包目录被占用时 [ArchiveMutation.Busy]，否则是否删除成功
+     * @return 包目录被占用时 [ArchiveMutation.Busy]；磁盘上的清单已锁定时 [ArchiveMutation.Locked]；
+     *   否则是否删除成功。锁定状态在包级锁内从磁盘重读，不看 [archiveItem] 里可能过期的副本。
      */
     suspend fun deleteArchive(
         item: ArchivedApp,
         archiveItem: ArchiveItem,
         packageOpHeld: Boolean = false,
         reclaim: SharedApkReclaim? = null,
-    ): ArchiveMutation = mutate(item.packageDir, packageOpHeld) {
-        deleteArchiveThenCleanup(
-            delete = { SnapshotApp.getInstance().fileSystem.delete(archiveItem.path) },
-            cleanup = { if (reclaim != null) reclaim.add(archiveItem) else cleanupArchivedApks(item, archiveItem) }
-        )
+    ): ArchiveMutation = AppDataRepository.getInstance().packageOpGuard.withPackageOp(
+        item.packageDir,
+        busy = ArchiveMutation.Busy,
+        alreadyHeld = packageOpHeld,
+    ) {
+        withContext(Dispatchers.IO) {
+            deleteUnlockedSnapshot(SnapshotApp.getInstance().fileSystem, archiveItem.path) {
+                if (reclaim != null) reclaim.add(archiveItem) else cleanupArchivedApks(item, archiveItem)
+            }
+        }
     }
 
     /**
@@ -139,6 +145,13 @@ object ArchiveManager {
         AppDataRepository.getInstance().packageOpGuard.withPackageOp(packageDir, busy = null) {
             withContext(Dispatchers.IO) {
                 SnapshotManifests.setLocked(SnapshotApp.getInstance().fileSystem, archiveItem.path, locked)
+            }
+        }.also { result ->
+            if (result is ManifestUpdate.Updated) {
+                val locked = result.meta.isLocked
+                archiveItem.metaInfo.setLocked(locked)
+                val apps = AppDataRepository.getInstance().groupList.value.orEmpty().flatMap { it.apps }
+                markArchiveLocked(apps, archiveItem.path, locked)
             }
         }
 
@@ -261,6 +274,8 @@ class SharedApkReclaim(val packageDir: String) {
 /** 删除类操作的结果：包目录被占用时没有执行（[Busy]），与真正删不掉（`Done(false)`）分开。 */
 sealed interface ArchiveMutation {
     data object Busy : ArchiveMutation
+    /** 磁盘上的清单写着已锁定，没有删除。 */
+    data object Locked : ArchiveMutation
     data class Done(val success: Boolean) : ArchiveMutation
 }
 
@@ -273,6 +288,35 @@ internal fun deleteArchiveThenCleanup(delete: () -> Boolean, cleanup: () -> Unit
     val deleted = try { delete() } catch (_: Exception) { false }
     if (deleted) cleanup()
     return deleted
+}
+
+/**
+ * Deletes one committed snapshot only when its manifest on disk says unlocked. An unreadable
+ * manifest is not proof of unlocked, so the snapshot is kept and the delete reported as failed.
+ * The caller holds the package op.
+ */
+internal fun deleteUnlockedSnapshot(fs: IFileSystem, archiveDir: String, cleanup: () -> Unit): ArchiveMutation =
+    when (SnapshotManifests.lockedOnDisk(fs, archiveDir)) {
+        true -> ArchiveMutation.Locked
+        null -> ArchiveMutation.Done(false)
+        false -> ArchiveMutation.Done(deleteArchiveThenCleanup({ fs.delete(archiveDir) }, cleanup))
+    }
+
+/**
+ * After a lock toggle reached disk, every in-memory copy of that snapshot (reloads create new
+ * [ArchiveItem]s, and the grid, the popup and the timeline may hold different ones) takes the new value.
+ * @return how many copies were updated
+ */
+internal fun markArchiveLocked(apps: List<ArchivedApp>, archivePath: String, locked: Boolean): Int {
+    var updated = 0
+    for (app in apps) {
+        for (archive in app.archives.values) {
+            if (archive.path != archivePath) continue
+            archive.metaInfo.setLocked(locked)
+            updated++
+        }
+    }
+    return updated
 }
 
 /**

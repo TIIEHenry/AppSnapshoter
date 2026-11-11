@@ -16,6 +16,7 @@ import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPackageInfo
 import tiiehenry.android.app.snapshot.archive.restore.RestorePreflight
 import tiiehenry.android.snapshot.fs.CompressErrorCode
+import tiiehenry.android.snapshot.provider.filesystem.Md5CancelledException
 import tiiehenry.android.snapshot.task.ITaskHandler
 
 /** 验收：AS-28.1、AS-14.1、AS-02.3；r05-5 提交器两条调用路径共用的协议。 */
@@ -197,6 +198,21 @@ class SnapshotCommitterTest {
         assertEquals(SnapshotCommitOutcome.Cancelled, outcome)
         assertFalse(fs.exists(finalDir))
         assertFalse(fs.exists(pending))
+    }
+
+    /** 验收：AS-25.6。 */
+    @Test fun `a cancel during the payload md5 ends as not created`() = runBlocking {
+        stageApk()
+        var cancelled = false
+        val outcome = committer(
+            cancelled = { cancelled },
+            verify = { _, _ -> cancelled = true; throw Md5CancelledException() },
+        ).commit(tasks(meta = metaTask(publishApk = true), stagedApk = staged), runUninstall = true)
+        assertEquals(SnapshotCommitOutcome.Cancelled, outcome)
+        assertFalse(fs.exists(finalDir))
+        assertFalse(fs.exists(pending))
+        assertFalse(fs.exists("${staged.apkDir}/${staged.payloadName}"))
+        assertFalse("uninstall" in events)
     }
 
     @Test fun `shared APK moved in by the metadata step is reclaimed when the snapshot is not published`() {

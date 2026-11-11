@@ -179,3 +179,78 @@
 9. **删除分组（仅删配置）后，分组 MMKV 文件残留。** `files/mmkv/specialCharacter/<md5("group:<id>")>` 和 `.crc` 还在，里面有 rootPath 和恢复记录。
 
 清理：dvgroup 在应用里用「仅删除组」删除（弹窗写的是 `dvgroup[aa7746d]`）；测试应用已卸载；`/sdcard/AppSnapshotVerify`、`Android/snapshot/app_configs/tiiehenry.snapshot.verify.dummy@0`、解压暂存目录、`/data/local/tmp/dv-*` 都已删除；应用停止时按备份还原了 `external_instance_access` 两个 MMKV 文件，并删除了 dvgroup 的 MMKV 文件；`settings_ssaid.xml` 已还原；深色模式回到原来的 `no`。核对：`AsyncStudio` 下全部文件的路径、大小和 mtime 与测试前一致；`snaptest` 的 JSON 和 MMKV 哈希不变；`app_configs` 只有目录 mtime 变化；Alook 快照 `20261107_123403_428` 保留未动。调试版 AppSnapShotor 保留安装，重启后正常连上 Root。
+
+**落地：缺陷 1，Root 进程在启动握手中被杀后不再重连（agent:rebind-fixer，2026-11-07）**：
+
+- libsu 的行为（读 6.0.0 源码，并用 `javap -c` 核对 Gradle 缓存里 `service-6.0.0.aar` 的字节码一致）：`RootServiceManager.createBindTask` 在没有存活的 Root 进程时把这次绑定排进 `pendingTasks`，若「进程在途」标记 `REMOTE_EN_ROUTE` 未置位，就置位并返回拉起任务。这个标记只在 `ServiceReceiver.onReceive` 收到 Root 进程的回连广播、`mgr.connect` 和 `linkToDeath` 都成功后才清除，同时处理排队的绑定。进程在广播前死掉（或广播到达时 `connect` 失败），标记永远留着：之后每次 `bind` 只排队、返回 `null`，不再拉起进程，排队的请求也不会被 `unbind` 移除（`unbind` 只查已连接的记录）。`RootService.stop` 对没有回连的非守护进程直接返回，libsu 没有任何公开 API 清这个标记。已连上的 Root 进程之后死掉不受影响：`onBinderDied` 置空 `mRemote`，标记早已清除，下一次 `bind` 正常拉起，这就是 AS-36 真机通过的那条路。另外，Root 侧进程启动后 10 秒没有客户端回连会自行退出。
+- 新代码仍受影响：`dde4369` 之后每次超时作废尝试、下一次调用会重新调 `RootService.bind`，但 libsu 卡在在途状态，只会继续排队，表现与原来相同。
+- 「后来连 `doBind` 都不再调用」（推测，旧的 `IServiceClient` 和 `RootServiceAwait` 已删，无法在新代码上复现）：旧代码每次 `await` 都会重新走 `fetchRemote` 到 `doBind`，所以日志里不再出现 `doBind` 说明没有新的调用方了。这期间自动触发查询的只有有次数上限的重试：格子未知角标的复查（`GroupItemAdapter` 的 `STATUS_RECHECK_ATTEMPTS` 为 3 次）和应用页的可见重试（`AppsCatalogUi.MAX_VISIBLE_ATTEMPTS` 为 5 次），用完后只有用户操作才会再查。新代码里每次调用在上一次尝试到期后一定新建尝试并投递 `bind`，`RootServiceBindingTest` 的连续超时用例覆盖这一点。
+- 修法（没有反射 libsu 私有字段）：`RootServiceBindings` 不再调 `RootService.bind`，改为调 `RootService.bindOrTask`，自己在 `Shell.EXECUTOR` 上执行返回的拉起任务（与 `RootService.bind` 内部做法相同，执行前确认 `Shell.getShell().isRoot`），并由进程级的 `RootProcessLauncher` 留住最后一次拉起任务。`RootServiceBinding` 记录这次尝试的 `bind` 是否已在主线程执行过；这样的尝试到期仍没有任何回调时，在解绑之后、下一次 `bind` 之前于主线程调注入的 `recover`。`recover` 调 `RootProcessLauncher.restart()`：先在 root shell 里 `kill -9` 名为 `<包名>:root:<用户>` 的进程，再重跑留住的拉起任务。新进程回连后清掉标记并处理全部排队请求，其中已作废尝试的连接被 `RootServiceBinding` 再解绑一次。两个服务通常同时超时，所以 10 秒内的第二次重启请求跳过（`RESTART_INTERVAL_MILLIS`，短于 15 秒的绑定超时，所以同一个服务的每次超时都能重启）。`bind` 还没执行就到期（主线程忙）或 `bind` 抛错不会恢复。
+- 改动文件：`provider/.../service/RootServiceBinding.kt`、`RootServiceBindings.kt`（含新的 `RootProcessLauncher`）、`RootServiceBindingTest.kt`（新增 4 个用例：绑定发出后不回调时按「解绑、恢复、再绑定」的顺序执行；连续 3 次超时每次都解绑、恢复并新建绑定，之后排队的旧绑定回连会被再解绑；只在主线程请求过的尝试到期后由下一次请求恢复；`bind` 还没执行就到期不恢复。原有的绑定失败用例补了「不恢复」断言）、新文件 `RootProcessLauncherTest.kt`（3 个用例）。需求 AS-37.4、AS-37.5（`docs/requirements/snapshot-safety.md`），设计见 `docs/architecture/root-service.md`「连接生命周期」，`docs/modules/provider/INDEX.md` 同步。
+- 风险：重启依赖 libsu 的进程命名 `<包名>:root:<用户>`，以及 `pidof` 能按这个名字找到进程；名字对不上时不会杀掉旧进程，只重跑拉起任务。慢启动的 Root 进程若恰好在决定恢复之后、`kill` 之前回连，会被杀掉，各连接随即断开，下一次调用重绑，这时可能短暂多出一个没有服务的 Root 进程，它在应用进程退出时随之退出。拉起任务第一次超过 15 秒（例如设备极慢）时，每次超时都会杀掉重来。升级 libsu 时要重看 `RootServiceManager` 的在途标记和 `bindOrTask` 的语义。
+- 测试：`:provider:testDebugUnitTest --rerun` 下 `RootServiceBindingTest` 18 个、`RootProcessLauncherTest` 3 个、`RootServiceExceptionsTest` 1 个，全部通过。真机待复验（AS-37.5）：`kill -9` 掉 `:root:0`，轮询 `pidof <包名>:root:0` 到新进程出现立即 `kill -9` 一次，然后切 Tab 触发查询；约 15 秒内日志出现 `got no callback, recovering` 和 `restarting root process`，新的 `:root:0` 出现并连上，格子恢复绿勾，不需要强停应用。
+
+**落地：缺陷 4，解压暂存目录残留（agent:restore-ui-fixer，2026-11-07）**：
+
+- 原因：`TarDecompressor`、`ZstdDecompressor` 把数据目录先解到同级的 `.{包名}.extract-{uuid}`，再经 `publishExtractedDirectory` 换上去，只在任务自己的 `finally` 里删临时目录。解压任务跑在应用进程里，进程被崩溃杀掉时 `finally` 不执行，之后没有任何入口认得这个名字。
+- 修法：命名规则收进 `ExtractScratchNames`（`provider/.../filesystem/ExtractPublish.kt`），`leftoverOwner` 只认 `.{包名}.extract-{小写 uuid}`（包名至少两段、每段字母开头）。Root 侧新增 `deleteExtractScratch`（AIDL、`IFileSystem`、`FileSystemImpl`、`SnapshotRootService`、`FileSystemHandler`），先经新的 `RootExtractTargets.requireLeftoverScratch` 校验名字，再按 `moveExtracted` 同一套 `requireEntry` 判断允许域，用 `LinkSafeFiles.deleteRecursively` 删除，不跟随符号链接。app 侧 `ExtractScratchSweeper`：`ArchiveRestorer` 的两个恢复入口在校验用户、包名后（调用方已持有包级锁或全局批处理锁）清本用户 `user`、`user_de`、`Android/data|obb|media` 父目录下本包的残留；`SnapshotApp` 连上 Root 后的一次性任务改为占住全局批处理锁、解冻遗留挂起、再按 `/data/user`、`/data/user_de` 列出的用户全量清扫。删不掉只记日志。
+- 没做：`.backup-` 目录不清（两次改名之间它是原数据的唯一副本，见 `ExtractScratchNames` 注释）；额外项目的 `.snapshot-restore-*`、`.snapshot-original-*` 和额外项目目录旁的 `.extract-` 不在固定父目录里，没有清扫入口。
+- 需求 AS-38；测试 `ExtractScratchNamesTest`（3 个用例，含 15 个不该匹配的名字和 Root 侧拒绝的路径）、`ExtractScratchSweeperTest`（4 个用例）。真机待复验：恢复大应用时 `am force-stop` 本应用，确认 `/data/user/0/.<包名>.extract-<uuid>` 残留；重启应用等 Root 连上后它消失，日志有 `Deleted leftover extraction directories`；再造一次残留后直接再次恢复同一应用，恢复开始前它被删掉。
+
+**落地：缺陷 4，批量进度框与结果框随 Activity 重建丢失（agent:restore-ui-fixer，2026-11-07）**：
+
+- 原因：分组批量恢复跑在 `LauncherViewModel.viewModelScope`（随 Activity 配置变更保留，所以恢复做完了），但 `GroupItemsProgressDialog` 和结果名单都挂在旧 Activity 上，重建后没有人再显示。时间线批量恢复和导出跑在 `viewLifecycleOwner.lifecycleScope`，切深色模式时协程被取消，按 AS-07.2 做完当前应用就停。
+- 修法：新增 `main/launch/batch/BatchProgress.kt`：`BatchProgressStore` 用 `StateFlow` 保存当前批处理的进度、成功与失败名单、停止请求和结束信息，结束后保留到 `consume`；`BatchProgressCenter` 持有进程级作用域（`SupervisorJob + IO`，异常只记日志）。`GroupBatchRestorer` 和 `TimelineBatchOperator` 的批量恢复、批量导出改在这个作用域里跑，只写 store，传给 `ArchiveRestorer` 的是 application context。`BatchProgressHost` 挂在 `MainActivity.onCreate`，`repeatOnLifecycle(STARTED)` 订阅：有状态就建或更新进度框，结束时显示结果，关闭结果框才 `consume`；`onDestroy` 去掉 dismiss 回调再关框，不消费，所以重建后同一个框再出现，后台结束的结果在回到前台时补显示一次。停止按钮经 `requestStop`：第一次普通取消，第二次在恢复里是强制取消，在导出里仍是普通取消。名单里的图标走 `ImageView.loadAppIcon`。
+- 没做：分组批量存档（`GroupBatchArchiver`）、时间线批量删除（agent:lock-group-fixer 在改）、单应用快照与恢复（`SnapshotCreator`、`ArchiveRestorer.launchSingleRestore` 的 `ItemProgressDialog`，仍跑在 `LauncherViewModel.viewModelScope`）没有迁过来，结构相同，可以按同样方式接 store。
+- 需求 AS-39；测试 `BatchProgressStoreTest`（4 个用例）。真机待复验：分组批量恢复和时间线批量恢复进行中切深色模式，进度框重新出现并继续走，做完显示结果框；恢复中按 Home、做完后回到应用，结果框补显示，关掉后再切深色模式不再出现；时间线导出中途离开时间线页，导出继续。
+
+**落地：缺陷 7，时间线导出不复制共享 APK（agent:restore-ui-fixer，2026-11-07）**：
+
+- 原因：`batchExport` 只把每份快照目录复制到 `{目标}/{分组 id}/{userId}/{包名}/{快照}`，共享 APK 在源包目录的 `apks/` 下，没人复制。现行设计（AS-12、`docs/systems/timeline/`）没有写过「导出不带 APK」，不是有意的决定，所以没有补决策记录。
+- 修法：新的纯函数 `timelineExportApkCopies` 按每份清单的 `packageInfo` 在源 `apks/{versionCode}/` 里选 `{size}-{摘要}` 的描述文件和载荷（同名去重），没有时退回旧名 `{size}`（AS-02.4），版本目录读不到或没有对应文件时不列；目标是 `timelineExportPackageDir` 下的 `apks/{versionCode}/`，与分组里的包目录同构，所以把导出里的 `{userId}` 目录当作分组目录时，`RestorePreflight`、`ApkInstaller` 的 `SharedApks.dir(packageDir, …)` 能读到。复制前先建版本目录，复制经原来的 `copyExportArchives`（覆盖已有目标），APK 复制失败时这个应用记为导出失败。没有单独的「导入」功能可核对。删掉了已不用的 `recordExportEntry`。
+- 需求 AS-12.3；测试 `TimelineExportApksTest`（3 个用例：选哪些文件和旧名退路、导出后按 `SharedApks.dir` 找到、重复导出覆盖）。真机待复验：时间线导出两次到同一目录，导出目录 `{包名}/apks/{versionCode}/` 下有描述文件和载荷、md5 与源一致；把导出目录拷到另一台设备当分组目录，卸载应用后恢复能装上 APK。
+
+**落地：缺陷 5，SSAID 写回破坏 `settings_ssaid.xml` 的属主和内容（agent:ssaid-fixer，2026-11-07）**：
+
+- 原因：`SsaidStore` 用 `systemapi` 里复制的 `SettingsStateApi31/26` 把整份文件读进来再整份重写。`versionForWrite` 把任何低于 121 的版本抬到 121，Api26 还在解析后把 -1 改成 121，于是按新编码写出，`null` 的 `tag` 被省略；写盘经 `AtomicFile`，`.new` 由 root 进程新建，umask 下是 `root:root 0644`，改名后原文件的属主、权限和标签都丢了。
+- 修法：不再用 `SettingsState`（三个类和 `SettingsStateEncodingTest` 已删，`ssaid_handler` 线程随之没有）。新的 `SsaidXml` 把文件解析成元素和属性的列表，只改目标那一条 `<setting>`（值、默认值、包名，`id` 取最大值加一；没有就追加在 `<settings>` 末尾），其余元素和属性原样写回；格式按魔数判断，ABX 仍用二进制序列化器写，`version`、`defaultSysSet`、`preserve_in_restore` 按 system_server 的类型写成整数和布尔；值按原版本编码，版本 -1 时空 `tag` 仍是 `"null"`。文件不是完整的 `<settings>` 文档时抛错、不写。`SystemSsaidFile` 写回前 `Os.stat` 和 `getxattr` 取原属主、权限位和标签，纯函数 `SsaidFileOwnership.resolve` 决定目标值（缺失或 root 属主用 1000:1000 0600，标签读不到用父目录的）；`replaceOwnedFile` 在同目录建 `settings_ssaid.xml.*.snapshot-tmp`（避开 system_server 用的 `.new`），先 `fchown`、`fchmod`、标签不同时 `setxattr`，再写内容、`fsync`、`ATOMIC_MOVE` 改名，任何一步失败删临时文件、原文件不动。读文件经 `AtomicFile.readFully`，中断写留下的备份照旧接管；原来 Api31 在主文件损坏时读 `.fallback` 并改写主文件，现在主文件损坏就读写都失败，不再替系统修文件。root 属主的文件被改回 system 是有意的：这种文件只可能是旧版本的写回留下的。
+- 需求 AS-03.7、AS-03.8（AS-03.5 不变，改由新测试覆盖）；测试 `SsaidXmlTest`（10 个用例，文本样例按 FastXmlSerializer 的真实输出写，含 `version="-1"`、`tag="null"`、`preserve_in_restore`，改一条后逐行比对其余行不变；ABX 样例改一条后与预期字节完全相同）、`SsaidFileOwnershipTest`（7 个用例）、`SsaidStoreTest` 改用内存文件（5 个用例）。真机待复验：恢复一份 `ssaidState: saved` 的快照后 `ls -lnZ /data/system/users/0/settings_ssaid.xml` 仍是 `1000 1000`、`-rw-------`、`u:object_r:system_data_file:s0`，目录里没有 `*.snapshot-tmp`；用 `abx2xml`（或直接看文本）对比写前写后，只有目标那一条变了，`version` 仍是 -1；被旧版本写成 `root:root 0644` 的文件写回一次后变回 `1000:1000 0600`；重启后目标应用读到的 ANDROID_ID 是快照里的值。
+
+**落地：缺陷 6，整文件 md5 不响应取消（agent:ssaid-fixer，2026-11-07）**：
+
+- 原因：`IFileSystem.md5` 是一次阻塞的 Root Binder 调用，Root 侧读完整个文件才返回；`RestorePreflight` 逐个载荷校验时不看取消，`TarCompress` 压缩完对目标算 md5 时也不看 `TaskCancellation`，提交器的校验同样如此。
+- 修法：新的 `FileMd5`（provider，公开给 app）经 `openInputStream` 拿 Root 侧打开的只读描述符，在调用进程里按 1 MiB 分块算 md5，每块之前查取消，取消抛 `Md5CancelledException`（`CancellationException` 的子类）；描述符跨 Binder 传过来后是本地读，和解压读载荷是同一条路径，没有多一次拷贝。接线四处：`TarCompress` 压缩完的 md5 查 `cancellation.cancelled`，停下后照旧删目标，任务以 `ERR_CANCELLED` 结束；`RestorePreflight.prepare` 新增 `isCancelled`，每个载荷校验前查，`verifyOnDisk(fs, isCancelled)` 让单次 md5 也能停，两种停下都抛 `PreflightCancelledException`，不再被包成校验失败；`ArchiveRestorer.prepareRestore` 改为挂起函数，取消条件是会话的任何取消或协程已取消（改写起点之前都按 AS-07.1 处理），停下转成「已取消，未改动」的 `RestoreCancelledException`；`SnapshotCommitter` 的默认校验和 `prepare` 都接 `isCancelled`（批量存档里是强制取消），校验阶段停下转成未创建；`ArchiveMaker` 复用已有共享 APK 前的 md5 每块调一次 `checkCancelled`。安装状态的 APK 摘要（`SharedApks.installedDigest`）、`ApkInstaller` 解压后的摘要和 `FileCompressor.checkFileValid` 仍用 Root 侧的 `md5`，前者本来就在文件之间查取消。
+- 需求 AS-07.5、AS-25.6；测试 `FileMd5Test`（3 个用例）、`PreflightCancellationTest`（3 个用例）、`SnapshotCommitterTest` 新增「md5 中途取消按未创建结束」。真机待复验：1.2 GB 载荷恢复预检时取消，1 秒内结束并提示「已取消，未改动」，不再开始下一次 md5；批量存档在压缩完成后的 md5 阶段强制取消，1 秒内结束，没有残留 `.snapshot-*.pending`；app 进程读 `/sdcard` 和分组目录下载荷的 md5 速度与原来 Root 侧相当（原来 1.2 GB 约 3.8 秒）。
+
+**落地：缺陷 2，时间线批量删除按内存里的旧锁删掉已锁定快照（agent:lock-group-finisher，2026-11-11）**：
+
+- 原因：锁定切换只改了菜单那一份 `ArchiveItem`。时间线用的是 `groupList` 里另一份旧对象，`deleteEntryArchives` 看 `metaInfo.isLocked`，`ArchiveManager.deleteArchive` 也不重读清单，于是磁盘上已锁定的被删、磁盘上已解锁的被跳过。
+- 修法：`deleteUnlockedSnapshot` 在包级锁内调用 `SnapshotManifests.lockedOnDisk`（清单缺失时读中断更新留下的 `.bak`）。已锁定返回 `ArchiveMutation.Locked`，不删、不回收共享 APK；清单读不出来不删，记为删除失败。时间线 `deleteEntryArchives` 把 `Locked` 计为跳过，不进成功或失败。锁定写盘成功后 `markArchiveLocked` 改掉 `groupList` 里同一路径的每份副本。菜单删除遇到 `Locked` 时重载该应用的存档列表，提示「存档已锁定，未删除」。保留策略选出待删项后同样走这个入口。清空全部存档和删除整个应用目录仍是删目录，不按单份锁定跳过。确认框里的「将跳过几份」仍按当时内存副本计数。
+- 需求 AS-41；测试 `DeleteLockedOnDiskTest`（5 个用例）、`TimelineBatchHelpersTest` 的「磁盘已锁定则跳过」、`ArchiveMutationUiTest` 的锁定提示。真机待复验：存档页把 A 锁上、B 解锁，再到时间线批量删除，A 还在、B 被删。
+
+**落地：缺陷 3，长按「快照」用错分组（agent:lock-group-finisher，2026-11-11）**：
+
+- 原因：格子来自各分组卡片共用的回收池，`ViewHolder` 每次读外层卡片当前的 `adapter.group`。卡片复用后，点到的应用目录仍是原分组的，分组配置却换成了另一组，保留策略就按那一组去删这个目录里的快照。
+- 修法：格子每次 bind 换上当前适配器，快照、恢复、删除用 `resolveGroup(item.group.id)` 取这个应用自己的分组。`packageDirInGroup` 要求包目录是分组根的直接子目录。`SnapshotCreator` 在取得包级锁之前拒绝不匹配的目录，`RetentionPolicyExecutor` 在选出待删快照之前拒绝，两边都提示「不在分组 … 的目录下，已拒绝执行」。
+- 需求 AS-42；测试 `PackageDirOwnershipTest`（5 个用例）。真机待复验：长按「快照」的日志里 `group=` 与目录所属分组一致；把别的分组配成最多保留 1 个版本，不会删掉这个分组里的旧快照。目录对不上时日志有 `createSnapshot refused`。
+
+**落地：缺陷 4，Glide 在已销毁的 Activity 上加载（agent:lock-group-finisher，2026-11-11）**：
+
+- 范围只包括 `IllegalArgumentException: You cannot start a load for a destroyed activity`。解压暂存目录是 AS-38，批量进度框丢失是 AS-39，这里不动。
+- 原因：切深色模式后 Activity 已销毁，回收池里的格子或还在绑定的 View 仍调用 `Glide.with`，异常杀掉进程，正在进行的恢复一起断掉。池子原来放在 `GroupsAdapter` 的 companion 里，重建后还会拿出指向旧 Activity 的格子。
+- 修法：图标加载只经 `ImageView.loadAppIcon` / `clearAppIcon`。宿主 Activity 已经 `isDestroyed` 时不调用 Glide。格子回收池改挂在 `GroupsAdapter` 实例上。
+- 需求 AS-40；测试 `AppIconLoadingSourceTest`（2 个用例）、`PackageDirOwnershipTest` 里回收池不在 companion 的断言。真机待复验：恢复进行中切换深色模式，不再出现这条例外。
+
+**落地：缺陷 8，批量存档取消后提示「全部归档完成」（agent:lock-group-finisher，2026-11-11）**：
+
+- 原因：结束语只看成功、失败名单。强制取消落在当前应用上时，该项按 AS-25.1 不进任何名单；若它又是最后一个，推进链已经走到末尾，于是成功 0、失败 0，仍显示「已完成」和「全部归档完成」。批量恢复取消后显示的是「已中止」。
+- 修法：`batchArchiveOutcome` 在用户点过取消，或推进在名单走完之前停下时记为已中止。`GroupBatchArchiver` 把进度框标题设为「已中止」，Toast 和包名行用「已中止归档：完成 n 个，未完成 m 个」。没人取消的一轮，即使有失败，仍是「已完成」和「全部归档完成」。
+- 需求 AS-25.7；测试 `BatchArchiveOutcomeTest`（5 个用例）。真机待复验：批量存档在压缩阶段取消后，进度框标题是「已中止」，提示不是「全部归档完成」。
+
+**落地：缺陷 9，仅删除分组后分组 MMKV 残留（agent:lock-group-finisher，2026-11-11）**：
+
+- 原因：取消登记只改 `GlobalConfig.groups`，`files/mmkv` 里 `group:{id}`（`rootPath`、折叠状态、各应用的恢复记录）和它的 `.crc` 没有清。
+- 修法：仅删除分组、连同分组集移除其下分组、扫描发现目录已不在、空分组升级为分组集，这四条都调用 `GroupLocalStorage.discard`：立刻 `clearAll`，并把 id 记入默认实例的 `pending_removed_group_storage`。不在当场 `removeStorage`，因为别处的 `SnapGroup` 可能还握着这个实例的本地句柄。`SnapshotApp.onCreate` 在 `MMKV.initialize` 之后、创建 `SnapshotViewModel` 之前调用 `purgeDiscarded`：仍未重新登记的 id 删除文件，删不掉的留到再下次，同一 id 又登记回来的保留文件。
+- 需求 AS-18.5；测试 `GroupLocalStorageTest`（4 个用例）。真机待复验：仅删除分组后，该分组 MMKV 里不再有 `rootPath` 和恢复记录；冷启动后对应文件消失。
+
+上述五条的测试：`:app:testDebugUnitTest --rerun-tasks` 跑 `GroupLocalStorageTest`、`AppIconLoadingSourceTest`、`PackageDirOwnershipTest`、`DeleteLockedOnDiskTest`、`BatchArchiveOutcomeTest`、`TimelineBatchHelpersTest`、`ArchiveMutationUiTest`。XML 合计 32 个用例，0 失败、0 错误（agent:lock-group-finisher，2026-11-11）。

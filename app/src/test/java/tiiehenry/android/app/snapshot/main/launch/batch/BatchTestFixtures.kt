@@ -46,6 +46,7 @@ internal object BatchTestStubFileSystem : IFileSystem {
     override fun cleanDir(path: String) = false
     override fun move(sourcePath: String, targetPath: String) = false
     override fun moveExtracted(sourcePath: String, targetPath: String) = false
+    override fun deleteExtractScratch(path: String) = false
     override fun copyRecursively(source: String, target: String, overwrite: Boolean) = false
 }
 

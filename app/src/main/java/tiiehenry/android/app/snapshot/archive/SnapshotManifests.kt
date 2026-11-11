@@ -85,6 +85,17 @@ object SnapshotManifests {
         return true
     }
 
+    /**
+     * `locked` as it is on disk now, read from the manifest or, when an interrupted update left
+     * none, from [BACKUP_NAME]. Null when neither parses. Callers hold the package op.
+     */
+    fun lockedOnDisk(fs: IFileSystem, archiveDir: String): Boolean? {
+        val manifest = child(archiveDir, MetaInfoHelper.META_INFO_FILE_NAME)
+        val path = if (fs.fileType(manifest) == IFileType.TYPE_FILE) manifest else child(archiveDir, BACKUP_NAME)
+        if (fs.fileType(path) != IFileType.TYPE_FILE) return null
+        return parseOrNull(fs, path)?.isLocked
+    }
+
     internal fun parseOrNull(fs: IFileSystem, path: String): MetaInfo? = try {
         JSON.parseObject(MetaInfoHelper.readText(fs, path), MetaInfo::class.java)
     } catch (_: Exception) {

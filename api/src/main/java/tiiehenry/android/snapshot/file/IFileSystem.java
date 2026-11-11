@@ -109,6 +109,13 @@ public interface IFileSystem {
      */
     boolean moveExtracted(String sourcePath, String targetPath);
 
+    /**
+     * Delete a directory an interrupted restore left next to a data directory. The root side
+     * refuses any name other than {@code .{package}.extract-{uuid}} and any path outside the
+     * extraction domain; symlinks are removed, not followed.
+     */
+    boolean deleteExtractScratch(String path);
+
     // 递归复制
     boolean copyRecursively(String source, String target, boolean overwrite);
 }

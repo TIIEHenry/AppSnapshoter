@@ -7,10 +7,10 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import com.bumptech.glide.Glide
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.databinding.ItemAppListBinding
 import tiiehenry.android.app.snapshot.group.AppGroupMembership
+import tiiehenry.android.app.snapshot.ui.loadAppIcon
 
 class AppsAdapter(
     private val membershipIndexProvider: () -> Map<String, AppGroupMembership>,
@@ -56,10 +56,7 @@ class AppsAdapter(
                 )
             AppListItemBinder.bindBasics(binding, appInfo, membership)
 
-            Glide.with(binding.root.context)
-                .load(appInfo)
-                .error(android.R.drawable.sym_def_app_icon)
-                .into(binding.appIcon)
+            binding.appIcon.loadAppIcon(appInfo)
 
             binding.root.setOnClickListener { onItemClick(appInfo) }
             binding.root.setOnLongClickListener {

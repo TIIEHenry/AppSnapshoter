@@ -34,6 +34,7 @@ import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.ICompressCallback
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
+import tiiehenry.android.snapshot.provider.filesystem.FileMd5
 import tiiehenry.android.snapshot.task.ITaskHandler
 import java.nio.file.Paths
 import java.text.SimpleDateFormat
@@ -224,7 +225,7 @@ object ArchiveMaker {
                                 savedApk,
                                 fileSystem.fileType(filePath) == IFileType.TYPE_FILE,
                                 { fileSystem.length(filePath) },
-                                { fileSystem.md5(filePath) },
+                                { FileMd5.of(fileSystem, filePath) { checkCancelled(); false } },
                             )) {
                             continue
                         }

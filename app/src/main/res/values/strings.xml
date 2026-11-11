@@ -230,6 +230,7 @@
     <string name="archive_rename_failed">重命名失败</string>
     <string name="archive_locked_no_auto_cleanup">存档已锁定，不会被自动清理</string>
     <string name="archive_unlocked">存档已解锁</string>
+    <string name="archive_delete_locked">存档已锁定，未删除</string>
     <string name="archive_lock_save_failed">锁定状态保存失败</string>
     <string name="archive_manifest_newer_format">这份快照由更新版本的应用创建，升级本应用后才能修改</string>
     <string name="archive_advanced_restore_not_configured">高级恢复功能未配置</string>
@@ -329,12 +330,13 @@
     <string name="group_batch_archive_confirm">确定为 %1$s 中的 %2$d/%3$d 个应用创建快照？</string>
     <string name="group_batch_archive_stopping">正在停止</string>
     <string name="group_batch_archive_complete">全部归档完成</string>
-    <string name="group_batch_archive_cancelled">已中止归档</string>
+    <string name="group_batch_archive_stopped_summary">已中止归档：完成 %1$d 个，未完成 %2$d 个</string>
     <string name="group_batch_archive_warning_summary">%d 个有告警，见成功列表</string>
     <string name="group_batch_no_installed_apps">没有已安装的应用可归档</string>
     <string name="snapshot_create_failed_title">创建快照失败 (%d个)</string>
     <string name="snapshot_single_success">快照创建成功</string>
     <string name="snapshot_single_failed">快照创建失败：%1$s</string>
+    <string name="snapshot_group_mismatch">%1$s 不在分组 %2$s 的目录下，已拒绝执行</string>
     <string name="snapshot_suspend_failed">无法挂起 %1$s，备份期间应用可能仍在运行</string>
     <string name="snapshot_unsuspend_failed">无法恢复 %1$s，应用可能仍处于挂起状态，请重启设备或稍后重试</string>
     <string name="snapshot_create_success_title">创建快照成功 (%d个)</string>

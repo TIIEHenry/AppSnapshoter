@@ -18,7 +18,9 @@ import java.util.concurrent.TimeoutException
  * - Each attempt has a generation. Callbacks of an attempt that is no longer current are ignored;
  *   a late connect of such an attempt is unbound again.
  * - An attempt not connected [timeoutMillis] after it started is abandoned and unbound, so the
- *   next call starts over.
+ *   next call starts over. If its bind was issued and nothing called back, [recover] is posted to
+ *   the main thread after the unbind and before the next bind: libsu queues binds behind a root
+ *   process launch that it never retries when that process dies before calling back.
  * - Death, disconnect or a binder found dead drops the connection and unbinds it; the next call
  *   rebinds.
  * - [onConnectionChanged] is posted to the main thread after the connected state changes.
@@ -31,11 +33,13 @@ internal class RootServiceBinding<T : Any>(
     private val postToMain: (Runnable) -> Unit,
     private val onMainThread: () -> Boolean,
     private val onConnectionChanged: (Boolean) -> Unit = {},
+    private val recover: () -> Unit = {},
     private val timeoutMillis: Long = BIND_TIMEOUT_MILLIS,
     private val log: (String) -> Unit = {},
 ) {
     private inner class Attempt(val generation: Int, val deadlineNanos: Long) : ServiceConnection {
         val future = CompletableFuture<T>()
+        @Volatile var issued = false
 
         override fun onServiceConnected(component: ComponentName?, binder: IBinder?) = connected(this, binder)
         override fun onServiceDisconnected(component: ComponentName?) = lost(this, "disconnected")
@@ -75,7 +79,8 @@ internal class RootServiceBinding<T : Any>(
             attempt.future.get(maxOf(0L, attempt.deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS)
         } catch (error: TimeoutException) {
             val failure = IllegalStateException("$name did not connect within $timeoutMillis ms", error)
-            abandon(attempt, failure)
+            val owned = synchronized(lock) { (pending === attempt).also { if (it) pending = null } }
+            if (owned) expire(attempt, failure)
             throw failure
         } catch (error: ExecutionException) {
             throw IllegalStateException("$name bind failed", error.cause ?: error)
@@ -111,12 +116,13 @@ internal class RootServiceBinding<T : Any>(
             Attempt(++generation, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis))
                 .also { pending = it }
         }
-        expired?.let { finish(it, IllegalStateException("$name did not connect within $timeoutMillis ms"), "expired") }
+        expired?.let { expire(it, IllegalStateException("$name did not connect within $timeoutMillis ms")) }
         log("bind #${attempt.generation}")
         postToMain(Runnable {
             if (synchronized(lock) { pending !== attempt }) return@Runnable
             try {
                 bind(attempt)
+                attempt.issued = true
             } catch (error: Exception) {
                 abandon(attempt, error)
             }
@@ -175,6 +181,14 @@ internal class RootServiceBinding<T : Any>(
     private fun abandon(attempt: Attempt, error: Exception) {
         val owned = synchronized(lock) { (pending === attempt).also { if (it) pending = null } }
         if (owned) finish(attempt, error, "failed: ${error.message}")
+    }
+
+    /** [attempt] must already be removed from [pending]. */
+    private fun expire(attempt: Attempt, error: Exception) {
+        finish(attempt, error, "expired")
+        if (!attempt.issued) return
+        log("bind #${attempt.generation} got no callback, recovering")
+        postToMain(Runnable { runCatching { recover() }.onFailure { log("recover failed: $it") } })
     }
 
     private fun finish(attempt: Attempt, error: Exception, reason: String) {

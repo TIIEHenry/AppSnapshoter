@@ -9,6 +9,7 @@ import tiiehenry.android.app.snapshot.config.AppConfig
 import tiiehenry.android.app.snapshot.config.GroupConfig
 import tiiehenry.android.app.snapshot.config.VersionRetentionConfig
 import tiiehenry.android.app.snapshot.group.ArchivedApp
+import tiiehenry.android.app.snapshot.group.packageDirInGroup
 
 /**
  * 保留策略执行器
@@ -46,6 +47,15 @@ object RetentionPolicyExecutor {
         groupConfig: GroupConfig,
         appConfig: AppConfig
     ): RetentionResult {
+        if (!packageDirInGroup(item.packageDir, groupConfig.rootPath)) {
+            Log.e(
+                TAG,
+                "retention refused: ${item.packageDir} is not under group ${groupConfig.groupId} root ${groupConfig.rootPath}"
+            )
+            return RetentionResult.error(
+                SnapshotApp.getInstance().getString(R.string.snapshot_group_mismatch, item.packageDir, groupConfig.groupId)
+            )
+        }
         return try {
             // 1. 确定使用哪个配置
             val config = resolveRetentionConfig(groupConfig, appConfig)
@@ -74,11 +84,14 @@ object RetentionPolicyExecutor {
             for (archive in toDelete) {
                 try {
                     // applyPolicy runs inside SnapshotCreator's package op.
-                    if (ArchiveManager.deleteArchive(item, archive, packageOpHeld = true, reclaim = reclaim).succeeded) {
-                        deletedCount++
-                        Log.d(TAG, "已删除存档: ${archive.name}")
-                    } else {
-                        Log.w(TAG, "删除存档失败: ${archive.name}")
+                    val result = ArchiveManager.deleteArchive(item, archive, packageOpHeld = true, reclaim = reclaim)
+                    when {
+                        result.succeeded -> {
+                            deletedCount++
+                            Log.d(TAG, "已删除存档: ${archive.name}")
+                        }
+                        result == ArchiveMutation.Locked -> Log.i(TAG, "磁盘上已锁定，保留: ${archive.name}")
+                        else -> Log.w(TAG, "删除存档失败: ${archive.name}")
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "删除存档异常: ${archive.name}", e)

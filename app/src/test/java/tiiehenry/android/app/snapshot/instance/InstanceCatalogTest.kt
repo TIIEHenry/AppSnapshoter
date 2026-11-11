@@ -357,6 +357,7 @@ private class MemoryFs : IFileSystem {
         tiiehenry.android.snapshot.fs.TarExtractResult(tiiehenry.android.snapshot.fs.CompressErrorCode.ERR_IO, "stub")
     override fun cleanDir(path: String) = false
     override fun moveExtracted(sourcePath: String, targetPath: String) = false
+    override fun deleteExtractScratch(path: String) = false
 
     override fun move(sourcePath: String, targetPath: String): Boolean {
         if (!allowMove || rejectMove(sourcePath, targetPath)) return false

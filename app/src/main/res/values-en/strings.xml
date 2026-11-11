@@ -230,6 +230,7 @@
     <string name="archive_rename_failed">Rename failed</string>
     <string name="archive_locked_no_auto_cleanup">Archive locked; it will not be auto-cleaned</string>
     <string name="archive_unlocked">Archive unlocked</string>
+    <string name="archive_delete_locked">Archive is locked and was not deleted</string>
     <string name="archive_lock_save_failed">Failed to save lock state</string>
     <string name="archive_manifest_newer_format">This snapshot was made by a newer version of the app. Update the app to change it.</string>
     <string name="archive_advanced_restore_not_configured">Advanced restore is not configured</string>
@@ -329,12 +330,13 @@
     <string name="group_batch_archive_confirm">Create snapshots for %2$d/%3$d apps in %1$s?</string>
     <string name="group_batch_archive_stopping">Stopping</string>
     <string name="group_batch_archive_complete">Archive all complete</string>
-    <string name="group_batch_archive_cancelled">Archiving cancelled</string>
+    <string name="group_batch_archive_stopped_summary">Archiving stopped: %1$d done, %2$d not done</string>
     <string name="group_batch_archive_warning_summary">%d with warnings, see successes</string>
     <string name="group_batch_no_installed_apps">No installed apps to archive</string>
     <string name="snapshot_create_failed_title">Snapshot failed (%d)</string>
     <string name="snapshot_single_success">Snapshot created</string>
     <string name="snapshot_single_failed">Snapshot failed: %1$s</string>
+    <string name="snapshot_group_mismatch">%1$s is not inside group %2$s; refused</string>
     <string name="snapshot_suspend_failed">Could not suspend %1$s; the app may keep running during backup</string>
     <string name="snapshot_unsuspend_failed">Could not unsuspend %1$s; the app may stay suspended—restart the device or try again later</string>
     <string name="snapshot_create_success_title">Snapshot succeeded (%d)</string>

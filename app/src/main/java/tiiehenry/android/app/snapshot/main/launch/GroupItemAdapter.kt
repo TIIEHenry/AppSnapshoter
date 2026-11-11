@@ -10,7 +10,6 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import com.bumptech.glide.Glide
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -30,6 +29,7 @@ import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.main.launch.popup.ArchiveItemAdapter
 import tiiehenry.android.app.snapshot.main.launch.group.item.PackageStatus
 import tiiehenry.android.app.snapshot.main.launch.popup.ArchiveItemPopupMenu
+import tiiehenry.android.app.snapshot.ui.loadAppIcon
 import tiiehenry.android.app.snapshot.ui.widget.TextHighlight
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
 import tiiehenry.android.app.snapshot.utils.GridClickAction
@@ -112,6 +112,7 @@ class GroupItemAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
         if (payloads.contains(PAYLOAD_HIGHLIGHT)) {
+            holder.adapter = this
             holder.bindHighlight(getItem(position).snapshot)
             return
         }
@@ -120,10 +121,11 @@ class GroupItemAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val binding = ItemAppBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-        return ViewHolder(binding, groupsHolder, viewModel, snapshotViewModel, onItemUpdated, this) { batchRunning }
+        return ViewHolder(binding)
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        holder.adapter = this
         holder.bind(getItem(position))
         if (groupsHolder.isSortMode) {
             holder.setupDragOnTouch()
@@ -132,17 +134,30 @@ class GroupItemAdapter(
         }
     }
 
+    /**
+     * 格子来自所有分组卡片共用的回收池，会被别的卡片复用：[adapter] 每次 bind 时换成当前适配器。
+     * 快照、恢复、删除要用格子里这个应用自己的分组（[groupOf]），不能用卡片当前显示的分组；
+     * 操作开始时取下 [adapter]，异步回来后只在那张卡片仍显示该分组时刷新它（[refreshCard]）。
+     */
     class ViewHolder(
         private val binding: ItemAppBinding,
-        private val groupsHolder: GroupsAdapter.GroupViewHolder,
-        private val viewModel: LauncherViewModel,
-        private val snapshotViewModel: SnapshotViewModel,
-        private val onItemUpdated: (GroupItemAdapter, ArchivedApp) -> Unit,
-        private val adapter: GroupItemAdapter,
-        private val isBatchRunning: () -> Boolean
     ) : RecyclerView.ViewHolder(binding.root) {
 
-        private val group get() = adapter.group
+        lateinit var adapter: GroupItemAdapter
+        private val groupsHolder get() = adapter.groupsHolder
+        private val viewModel get() = adapter.viewModel
+        private val snapshotViewModel get() = adapter.snapshotViewModel
+        private fun isBatchRunning() = adapter.batchRunning
+
+        /** 扫描出 [item] 的那个分组的当前实例。 */
+        private fun groupOf(item: ArchivedApp): SnapGroup =
+            snapshotViewModel.resolveGroup(item.group.id, item.group) ?: item.group
+
+        private fun refreshCard(host: GroupItemAdapter, item: ArchivedApp) {
+            val group = groupOf(item)
+            if (host.group.id != group.id) return
+            host.groupsHolder.refresh(group, host.groupsHolder.binding.groupRecyclerView)
+        }
 
         fun bindHighlight(snapshot: AppCellSnapshot) {
             val query = adapter.searchQuery().trim()
@@ -153,7 +168,7 @@ class GroupItemAdapter(
         fun bind(row: GroupAppRow) {
             val item = row.app
             bindHighlight(row.snapshot)
-            loadAppIcon(item.appInfo)
+            binding.appIcon.loadAppIcon(item.appInfo)
             updateStatusIndicator(row.snapshot.packageStatus)
             updateRunningIndicator(row.snapshot.running)
             updateLockIndicator(item)
@@ -169,16 +184,6 @@ class GroupItemAdapter(
         }
 
         /**
-         * 加载应用图标
-         */
-        private fun loadAppIcon(appInfo: tiiehenry.android.app.snapshot.app.AppInfo) {
-            Glide.with(binding.root.context)
-                .load(appInfo)
-                .error(android.R.drawable.sym_def_app_icon)
-                .into(binding.appIcon)
-        }
-
-        /**
          * 设置点击监听器
          */
         private fun setupClickListeners(item: ArchivedApp) {
@@ -191,10 +196,11 @@ class GroupItemAdapter(
          */
         private fun handleItemClick(item: ArchivedApp) {
             if (groupsHolder.isSortMode || isBatchRunning()) return
+            val host = adapter
 
             viewModel.viewModelScope.launch {
                 val state = withContext(Dispatchers.IO) { item.refreshRuntime().installState }
-                if (groupsHolder.isSortMode || isBatchRunning()) return@launch
+                if (host.groupsHolder.isSortMode || host.batchRunning) return@launch
                 when (gridClickAction(state)) {
                     GridClickAction.LAUNCH -> launchApp(item.appInfo.packageName, item.appInfo.userId)
                     GridClickAction.RESTORE_LATEST -> performArchiveRestore(
@@ -208,7 +214,7 @@ class GroupItemAdapter(
                         Toast.LENGTH_LONG
                     ).show()
                 }
-                adapter.resubmit()
+                host.resubmit()
             }
         }
 
@@ -227,6 +233,7 @@ class GroupItemAdapter(
                 }
 
                 override fun restoreLatest() {
+                    val group = groupOf(item)
                     viewModel.onGroupItemClicked(
                         binding.root.context,
                         group.id,
@@ -275,7 +282,7 @@ class GroupItemAdapter(
          * 更新锁定状态指示器
          */
         private fun updateLockIndicator(item: ArchivedApp) {
-            val isLocked = group.config.isLocked(item.appInfo.packageName)
+            val isLocked = groupOf(item).config.isLocked(item.appInfo.packageName)
             binding.appLockIndicator.visibility = if (isLocked) {
                 android.view.View.VISIBLE
             } else {
@@ -310,12 +317,12 @@ class GroupItemAdapter(
             archiveItemPopupMenu.showPopupMenu(
                 anchor = binding.root,
                 item = item,
-                group = group,
-                callback = popupMenuCallback
+                group = groupOf(item),
+                callback = popupMenuCallback(adapter)
             )
         }
 
-        val popupMenuCallback = object : ArchiveItemPopupMenu.Callback {
+        private fun popupMenuCallback(host: GroupItemAdapter) = object : ArchiveItemPopupMenu.Callback {
             override fun onArchiveItemClick(
                 item: ArchivedApp,
                 archiveItem: ArchiveItem,
@@ -361,8 +368,9 @@ class GroupItemAdapter(
                 archiveAdapter: ArchiveItemAdapter
             ) {
                 viewModel.viewModelScope.launch {
+                    val result = ArchiveManager.deleteArchive(item, archiveItem)
                     val ui = archiveMutationUi(
-                        ArchiveManager.deleteArchive(item, archiveItem),
+                        result,
                         R.string.group_archive_deleted_success,
                         snapshotViewModel.batchBusyMessageRes(),
                     )
@@ -374,11 +382,13 @@ class GroupItemAdapter(
                             archiveAdapter.notifyDataSetChanged()
                         }
                         ArchiveManager.reloadArchives(item, true)
+                    } else if (result == ArchiveMutation.Locked) {
+                        // 菜单里的锁定状态过期了：按磁盘重载，让锁标记跟上。
+                        ArchiveManager.reloadArchives(item, true)
+                        archiveAdapter.submitList(ArchiveManager.getSortedArchives(item))
                     }
                     Toast.makeText(binding.root.context, ui.messageRes, Toast.LENGTH_SHORT).show()
-                    if (ui.refreshGrid) {
-                        groupsHolder.refresh(group, groupsHolder.binding.groupRecyclerView)
-                    }
+                    if (ui.refreshGrid) refreshCard(host, item)
                 }
             }
 
@@ -406,29 +416,29 @@ class GroupItemAdapter(
                             else R.string.group_app_not_installed_no_snapshot,
                             Toast.LENGTH_SHORT
                         ).show()
-                        adapter.resubmit()
+                        host.resubmit()
                         return@launch
                     }
-                    createSnapshot(item)
+                    createSnapshot(host, item)
                 }
             }
 
             override fun onClearAllArchives(item: ArchivedApp, onComplete: () -> Unit) {
-                clearAllArchives(item, onComplete)
+                clearAllArchives(host, item, onComplete)
             }
 
             override fun onDeleteApp(item: ArchivedApp, onComplete: () -> Unit) {
-                deleteAppCompletely(item, onComplete)
+                deleteAppCompletely(host, item, onComplete)
             }
 
             override fun onLockStateChanged(item: ArchivedApp, isLocked: Boolean) {
-                groupsHolder.refresh(group, groupsHolder.binding.groupRecyclerView)
+                refreshCard(host, item)
                 snapshotViewModel.loadGroups()
             }
         }
 
 
-        private fun clearAllArchives(item: ArchivedApp, onComplete: () -> Unit) {
+        private fun clearAllArchives(host: GroupItemAdapter, item: ArchivedApp, onComplete: () -> Unit) {
             viewModel.viewModelScope.launch {
                 val result = ArchiveManager.clearAllArchives(item)
                 val ui = archiveMutationUi(
@@ -438,15 +448,14 @@ class GroupItemAdapter(
                 )
                 Toast.makeText(binding.root.context, ui.messageRes, Toast.LENGTH_SHORT).show()
                 if (result is ArchiveMutation.Done) ArchiveManager.reloadArchives(item, true)
-                if (ui.refreshGrid) {
-                    groupsHolder.refresh(group, groupsHolder.binding.groupRecyclerView)
-                }
+                if (ui.refreshGrid) refreshCard(host, item)
                 onComplete()
             }
         }
 
-        private fun deleteAppCompletely(item: ArchivedApp, onComplete: () -> Unit) {
+        private fun deleteAppCompletely(host: GroupItemAdapter, item: ArchivedApp, onComplete: () -> Unit) {
             viewModel.viewModelScope.launch {
+                val group = groupOf(item)
                 val result = ArchiveManager.deleteAppCompletely(item, group)
                 val ui = archiveMutationUi(
                     result,
@@ -458,7 +467,7 @@ class GroupItemAdapter(
                     success = ui.refreshGrid,
                     group = group,
                     item = item,
-                    refresh = { groupsHolder.refresh(group, groupsHolder.binding.groupRecyclerView) },
+                    refresh = { refreshCard(host, item) },
                     loadGroups = { snapshotViewModel.loadGroups() },
                 )
                 onComplete()
@@ -476,8 +485,8 @@ class GroupItemAdapter(
         /**
          * 创建应用快照
          */
-        private fun createSnapshot(item: ArchivedApp) {
-            val currentGroup = snapshotViewModel.resolveGroup(group.id, group) ?: group
+        private fun createSnapshot(host: GroupItemAdapter, item: ArchivedApp) {
+            val currentGroup = groupOf(item)
             val snapshotCreator = SnapshotCreator(binding.root.context, viewModel.viewModelScope)
             snapshotCreator.createSnapshot(item, currentGroup, object : SnapshotCreator.Callback {
                 override fun onSuccess(warnings: List<SnapshotWarning>) {
@@ -509,9 +518,7 @@ class GroupItemAdapter(
                 }
 
                 override fun onFinish() {
-                    val refreshed = snapshotViewModel.resolveGroup(currentGroup.id, currentGroup)
-                        ?: currentGroup
-                    groupsHolder.refresh(refreshed, groupsHolder.binding.groupRecyclerView)
+                    refreshCard(host, item)
                     viewModel.rematerializeDisplayed()
                     snapshotViewModel.loadGroups()
                 }
@@ -545,6 +552,7 @@ internal fun archiveMutationUi(
     @StringRes busyRes: Int,
 ): ArchiveMutationUi = when (result) {
     ArchiveMutation.Busy -> ArchiveMutationUi(refreshGrid = false, messageRes = busyRes)
+    ArchiveMutation.Locked -> ArchiveMutationUi(refreshGrid = false, messageRes = R.string.archive_delete_locked)
     is ArchiveMutation.Done ->
         if (result.success) ArchiveMutationUi(refreshGrid = true, messageRes = successRes)
         else ArchiveMutationUi(refreshGrid = false, messageRes = R.string.group_delete_failed)

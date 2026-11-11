@@ -1,6 +1,7 @@
 package tiiehenry.android.app.snapshot.main.timeline
 
 import kotlinx.coroutines.runBlocking
+import tiiehenry.android.app.snapshot.archive.manage.ArchiveMutation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -58,8 +59,7 @@ class TimelineBatchHelpersTest {
         val outcome = deleteEntryArchives(
             archives = listOf("a", "b", "c"),
             isCancelled = { false },
-            isLocked = { false },
-            delete = { it == "a" },
+            delete = { ArchiveMutation.Done(it == "a") },
             deleteFailed = { created++; if (created == 1) firstError else IllegalStateException("later") },
         )
         assertTrue(outcome.deletedAny)
@@ -73,24 +73,34 @@ class TimelineBatchHelpersTest {
         val outcome = deleteEntryArchives(
             archives = listOf("a", "b"),
             isCancelled = { false },
-            isLocked = { false },
-            delete = { attempted += it; if (it == "a") throw boom else true },
+            delete = { attempted += it; if (it == "a") throw boom else ArchiveMutation.Done(true) },
             deleteFailed = { IllegalStateException("unused") },
         )
         assertEquals(listOf("a", "b"), attempted)
         assertSame(boom, outcome.failure)
     }
 
-    @Test fun `locked archives are skipped and an all locked entry is neither success nor failure`() = runBlocking {
+    /** 验收：AS-41.1。锁定与否只看删除入口在锁内读到的磁盘结果。 */
+    @Test fun `archives locked on disk are skipped and an all locked entry is neither success nor failure`() = runBlocking {
         val outcome = deleteEntryArchives(
             archives = listOf("a", "b"),
             isCancelled = { false },
-            isLocked = { true },
-            delete = { error("locked archive must not be deleted") },
+            delete = { ArchiveMutation.Locked },
             deleteFailed = { IllegalStateException("unused") },
         )
         assertEquals(2, outcome.skippedLocked)
         assertFalse(outcome.deletedAny)
         assertNull(outcome.failure)
+    }
+
+    @Test fun `busy is a failure, not a locked skip`() = runBlocking {
+        val outcome = deleteEntryArchives(
+            archives = listOf("a"),
+            isCancelled = { false },
+            delete = { ArchiveMutation.Busy },
+            deleteFailed = { IllegalStateException("busy") },
+        )
+        assertEquals(0, outcome.skippedLocked)
+        assertEquals("busy", outcome.failure?.message)
     }
 }

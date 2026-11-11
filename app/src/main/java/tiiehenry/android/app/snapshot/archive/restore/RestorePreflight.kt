@@ -10,7 +10,10 @@ import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
 import tiiehenry.android.snapshot.provider.filesystem.ExtraItemTargets
+import tiiehenry.android.snapshot.provider.filesystem.FileMd5
+import tiiehenry.android.snapshot.provider.filesystem.Md5CancelledException
 import java.nio.file.Paths
+import java.util.concurrent.CancellationException
 
 /** @property extraItemName set when [invalidPath] is an extra item target outside its domain. */
 internal class ArchiveValidationException(
@@ -21,6 +24,9 @@ internal class ArchiveValidationException(
 
 internal class ArchivePackageMismatchException(val foundPackage: String, val directoryPackage: String) :
     Exception("package $foundPackage does not match archive directory $directoryPackage")
+
+/** The preflight stopped between or inside payload checks; nothing has been modified. */
+internal class PreflightCancelledException : CancellationException("preflight cancelled")
 
 /** Restore proceeds, but the user is told what was not restored. */
 internal enum class RestoreWarning {
@@ -68,6 +74,9 @@ internal object RestorePreflight {
      * @param allowLegacyApk a digest manifest whose `{size}-{digest}` descriptor cannot be read
      *   may use `{size}` of the same version. Only a restore that verifies the extracted APKs
      *   against the digest may set it; the commit check of a new snapshot must not.
+     * @param isCancelled checked before each payload is verified; true throws
+     *   [PreflightCancelledException]. [verifyFile] stops the same way by throwing
+     *   [Md5CancelledException].
      */
     fun prepare(
         metaInfo: MetaInfo,
@@ -81,6 +90,7 @@ internal object RestorePreflight {
         readPermissions: (String) -> List<MetaPermission>? = { null },
         targetUserId: Int = metaInfo.userId,
         allowLegacyApk: Boolean = false,
+        isCancelled: () -> Boolean = { false },
     ): PreparedRestore {
         fun read(name: String, dir: String): MetaDataItem = try {
             childPath(dir, name)
@@ -122,6 +132,7 @@ internal object RestorePreflight {
         }
 
         fun verify(item: MetaDataItem, dir: String) {
+            if (isCancelled()) throw PreflightCancelledException()
             try {
                 childPath(dir, item.file)
                 if (item.md5.isNullOrBlank() || item.targetSize < 0 || !verifyFile(item, dir)) {
@@ -129,6 +140,8 @@ internal object RestorePreflight {
                 }
             } catch (e: ArchiveValidationException) {
                 throw e
+            } catch (e: Md5CancelledException) {
+                throw PreflightCancelledException().apply { initCause(e) }
             } catch (e: Exception) {
                 throw ArchiveValidationException("$dir/${item.file}", e)
             }
@@ -189,13 +202,17 @@ internal object RestorePreflight {
         throw ArchiveValidationException(path, e)
     }
 
-    /** `verifyFile` for [prepare]: the payload is a regular file of the recorded size and md5. */
-    fun verifyOnDisk(fs: IFileSystem): (MetaDataItem, String) -> Boolean = { item, dir ->
-        val path = childPath(dir, item.file)
-        fs.fileType(path) == IFileType.TYPE_FILE &&
-            fs.length(path) == item.targetSize &&
-            fs.md5(path).equals(item.md5, ignoreCase = true)
-    }
+    /**
+     * `verifyFile` for [prepare]: the payload is a regular file of the recorded size and md5.
+     * The md5 stops with [Md5CancelledException] once [isCancelled] is true.
+     */
+    fun verifyOnDisk(fs: IFileSystem, isCancelled: () -> Boolean = { false }): (MetaDataItem, String) -> Boolean =
+        { item, dir ->
+            val path = childPath(dir, item.file)
+            fs.fileType(path) == IFileType.TYPE_FILE &&
+                fs.length(path) == item.targetSize &&
+                FileMd5.of(fs, path, isCancelled).equals(item.md5, ignoreCase = true)
+        }
 
     /** Metadata can name only files inside the declared archive directory. */
     fun childPath(directory: String, child: String): String {

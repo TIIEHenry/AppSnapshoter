@@ -21,9 +21,10 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Both root services go through one binding state machine: one outstanding bind, bind posted to
  * the main thread, the caller waits off the main thread and fails fast on it, stale callbacks are
- * ignored, and a dead connection is unbound and rebound on the next call.
+ * ignored, and a dead connection is unbound and rebound on the next call. A bind that was issued
+ * and never called back runs the recovery between its unbind and the next bind.
  *
- * 验收：AS-36.1、AS-36.2、AS-37.1、AS-37.2、AS-37.3。
+ * 验收：AS-36.1、AS-36.2、AS-37.1、AS-37.2、AS-37.3、AS-37.4。
  */
 class RootServiceBindingTest {
 
@@ -33,6 +34,8 @@ class RootServiceBindingTest {
     private val bindThreads = Collections.synchronizedList(mutableListOf<Thread>())
     private val unbound = Collections.synchronizedList(mutableListOf<ServiceConnection>())
     private val changes = Collections.synchronizedList(mutableListOf<Boolean>())
+    /** Main-thread order of bind, unbind and recover calls. */
+    private val events = Collections.synchronizedList(mutableListOf<String>())
 
     /** Runs on the main thread for every bind; null leaves the attempt pending. */
     @Volatile private var onBind: ((ServiceConnection) -> Unit)? = null
@@ -51,14 +54,33 @@ class RootServiceBindingTest {
         bind = { connection ->
             bound += connection
             bindThreads += Thread.currentThread()
+            events += "bind ${bound.size}"
             onBind?.invoke(connection)
         },
-        unbind = { connection -> unbound += connection },
+        unbind = { connection ->
+            unbound += connection
+            events += "unbind ${bound.indexOf(connection) + 1}"
+        },
         postToMain = { task -> main.execute(task) },
         onMainThread = { Thread.currentThread() === mainThread.get() },
         onConnectionChanged = { connected -> changes += connected },
+        recover = {
+            check(Thread.currentThread() === mainThread.get()) { "recover off the main thread" }
+            events += "recover"
+        },
         timeoutMillis = timeoutMillis,
     )
+
+    private fun recoveries() = events.count { it == "recover" }
+
+    private fun awaitTimeout(binding: RootServiceBinding<IBinder>) {
+        try {
+            binding.await()
+            fail("expected timeout")
+        } catch (error: IllegalStateException) {
+            assertTrue(error.message, error.message!!.contains("did not connect"))
+        }
+    }
 
     private fun flushMain() = main.submit {}.get(5, TimeUnit.SECONDS)
 
@@ -142,6 +164,63 @@ class RootServiceBindingTest {
         connectEachBindTo(binder)
         assertSame(binder, binding.await())
         assertEquals(2, bound.size)
+        flushMain()
+        assertEquals("a failed bind call is not a hung launch", 0, recoveries())
+    }
+
+    @Test fun `issued bind with no callback recovers after the unbind, and the next call binds again`() {
+        val binding = binding(timeoutMillis = 200)
+        awaitTimeout(binding)
+        flushMain()
+        assertEquals(listOf("bind 1", "unbind 1", "recover"), events.toList())
+
+        val binder = FakeBinder()
+        connectEachBindTo(binder)
+        assertSame(binder, binding.await())
+        assertEquals(listOf("bind 1", "unbind 1", "recover", "bind 2"), events.toList())
+    }
+
+    @Test fun `every consecutive timeout unbinds, recovers and binds anew`() {
+        val binding = binding(timeoutMillis = 150)
+        repeat(3) { awaitTimeout(binding) }
+        flushMain()
+        assertEquals(3, bound.toSet().size)
+        assertEquals(bound.toList(), unbound.toList())
+        assertEquals(
+            listOf("bind 1", "unbind 1", "recover", "bind 2", "unbind 2", "recover", "bind 3", "unbind 3", "recover"),
+            events.toList(),
+        )
+
+        // Queued binds of abandoned attempts are served once a root process answers.
+        bound.forEach { it.onServiceConnected(null, FakeBinder()) }
+        val binder = FakeBinder()
+        connectEachBindTo(binder)
+        assertSame(binder, binding.await())
+        flushMain()
+        assertEquals(4, bound.size)
+        assertEquals(bound.take(3) + bound.take(3), unbound.toList())
+        assertTrue(binding.isConnected())
+    }
+
+    @Test fun `expired attempt found by the next request recovers before rebinding`() {
+        val binding = binding(timeoutMillis = 100)
+        binding.requestBind()
+        flushMain()
+        Thread.sleep(150)
+        binding.requestBind()
+        flushMain()
+        assertEquals(listOf("bind 1", "unbind 1", "recover", "bind 2"), events.toList())
+    }
+
+    @Test fun `attempt that expires before its bind ran does not recover`() {
+        val binding = binding(timeoutMillis = 150)
+        val release = CountDownLatch(1)
+        main.execute { release.await(5, TimeUnit.SECONDS) }
+        awaitTimeout(binding)
+        release.countDown()
+        flushMain()
+        assertTrue(bound.isEmpty())
+        assertEquals(0, recoveries())
     }
 
     @Test fun `attempt that never connects expires, is unbound, and its late callback is ignored`() {

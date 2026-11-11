@@ -116,10 +116,12 @@ MMKV 只存本机状态，位于 `{filesDir}/mmkv/`（应用私有目录），�
 
 | 实例 id | 使用方 | 键 |
 |---|---|---|
-| 默认实例 | `GlobalConfig`、`AppSuspendTracker` | 见下表；另有 `pending_unsuspend_packages`（恢复时挂起、尚待解除的应用） |
-| `group:{groupId}` | `GroupConfig` | `rootPath` |
+| 默认实例 | `GlobalConfig`、`AppSuspendTracker` | 见下表；另有 `pending_unsuspend_packages`（恢复时挂起、尚待解除的应用）、`pending_removed_group_storage`（待删除的分组 MMKV，AS-18.5） |
+| `group:{groupId}` | `GroupConfig`、`SnapGroup`、`RestoreRecordStore` | `rootPath`、`isCollapsed`、各应用的恢复记录 |
 | `groupset:{setId}` | `GroupSetConfig` | `rootPath`、`isCollapsed`、`accentColor`（读到 `groupset.json` 时以文件为准刷新，文件缺省或非法则删键回到默认色） |
 | `external_instance_access` | `ExternalAccessStore` | `state`：对外服务开关、同意名单、MCP 令牌哈希等（JSON 字符串，见 [固定实例](../../systems/snapshot/INSTANCE.md)） |
+
+分组离开登记表时，`GroupLocalStorage.discard` 立刻清空 `group:{id}`。mmap 文件留到下次进程启动、任何分组对象创建之前再删；同一 id 重新登记则保留（AS-18.5）。
 
 ### 默认实例（GlobalConfig）
 

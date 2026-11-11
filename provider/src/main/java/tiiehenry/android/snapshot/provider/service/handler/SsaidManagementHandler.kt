@@ -1,20 +1,12 @@
 package tiiehenry.android.snapshot.provider.service.handler
 
-import android.os.Build
-import android.os.HandlerThread
-import android.os.Looper
-import android.os.Process
 import android.os.RemoteException
-import com.android.providers.settings.SettingsState
-import com.android.providers.settings.SettingsStateApi26
-import com.android.providers.settings.SettingsStateApi31
-import snapshot.provider.appmanager.BuildConfig
 import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
 import java.io.File
 
 internal class SsaidManagementHandler(private val store: SsaidStore) {
 
-    constructor() : this(SsaidStore(::openSystemState))
+    constructor() : this(SsaidStore { userId -> SystemSsaidFile(File("/data/system/users/$userId/settings_ssaid.xml")) })
 
     /**
      * Null only when the app has no SSAID. Failures throw [IllegalStateException]: Binder
@@ -37,21 +29,13 @@ internal class SsaidManagementHandler(private val store: SsaidStore) {
         ssaid: String
     ): Boolean {
         return try {
-            val persisted = store.write(userId, getSsaidName(packageName, uid), ssaid, packageName)
-            if (persisted) {
-                LogHelper.i(
-                    "SsaidManagement",
-                    "setPackageSsaidAsUser",
-                    "Successfully set ssaid for $packageName"
-                )
-            } else {
-                LogHelper.e(
-                    "SsaidManagement",
-                    "setPackageSsaidAsUser",
-                    "Failed to persist ssaid for $packageName"
-                )
-            }
-            persisted
+            store.write(userId, getSsaidName(packageName, uid), ssaid, packageName)
+            LogHelper.i(
+                "SsaidManagement",
+                "setPackageSsaidAsUser",
+                "Successfully set ssaid for $packageName"
+            )
+            true
         } catch (e: Exception) {
             LogHelper.e(
                 "SsaidManagement",
@@ -63,69 +47,32 @@ internal class SsaidManagementHandler(private val store: SsaidStore) {
     }
 
     private fun getSsaidName(packageName: String, uid: Int): String {
-        return if (packageName == SettingsState.SYSTEM_PACKAGE_NAME) "userkey" else uid.toString()
+        return if (packageName == SYSTEM_PACKAGE_NAME) "userkey" else uid.toString()
+    }
+
+    private companion object {
+        const val SYSTEM_PACKAGE_NAME = "android"
     }
 }
 
 /**
- * Every call re-reads the file into a fresh [SettingsState] under one process-wide lock:
- * system_server also writes `settings_ssaid.xml`, so a state cached across calls would write
- * back stale entries.
+ * Every call re-reads the file under one process-wide lock: system_server also writes
+ * `settings_ssaid.xml`, so content cached across calls would write back stale entries.
  */
-internal class SsaidStore(private val openState: (userId: Int, lock: Any) -> SettingsState) {
+internal class SsaidStore(private val fileOf: (userId: Int) -> SsaidFile) {
 
     fun read(userId: Int, name: String): String? = synchronized(fileLock) {
-        openState(userId, fileLock).getSettingLocked(name)?.value
+        fileOf(userId).read()?.let { SsaidXml.read(it, name) }
     }
 
-    /** True only once [value] is on disk, or the file already held it. */
-    fun write(userId: Int, name: String, value: String, packageName: String): Boolean =
-        synchronized(fileLock) {
-            val state = openState(userId, fileLock)
-            if (state.insertSettingLocked(name, value, null, true, packageName)) {
-                state.persistSyncLocked()
-            } else {
-                // false also means "value unchanged", which needs no write.
-                state.getSettingLocked(name)?.value == value
-            }
-        }
+    /** Returns once [value] is on disk, or the file already held it; throws otherwise. */
+    fun write(userId: Int, name: String, value: String, packageName: String): Unit = synchronized(fileLock) {
+        val file = fileOf(userId)
+        val updated = SsaidXml.put(file.read(), name, value, packageName, file.binaryWhenNew) ?: return
+        file.replace(updated)
+    }
 
     private companion object {
         val fileLock = Any()
-    }
-}
-
-/**
- * [SettingsState] needs a looper for delayed writes. [SsaidStore] always writes through
- * [SettingsState.persistSyncLocked], so this thread only backs the constructor and lives as long
- * as the process.
- */
-private val ssaidLooper: Looper by lazy {
-    HandlerThread("ssaid_handler", Process.THREAD_PRIORITY_BACKGROUND)
-        .apply { start() }
-        .looper
-}
-
-private fun openSystemState(userId: Int, lock: Any): SettingsState {
-    val file = File("/data/system/users/$userId/settings_ssaid.xml")
-    val key = SettingsState.makeKey(SettingsState.SETTINGS_TYPE_SSAID, userId)
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        SettingsStateApi31(
-            lock,
-            file,
-            key,
-            SettingsState.MAX_BYTES_PER_APP_PACKAGE_UNLIMITED,
-            ssaidLooper,
-            BuildConfig.DEBUG
-        )
-    } else {
-        SettingsStateApi26(
-            lock,
-            file,
-            key,
-            SettingsState.MAX_BYTES_PER_APP_PACKAGE_UNLIMITED,
-            ssaidLooper,
-            BuildConfig.DEBUG
-        )
     }
 }

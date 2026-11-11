@@ -7,7 +7,6 @@ import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.bumptech.glide.Glide
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -15,8 +14,11 @@ import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
+import tiiehenry.android.app.snapshot.archive.SharedApks
+import tiiehenry.android.app.snapshot.archive.bean.MetaPackageInfo
 import tiiehenry.android.app.snapshot.archive.make.TaskSession
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
+import tiiehenry.android.app.snapshot.archive.manage.ArchiveMutation
 import tiiehenry.android.app.snapshot.archive.manage.SharedApkReclaim
 import tiiehenry.android.app.snapshot.archive.manage.succeeded
 import tiiehenry.android.app.snapshot.archive.restore.ArchiveRestorer
@@ -24,9 +26,13 @@ import tiiehenry.android.app.snapshot.databinding.ItemErrorAppBinding
 import tiiehenry.android.app.snapshot.databinding.ItemSuccessAppBinding
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.SnapGroup
+import tiiehenry.android.app.snapshot.main.launch.batch.BatchProgressCenter
+import tiiehenry.android.app.snapshot.main.launch.batch.BatchProgressState
+import tiiehenry.android.app.snapshot.main.launch.batch.BatchResultRow
 import tiiehenry.android.app.snapshot.main.launch.batch.launchGlobalBatch
 import tiiehenry.android.app.snapshot.main.launch.batch.runGroupRestoreLoop
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.GroupItemsProgressDialog
+import tiiehenry.android.app.snapshot.ui.loadAppIcon
 class TimelineBatchOperator(
     private val context: Context,
     private val coroutineScope: CoroutineScope,
@@ -52,31 +58,18 @@ class TimelineBatchOperator(
             return
         }
         onStarted()
-        val loadingDialog = GroupItemsProgressDialog(context)
-        loadingDialog.setTotalProgress(entries.size)
-        val result = BatchResult()
+        val appContext = context.applicationContext
+        val progress = BatchProgressCenter.store
         val session = TaskSession()
+        val id = progress.start(entries.size, session, forceCancel = true)
         val startTime = System.currentTimeMillis()
 
-        loadingDialog.setOnCancelListener {
-            session.cancel()
-            loadingDialog.setFinishButtonAsForceCancel { session.cancel(force = true) }
-            loadingDialog.setLabel(context.getString(R.string.timeline_batch_cancelled))
-        }
-        bindResultListeners(loadingDialog, result)
-
         launchGlobalBatch(
-            coroutineScope,
+            BatchProgressCenter.scope,
             endBatch = snapshotViewModel::endBatchOperation,
             onFinished = {
                 snapshotViewModel.loadGroups()
-                updateDialogFinishState(
-                    loadingDialog,
-                    System.currentTimeMillis() - startTime,
-                    result.succeeded.size,
-                    result.failed.size,
-                    session.isCancelled
-                )
+                progress.finish(id, System.currentTimeMillis() - startTime, session.isCancelled)
             },
         ) {
             runGroupRestoreLoop(
@@ -88,27 +81,31 @@ class TimelineBatchOperator(
                             archivedApp to TimelineRepository.resolveArchive(matchingArchives, strategy)
                         }
                 },
-                onItem = { index, _ ->
-                    val entry = entries[index]
-                    withContext(Dispatchers.Main) {
-                        loadingDialog.setProgress(index + 1)
-                        loadingDialog.setLabel(entry.appLabel)
-                        loadingDialog.setPackageName(entry.key.packageName)
-                        loadingDialog.setCurrentItem(entry.groupName)
-                    }
-                },
+                onItem = { index, _ -> progress.update(id) { progressAt(it, index, entries[index]) } },
                 onStale = { index ->
-                    result.failed.add(entries[index].key to IllegalStateException(context.getString(R.string.timeline_entry_stale)))
+                    progress.addFailed(id, failedRow(entries[index], IllegalStateException(appContext.getString(R.string.timeline_entry_stale))))
                 },
                 restore = { (archivedApp, archive), taskSession ->
-                    ArchiveRestorer.restoreArchiveSuspend(context, archivedApp, archive, session = taskSession)
+                    ArchiveRestorer.restoreArchiveSuspend(appContext, archivedApp, archive, session = taskSession)
                 },
-                onSucceeded = { index, (archivedApp, _) -> result.succeeded.add(entries[index].key to archivedApp) },
-                onFailed = { index, error -> result.failed.add(entries[index].key to error) },
+                onSucceeded = { index, (archivedApp, _) -> progress.addSucceeded(id, succeededRow(entries[index], archivedApp)) },
+                onFailed = { index, error -> progress.addFailed(id, failedRow(entries[index], error)) },
             )
         }
-        loadingDialog.show()
     }
+
+    private fun progressAt(state: BatchProgressState, index: Int, entry: TimelineEntry) = state.copy(
+        position = index + 1,
+        label = entry.appLabel,
+        packageName = entry.key.packageName,
+        currentItem = entry.groupName,
+    )
+
+    private fun succeededRow(entry: TimelineEntry, app: ArchivedApp) =
+        BatchResultRow(app, app.appInfo.label, entry.key.packageName, app.group.name)
+
+    private fun failedRow(entry: TimelineEntry, error: Exception) =
+        BatchResultRow(null, entry.appLabel, entry.key.packageName, entry.key.packageName, error)
 
     fun batchDelete(
         entries: List<TimelineEntry>,
@@ -202,11 +199,8 @@ class TimelineBatchOperator(
                 val outcome = deleteEntryArchives(
                     archives,
                     isCancelled = { session.isCancelled },
-                    isLocked = { it.metaInfo.isLocked },
-                    // Batch delete already holds the global package op.
-                    delete = {
-                        ArchiveManager.deleteArchive(archivedApp, it, packageOpHeld = true, reclaim = reclaim).succeeded
-                    },
+                    // Batch delete already holds the global package op; the lock is read from disk there.
+                    delete = { ArchiveManager.deleteArchive(archivedApp, it, packageOpHeld = true, reclaim = reclaim) },
                     deleteFailed = { IllegalStateException(context.getString(R.string.group_delete_failed)) },
                 )
                 ArchiveManager.reclaimSharedApks(reclaim)
@@ -283,61 +277,52 @@ class TimelineBatchOperator(
             return
         }
         onStarted()
-        val loadingDialog = GroupItemsProgressDialog(context)
-        loadingDialog.setTotalProgress(entries.size)
-        val result = BatchResult()
+        val appContext = context.applicationContext
+        val progress = BatchProgressCenter.store
         val session = TaskSession()
+        // Export has no interruptible task yet; force cancel equals cancel.
+        val id = progress.start(entries.size, session, forceCancel = false)
         val startTime = System.currentTimeMillis()
 
-        loadingDialog.setOnCancelListener {
-            session.cancel()
-            // Delete and export have no interruptible task yet; force cancel equals cancel.
-            loadingDialog.setFinishButtonAsForceCancel { session.cancel() }
-            loadingDialog.setLabel(context.getString(R.string.timeline_batch_cancelled))
-        }
-        bindResultListeners(loadingDialog, result)
-
         launchGlobalBatch(
-            coroutineScope,
+            BatchProgressCenter.scope,
             endBatch = snapshotViewModel::endBatchOperation,
             onFinished = {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.timeline_export_done, result.succeeded.size, result.failed.size),
-                    Toast.LENGTH_LONG
-                ).show()
-                updateDialogFinishState(
-                    loadingDialog,
-                    System.currentTimeMillis() - startTime,
-                    result.succeeded.size,
-                    result.failed.size,
-                    session.isCancelled
-                )
+                progress.state.value?.takeIf { it.id == id }?.let { state ->
+                    Toast.makeText(
+                        appContext,
+                        appContext.getString(R.string.timeline_export_done, state.succeeded.size, state.failed.size),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                progress.finish(id, System.currentTimeMillis() - startTime, session.isCancelled)
             },
         ) {
             val fs = try {
                 SnapshotApp.getInstance().fileSystem.also { it.mkdirs(destinationPath) }
             } catch (e: Exception) {
-                entries.forEach { result.failed.add(it.key to e) }
+                entries.forEach { progress.addFailed(id, failedRow(it, e)) }
                 return@launchGlobalBatch
             }
             var currentIndex = 0
             while (currentIndex < entries.size && !session.isCancelled) {
                 val entry = entries[currentIndex]
-                withContext(Dispatchers.Main) {
-                    loadingDialog.setProgress(currentIndex + 1)
-                    loadingDialog.setLabel(entry.appLabel)
-                    loadingDialog.setPackageName(entry.key.packageName)
-                    loadingDialog.setCurrentItem(entry.groupName)
-                }
+                progress.update(id) { progressAt(it, currentIndex, entry) }
 
                 try {
                     val resolved = TimelineRepository.resolveEntry(entry.key, groups, timeRange)
                     if (resolved == null) {
-                        result.failed.add(entry.key to IllegalStateException(context.getString(R.string.timeline_entry_stale)))
+                        progress.addFailed(id, failedRow(entry, IllegalStateException(appContext.getString(R.string.timeline_entry_stale))))
                     } else {
                         val (archivedApp, matchingArchives) = resolved
-                        val copies = matchingArchives.map { archive ->
+                        val apkCopies = timelineExportApkCopies(
+                            archivedApp.packageDir,
+                            timelineExportPackageDir(destinationPath, entry.key),
+                            matchingArchives.mapNotNull { it.metaInfo.packageInfo },
+                            fs::listDirOrNull,
+                        )
+                        apkCopies.map { (_, target) -> target.substringBeforeLast('/') }.distinct().forEach { fs.mkdirs(it) }
+                        val copies = apkCopies + matchingArchives.map { archive ->
                             archive.path to timelineExportTargetPath(
                                 destinationPath,
                                 entry.key,
@@ -349,25 +334,19 @@ class TimelineBatchOperator(
                             isCancelled = { session.isCancelled },
                             copyRecursively = fs::copyRecursively,
                         )
-                        recordExportEntry(
-                            allCopied = allCopied,
-                            success = entry.key to archivedApp,
-                            failure = entry.key to exportCopyFailure(session.isCancelled),
-                            succeeded = result.succeeded,
-                            failed = result.failed,
-                        )
+                        if (allCopied) progress.addSucceeded(id, succeededRow(entry, archivedApp))
+                        else progress.addFailed(id, failedRow(entry, exportCopyFailure(appContext, session.isCancelled)))
                     }
                 } catch (e: Exception) {
-                    result.failed.add(entry.key to e)
+                    progress.addFailed(id, failedRow(entry, e))
                 }
 
                 currentIndex++
             }
         }
-        loadingDialog.show()
     }
 
-    private fun exportCopyFailure(cancelled: Boolean): Exception {
+    private fun exportCopyFailure(context: Context, cancelled: Boolean): Exception {
         val message = if (cancelled) {
             context.getString(R.string.timeline_batch_cancelled)
         } else {
@@ -396,7 +375,7 @@ class TimelineBatchOperator(
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val itemBinding = ItemSuccessAppBinding.inflate(LayoutInflater.from(context), parent, false)
                 val (key, archivedApp) = items[position]
-                Glide.with(context).load(archivedApp.appInfo).error(android.R.drawable.sym_def_app_icon).into(itemBinding.appIcon)
+                itemBinding.appIcon.loadAppIcon(archivedApp.appInfo)
                 itemBinding.appLabel.text = archivedApp.appInfo.label
                 itemBinding.packageName.text = key.packageName
                 itemBinding.successInfo.text = archivedApp.group.name
@@ -416,6 +395,41 @@ internal fun timelineExportTargetPath(
     archiveName: String,
 ): String {
     return "$destinationPath/${key.groupId}/${key.userId}/${key.packageName}/$archiveName"
+}
+
+/** 导出里一个应用的包目录：快照在它下面，共享 APK 在它的 `apks/` 下，和分组里的包目录同构。 */
+internal fun timelineExportPackageDir(destinationPath: String, key: TimelineEntryKey): String =
+    timelineExportTargetPath(destinationPath, key, "").trimEnd('/')
+
+/**
+ * 导出的快照恢复时要读的共享 APK 文件，(源, 目标) 逐文件列出，目标在 [exportPackageDir] 的 `apks/` 下（AS-12.3）。
+ * 每个清单取 `{size}-{摘要}` 的描述文件和载荷；版本目录里只有旧名 `{size}` 的描述文件时取旧名（AS-02.4 的退路）。
+ * 版本目录读不到或没有对应文件时不列，导出照常，和源快照一样缺 APK。
+ */
+internal fun timelineExportApkCopies(
+    packageDir: String,
+    exportPackageDir: String,
+    packages: List<MetaPackageInfo>,
+    listDir: (String) -> List<String>?,
+): List<Pair<String, String>> {
+    val copies = LinkedHashSet<Pair<String, String>>()
+    val listings = HashMap<Long, List<String>>()
+    for (pkg in packages) {
+        val sourceDir = SharedApks.dir(packageDir, pkg.versionCode)
+        val names = listings.getOrPut(pkg.versionCode) {
+            try { listDir(sourceDir) } catch (_: Exception) { null }.orEmpty()
+        }
+        val stem = SharedApks.stem(pkg)
+        val legacyStem = pkg.size.toString()
+        val chosen = when {
+            SharedApks.descriptorName(pkg) in names -> stem
+            !pkg.apkDigest.isNullOrBlank() && SharedApks.legacyDescriptorName(pkg) in names -> legacyStem
+            else -> continue
+        }
+        val targetDir = SharedApks.dir(exportPackageDir, pkg.versionCode)
+        names.filter { SharedApks.belongsTo(it, chosen) }.forEach { copies += "$sourceDir/$it" to "$targetDir/$it" }
+    }
+    return copies.toList()
 }
 
 /** 覆盖已有目标：同一目录再次导出，或重试上次中途失败、留下半成品的快照，都必须能成功。 */
@@ -438,11 +452,11 @@ internal class EntryDeleteOutcome(
     val failure: Exception?,
 )
 
+/** 是否锁定只看 [delete] 在包级锁内读到的磁盘清单（[ArchiveMutation.Locked]），不看内存里的副本。 */
 internal suspend fun <A> deleteEntryArchives(
     archives: List<A>,
     isCancelled: () -> Boolean,
-    isLocked: (A) -> Boolean,
-    delete: suspend (A) -> Boolean,
+    delete: suspend (A) -> ArchiveMutation,
     deleteFailed: () -> Exception,
 ): EntryDeleteOutcome {
     var deletedAny = false
@@ -450,26 +464,14 @@ internal suspend fun <A> deleteEntryArchives(
     var failure: Exception? = null
     for (archive in archives) {
         if (isCancelled()) break
-        if (isLocked(archive)) {
-            skippedLocked++
-            continue
-        }
         try {
-            if (delete(archive)) deletedAny = true
-            else if (failure == null) failure = deleteFailed()
+            when (val result = delete(archive)) {
+                ArchiveMutation.Locked -> skippedLocked++
+                else -> if (result.succeeded) deletedAny = true else if (failure == null) failure = deleteFailed()
+            }
         } catch (e: Exception) {
             if (failure == null) failure = e
         }
     }
     return EntryDeleteOutcome(deletedAny, skippedLocked, failure)
-}
-
-internal fun <S, F> recordExportEntry(
-    allCopied: Boolean,
-    success: S,
-    failure: F,
-    succeeded: MutableList<S>,
-    failed: MutableList<F>,
-) {
-    if (allCopied) succeeded.add(success) else failed.add(failure)
 }

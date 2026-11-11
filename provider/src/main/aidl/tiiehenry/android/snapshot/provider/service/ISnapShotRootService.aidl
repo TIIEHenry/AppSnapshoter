@@ -97,4 +97,6 @@ interface ISnapShotRootService {
     TarExtractResult extractTarFromFd(in ParcelFileDescriptor input, String targetDir);
     // rename(2) when both paths and their resolved parents are in the extraction domain; target must not exist.
     boolean moveExtracted(String source, String target);
+    // Deletes only an exact `.{package}.extract-{uuid}` inside the extraction domain, without following symlinks.
+    boolean deleteExtractScratch(String path);
 }

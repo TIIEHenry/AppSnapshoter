@@ -7,7 +7,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.bumptech.glide.Glide
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -29,8 +28,11 @@ import tiiehenry.android.app.snapshot.group.BusyReason
 import tiiehenry.android.app.snapshot.group.appOpKey
 import tiiehenry.android.app.snapshot.archive.make.SnapshotWarning
 import tiiehenry.android.app.snapshot.archive.make.snapshotWarningsText
+import tiiehenry.android.app.snapshot.main.launch.batch.BatchArchiveOutcome
 import tiiehenry.android.app.snapshot.main.launch.batch.ItemPackageOp
 import tiiehenry.android.app.snapshot.main.launch.batch.archiveSequentially
+import tiiehenry.android.app.snapshot.main.launch.batch.batchArchiveOutcome
+import tiiehenry.android.app.snapshot.ui.loadAppIcon
 import tiiehenry.android.app.snapshot.archive.make.TaskSession
 import tiiehenry.android.app.snapshot.main.launch.makearchive.SnapshotCreator
 import tiiehenry.android.app.snapshot.main.launch.makearchive.SuccessSnapshotInfo
@@ -159,8 +161,15 @@ class GroupBatchArchiver(
                 )
             },
             endBatch = snapshotViewModel::endBatchOperation,
-            onFinished = { cancelled ->
-                finishBatch(loadingDialog, group, erroredList, succeedList, totalStartTime, cancelled)
+            onFinished = { stoppedEarly ->
+                val outcome = batchArchiveOutcome(
+                    total = apps.size,
+                    succeeded = synchronized(succeedList) { succeedList.size },
+                    failed = erroredList.size,
+                    stoppedEarly = stoppedEarly,
+                    cancelRequested = session.isCancelled,
+                )
+                finishBatch(loadingDialog, group, succeedList, totalStartTime, outcome)
             },
         )
     }
@@ -168,24 +177,31 @@ class GroupBatchArchiver(
     private fun finishBatch(
         loadingDialog: GroupItemsProgressDialog,
         group: SnapGroup,
-        erroredList: Map<ArchivedApp, Exception>,
         succeedList: List<SuccessSnapshotInfo>,
         totalStartTime: Long,
-        cancelled: Boolean,
+        outcome: BatchArchiveOutcome,
     ) {
         onRefresh(group)
         snapshotViewModel.loadGroups()
         updateDialogFinishState(
             loadingDialog, System.currentTimeMillis() - totalStartTime,
-            succeedList.size, erroredList.size, cancelled,
+            outcome.succeeded, outcome.failed, outcome.cancelled,
         )
-        val warned = succeedList.count { it.warnings.isNotEmpty() }
-        if (warned > 0) {
-            loadingDialog.setPackageName(context.getString(R.string.group_batch_archive_warning_summary, warned))
+        val stoppedSummary = if (outcome.cancelled) {
+            context.getString(R.string.group_batch_archive_stopped_summary, outcome.finished, outcome.unfinished)
+        } else {
+            null
         }
+        val warned = succeedList.count { it.warnings.isNotEmpty() }
+        val warningSummary = if (warned > 0) {
+            context.getString(R.string.group_batch_archive_warning_summary, warned)
+        } else {
+            null
+        }
+        loadingDialog.setPackageName(listOfNotNull(stoppedSummary, warningSummary).joinToString("\n"))
         Toast.makeText(
             context,
-            if (cancelled) R.string.group_batch_archive_cancelled else R.string.group_batch_archive_complete,
+            stoppedSummary ?: context.getString(R.string.group_batch_archive_complete),
             Toast.LENGTH_SHORT,
         ).show()
     }
@@ -337,7 +353,7 @@ class GroupBatchArchiver(
     }
 
     private fun loadAppIcon(view: android.widget.ImageView, app: ArchivedApp) {
-        Glide.with(context).load(app.appInfo).error(android.R.drawable.sym_def_app_icon).into(view)
+        view.loadAppIcon(app.appInfo)
     }
 
     private fun formatDuration(ms: Long): String {

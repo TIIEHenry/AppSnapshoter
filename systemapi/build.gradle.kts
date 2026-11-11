@@ -26,11 +26,6 @@ android {
             "-Xlint:deprecation"
         ))
     }
-
-    testOptions {
-        // SettingsState classes create ArrayMap/ArraySet in static and field initializers.
-        unitTests.isReturnDefaultValues = true
-    }
 }
 
 kotlin {

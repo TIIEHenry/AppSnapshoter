@@ -32,6 +32,7 @@ import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.appOpKey
 import tiiehenry.android.app.snapshot.group.busyMessageRes
+import tiiehenry.android.app.snapshot.group.packageDirInGroup
 import tiiehenry.android.app.snapshot.main.launch.exception.ArchiveFailedException
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.IItemProgressDialog
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.ItemProgressDialog
@@ -118,6 +119,16 @@ class SnapshotCreator(
             val packageDir = item.packageDir
             val packageName = item.appInfo.packageName
             val userId = item.appInfo.userId
+            val groupRoot = group.path
+            if (!packageDirInGroup(packageDir, groupRoot)) {
+                Log.e(TAG, "createSnapshot refused: dir=$packageDir not under group=${group.id} root=$groupRoot")
+                withContext(Dispatchers.Main) {
+                    val ex = ArchiveFailedException(context.getString(R.string.snapshot_group_mismatch, packageDir, group.name))
+                    reportError(ex)
+                    callback?.onError(ex)
+                }
+                return@launchWithFinish
+            }
             val guard = tiiehenry.android.app.snapshot.repository.AppDataRepository.getInstance().packageOpGuard
             val packageOp = beginSnapshotPackageOp(
                 packageDir,

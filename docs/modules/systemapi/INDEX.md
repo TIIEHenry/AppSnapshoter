@@ -3,7 +3,7 @@ title: "systemapi 模块"
 type: module
 status: active
 updated: 2026-11-07
-summary: "Android 框架内部类桩，25 个文件，XML/Settings/系统属性实现"
+summary: "Android 框架内部类桩，21 个文件，XML/系统属性实现"
 ---
 
 # systemapi 模块
@@ -14,7 +14,9 @@ summary: "Android 框架内部类桩，25 个文件，XML/Settings/系统属性�
 
 ## 概述
 
-提供 Android Framework 内部类的完整实现桩（非空壳），使 `provider` 在编译时可以引用这些类。24 个源文件。本模块不引用 app 的包名或 `BuildConfig`：`SettingsStateApi26` 与 `SettingsStateApi31` 是否在内存里记录最近 20 次操作（`mHistoricalOperations`）由构造参数 `recordHistory` 决定，`SsaidManagementHandler` 传 `provider` 自己的 `BuildConfig.DEBUG`。两者写盘时先在锁内复制当前设置代际，再在锁外写入，避免序列化正在被修改的表。
+提供 Android Framework 内部类的完整实现桩（非空壳），使 `provider` 在编译时可以引用这些类。21 个源文件。本模块不引用 app 的包名或 `BuildConfig`。同名类在设备的启动类路径上存在时，运行时用的是系统那份，所以调用方只能用系统版本也有的方法（例如 `XmlUtils.makeTyped` 在 Android 12 以前的系统里没有）。
+
+原来的 `SettingsState`、`SettingsStateApi26`、`SettingsStateApi31` 已删除（2026-11-07，agent:ssaid-fixer）：它们整份重写 `settings_ssaid.xml`，把版本 -1 抬成 121、去掉 `tag="null"`，root 进程新建的文件还是 `root:root 0644`。SSAID 现在由 `provider` 的 `SsaidXml` 逐条编辑，见 [provider 模块](../provider/INDEX.md) 与 AS-03.7、AS-03.8。
 
 ## 关键类
 
@@ -35,15 +37,6 @@ summary: "Android 框架内部类桩，25 个文件，XML/Settings/系统属性�
 | `HexDump`、`ModifiedUtf8` | 编码工具 |
 | `XmlUtils`、`XmlPullParserWrapper`、`XmlSerializerWrapper` | XML 工具 |
 
-### Settings Provider
-| 类 | 职责 |
-|---|------|
-| `SettingsState` | 设置状态管理接口。`persistSyncLocked()` 撤掉待执行的延迟写，在调用线程写盘并返回是否成功，失败不重排 |
-| `SettingsStateApi26` | API 26+ 实现（SSAID 读写）。写盘前在锁内按 `mWriteGeneration` 复制 `Setting`，再在锁外序列化 |
-| `SettingsStateApi31` | API 31+ 实现（SSAID 读写），写盘顺序与 Api26 相同 |
-
-两个实现在文件不存在、或文件为 0 字节（Api31 还要求没有 `.fallback`）时按新文件处理，版本记为 `SETTINGS_VERSION_NEW_ENCODING`（121）；写盘经 `versionForWrite` 兜底，版本不低于 121，`null` 属性不落成 `"null"`。单测：`systemapi/src/test/.../SettingsStateEncodingTest`。
-
 ### 其他
 | 类 | 职责 |
 |---|------|
@@ -55,5 +48,5 @@ summary: "Android 框架内部类桩，25 个文件，XML/Settings/系统属性�
 
 ## 依赖关系
 
-- 只被 `provider` 模块引用（SsaidManagementHandler 使用 SettingsState，FileSystemHandler 使用 XML 工具）
+- 只被 `provider` 模块引用（`SsaidXml` 用 `KXmlParser`、`FastXmlSerializer` 和二进制 XML 读写 `settings_ssaid.xml`，`SystemSsaidFile` 读 `XmlApi30.ENABLE_BINARY_DEFAULT`）
 - 无模块依赖

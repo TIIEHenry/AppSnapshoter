@@ -42,7 +42,7 @@ class GroupActionsController(
         archiver = GroupBatchArchiver(binding.root.context, viewModel.viewModelScope, snapshotViewModel) { g ->
             notifyRefreshed(g)
         }
-        restorer = GroupBatchRestorer(binding.root.context, viewModel.viewModelScope, snapshotViewModel) { g ->
+        restorer = GroupBatchRestorer(binding.root.context, snapshotViewModel) { g ->
             notifyRefreshed(g)
         }
 

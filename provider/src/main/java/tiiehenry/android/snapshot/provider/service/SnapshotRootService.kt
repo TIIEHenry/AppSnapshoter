@@ -254,5 +254,8 @@ class SnapshotRootService : RootService() {
 
         override fun moveExtracted(source: String, target: String): Boolean =
             fileSystem.moveExtracted(source, target)
+
+        override fun deleteExtractScratch(path: String): Boolean =
+            fileSystem.deleteExtractScratch(path)
     }
 }

@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.archive.manage.PackageDirSweeper
 import tiiehenry.android.app.snapshot.config.GlobalConfig
+import tiiehenry.android.app.snapshot.config.GroupLocalStorage
 import tiiehenry.android.app.snapshot.group.AddAppItemResult
 import tiiehenry.android.app.snapshot.group.AddAppsResult
 import tiiehenry.android.app.snapshot.group.ArchiveRoot
@@ -599,7 +600,7 @@ class AppDataRepository private constructor() {
         }
         GlobalConfig.groups = result.groups
         for (id in result.removedIds) {
-            SnapGroup(id).config.mmkv.clearAll()
+            GroupLocalStorage.discard(id)
         }
         set.groupOrder = result.groupOrder
         set.save()
@@ -674,7 +675,7 @@ class AppDataRepository private constructor() {
                     )
                     if (!plan.success) return@withLock false
                     GlobalConfig.groups = plan.groups
-                    plan.clearMemberIds.forEach { SnapGroup(it).config.mmkv.clearAll() }
+                    plan.clearMemberIds.forEach { GroupLocalStorage.discard(it) }
                     GlobalConfig.archiveRoots = plan.archiveRoots
                     set.config.clearLocal()
                     reloadGroupsLocked(context, fileSystem, appManager)
@@ -943,7 +944,7 @@ class AppDataRepository private constructor() {
                     GlobalConfig.archiveRoots = GlobalConfig.archiveRoots.filterNot {
                         it is ArchiveRoot.Group && it.groupId == groupId
                     }
-                    group.config.mmkv.clearAll()
+                    GroupLocalStorage.discard(groupId)
 
                     val setId = UUID.randomUUID().toString().substring(0, 7)
                     val set = SnapGroupSet(setId)
@@ -1300,7 +1301,7 @@ class AppDataRepository private constructor() {
                         GlobalConfig.archiveRoots = GlobalConfig.archiveRoots.filterNot {
                             it is ArchiveRoot.Group && it.groupId == groupId
                         }
-                        group.config.mmkv.clearAll()
+                        GroupLocalStorage.discard(groupId)
                     }
                     if (!success) {
                         Log.w(TAG, "deleteGroup failed; registration retained: $originalPath")

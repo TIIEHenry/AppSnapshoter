@@ -78,5 +78,6 @@ private class SizeFileSystem(
     override fun cleanDir(path: String) = error("unused")
     override fun move(sourcePath: String, targetPath: String) = error("unused")
     override fun moveExtracted(sourcePath: String, targetPath: String) = error("unused")
+    override fun deleteExtractScratch(path: String) = error("unused")
     override fun copyRecursively(source: String, target: String, overwrite: Boolean) = error("unused")
 }

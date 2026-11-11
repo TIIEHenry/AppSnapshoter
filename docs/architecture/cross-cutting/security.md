@@ -68,12 +68,12 @@ ProvidersImpl ←── AIDL ──→ SnapshotRootService.Impl
 ### ParcelFileDescriptor 安全
 
 - 压缩和解压的字节流用 `ParcelFileDescriptor` 传递
-- 一部分 AIDL 仍接收路径并在 Root 侧打开，例如 `openFile`、`readText`、`extractTar`。`callTarCli` 的三个路径限定在本应用缓存目录内；`extractTar`、`extractTarFromFd` 的目标目录由 `RootExtractTargets` 按原路径和解析后的真实路径各判断一次，`moveExtracted` 的源和目标、`callTarCli` 打包形状的每个成员也各判断一次（AS-06.7、AS-06.8）
+- 一部分 AIDL 仍接收路径并在 Root 侧打开，例如 `openFile`、`readText`、`extractTar`。`callTarCli` 的三个路径限定在本应用缓存目录内；`extractTar`、`extractTarFromFd` 的目标目录由 `RootExtractTargets` 按原路径和解析后的真实路径各判断一次，`moveExtracted` 的源和目标、`deleteExtractScratch` 的路径（另要求名字严格是 `.{包名}.extract-{uuid}`）、`callTarCli` 打包形状的每个成员也各判断一次（AS-06.7、AS-06.8、AS-38.3）
 - `extractTarFromFd` 和 `writeText` 的内容使用调用方已经打开的描述符
 
 ### Handler 领域隔离
 
-Root 服务内 4 个 Handler 各自封装一个领域。应用管理会通过 `NativeFileSystem.calculateTreeSize` 统计目录大小。文件系统 Handler 不碰运行时权限和 AppOps，但负责恢复后的属主与 SELinux 上下文还原。SSAID Handler 使用自己的 HandlerThread。
+Root 服务内 4 个 Handler 各自封装一个领域。应用管理会通过 `NativeFileSystem.calculateTreeSize` 统计目录大小。文件系统 Handler 不碰运行时权限和 AppOps，但负责恢复后的属主与 SELinux 上下文还原。SSAID Handler 改写的 `settings_ssaid.xml` 里有派生 SSAID 用的 `userkey`：写回经临时文件原子替换，替换前临时文件已带上原文件的属主、权限位和 SELinux 标签（原文件缺失或为 root 属主时用 system:system 0600），不会让它对更多进程可读，也不妨碍 system_server 原地改写（AS-03.7）。
 
 ## 对外控制面
 

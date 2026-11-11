@@ -42,7 +42,8 @@ summary: "按时间区域跨分组浏览快照，热力图、搜索、多选批�
 - **热力图**：`TimelineHeatmapView` 颜色深浅表示快照密度
 - **搜索**：`CollapsibleSearchController` + `layout_search_field`；Chip 行右侧图标展开，`TimelineTextHighlight` 高亮匹配文本
 - **粘性头部**：`TimelineStickyHeaderDecoration` 日期分组标题固定顶部
-- **批量操作**：长按进入多选后，`TimelineBatchOperator` 执行恢复/删除/导出；导出覆盖目标目录里已有的同名内容，只有拿到全局批处理锁才清空多选（AS-12）
+- **批量操作**：长按进入多选后，`TimelineBatchOperator` 执行恢复/删除/导出。删除在包级锁内以磁盘清单的 `locked` 为准，已锁定的不删（AS-41）。导出覆盖目标目录里已有的同名内容，只有拿到全局批处理锁才清空多选（AS-12）。恢复和导出跑在 `BatchProgressCenter.scope`，进度框由 `MainActivity` 的 `BatchProgressHost` 按进程级状态显示，离开时间线页或 Activity 重建都不中断（AS-39）
+- **导出布局**：`{目标}/{分组 id}/{userId}/{包名}/` 与分组里的包目录同构，下面是快照目录和 `apks/{versionCode}/`；共享 APK 的描述文件与载荷随快照一起复制，只有旧名 `{size}` 时取旧名，拿到别处可以直接作为包目录恢复（AS-12.3）
 - **恢复策略**：`RestoreStrategyDialog` 选择 NEWEST_FIRST 或 OLDEST_FIRST
 
 ## 数据流
@@ -56,8 +57,8 @@ graph TD
     E --> F[TimelineFragment]
     F -->|多选| G[TimelineBatchOperator]
     G -->|恢复| H[ArchiveRestorer]
-    G -->|删除| I[deleteRecursively]
-    G -->|导出| J[copyRecursively]
+    G -->|删除未锁定快照| I[ArchiveManager.deleteArchive]
+    G -->|导出快照与共享 APK| J[copyRecursively]
 ```
 
 ## 设计文档

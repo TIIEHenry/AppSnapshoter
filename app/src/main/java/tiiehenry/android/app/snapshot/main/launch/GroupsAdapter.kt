@@ -63,9 +63,14 @@ class GroupsAdapter(
         private const val VIEW_TYPE_SET = 1
         private const val VIEW_TYPE_GROUP = 2
         private const val VIEW_TYPE_EMPTY_HINT = 3
-        private val appItemViewPool = RecyclerView.RecycledViewPool().apply {
-            setMaxRecycledViews(0, 24)
-        }
+    }
+
+    /**
+     * 各分组卡片的格子共用这一个池。不能放进 companion：池里的格子持有创建它的 Activity，
+     * Activity 重建（如切深色模式）后再被取出来 bind 会向已销毁的 Activity 发起图标加载。
+     */
+    private val appItemViewPool = RecyclerView.RecycledViewPool().apply {
+        setMaxRecycledViews(0, 24)
     }
 
     override fun getItemViewType(position: Int): Int = when (getItem(position)) {
@@ -92,7 +97,7 @@ class GroupsAdapter(
                 val binding = ItemGroupBinding.inflate(
                     LayoutInflater.from(parent.context), parent, false
                 )
-                GroupViewHolder(binding, viewModel, snapshotViewModel, fragmentManager)
+                GroupViewHolder(binding, viewModel, snapshotViewModel, fragmentManager, appItemViewPool)
             }
         }
     }
@@ -172,7 +177,8 @@ class GroupsAdapter(
         val binding: ItemGroupBinding,
         private val viewModel: LauncherViewModel,
         private val snapshotViewModel: SnapshotViewModel,
-        val fragmentManager: FragmentManager
+        val fragmentManager: FragmentManager,
+        appItemViewPool: RecyclerView.RecycledViewPool,
     ) : RecyclerView.ViewHolder(binding.root) {
 
         var isSortMode = false

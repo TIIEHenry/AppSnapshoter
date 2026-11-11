@@ -13,9 +13,32 @@ internal fun extractScratch(targetDir: String, token: String): ExtractScratch {
     val parent = if (slash <= 0) "/" else normalized.substring(0, slash)
     val name = normalized.substring(slash + 1).ifEmpty { "root" }
     return ExtractScratch(
-        temp = "$parent/.$name.extract-$token",
-        backup = "$parent/.$name.backup-$token"
+        temp = "$parent/${ExtractScratchNames.temp(name, token)}",
+        backup = "$parent/${ExtractScratchNames.backup(name, token)}"
     )
+}
+
+/**
+ * Names [extractScratch] gives the sibling directories of an extraction target.
+ *
+ * Only an exact `.{package}.extract-{uuid}` counts as a leftover of a data-directory restore and may
+ * be swept. `.backup-` directories are never swept: between the two renames of
+ * [publishExtractedDirectory] the backup is the only copy of the app's previous data.
+ */
+object ExtractScratchNames {
+    private const val EXTRACT = ".extract-"
+    private const val BACKUP = ".backup-"
+    private val LEFTOVER = Regex(
+        "\\.([A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+)\\.extract-" +
+            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    )
+
+    fun temp(targetName: String, token: String): String = ".$targetName$EXTRACT$token"
+
+    fun backup(targetName: String, token: String): String = ".$targetName$BACKUP$token"
+
+    /** The package whose extraction left [name] behind; null unless [name] is exactly `.{package}.extract-{uuid}`. */
+    fun leftoverOwner(name: String): String? = LEFTOVER.matchEntire(name)?.groupValues?.get(1)
 }
 
 internal fun shouldCommitExtract(cancelled: Boolean, extracted: Boolean): Boolean =
