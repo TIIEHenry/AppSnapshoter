@@ -52,7 +52,7 @@ summary: "JNI ZSTD 压缩，内嵌 zstd-jni 库，流式压缩/解压"
 
 ## 构建
 
-- NDK 25.2.9519653 + CMake 3.22.1
+- NDK 25.2.9519653 + CMake 3.22.1。链接加 `-Wl,-z,max-page-size=16384`，LOAD 段按 16 KB 对齐。
 - 内置完整 zstd C 源码
 
 ## 相关系统

@@ -24,7 +24,9 @@ object PermissionRestorer {
     /**
      * @param metaPermissions permissions checked by [RestorePreflight]; null when the
      *   snapshot has none to restore (the preflight already produced a warning).
-     * @return warnings for side state that was not written back; permission failures throw.
+     * @return warnings for side state that was not written back. Permission write failures
+     *   are attempted through the list, then SSAID, then the fixed-permission file; a
+     *   non-empty failure list throws [PermissionRestoreException] carrying the SSAID warnings.
      */
     internal suspend fun restorePermissions(
         loadingDialog: tiiehenry.android.app.snapshot.main.launch.makearchive.progress.IItemProgressDialog,
@@ -54,54 +56,84 @@ object PermissionRestorer {
             loadingDialog.setItemMessage(app.getString(R.string.archive_restoring_permissions))
             loadingDialog.setItemStatus(app.getString(R.string.ellipsis))
         }
-        val newFixedPermissions = mutableListOf<String>()
-        if (!metaPermissions.isNullOrEmpty()) {
-            Log.i(TAG, "Permissions size: ${metaPermissions.size}...")
-            val uid = appManager.getPackageUid(packageName, userId)
-            val user = appManager.getUserHandle(userId)
-            newFixedPermissions += writeArchivedPermissions(
-                permissions = metaPermissions.map { metaPermission ->
-                    ArchivedPermission(
-                        metaPermission.name,
-                        metaPermission.isGranted,
-                        metaPermission.op,
-                        metaPermission.mode,
+        return completePermissionRestore(
+            writePermissions = {
+                if (metaPermissions.isNullOrEmpty()) {
+                    Log.i(TAG, "未找到权限数据或权限列表为空")
+                    PermissionWriteReport(emptyList(), emptyList())
+                } else {
+                    Log.i(TAG, "Permissions size: ${metaPermissions.size}...")
+                    val uid = appManager.getPackageUid(packageName, userId)
+                    val user = appManager.getUserHandle(userId)
+                    val report = writeArchivedPermissions(
+                        permissions = metaPermissions.map { metaPermission ->
+                            ArchivedPermission(
+                                metaPermission.name,
+                                metaPermission.isGranted,
+                                metaPermission.op,
+                                metaPermission.mode,
+                            )
+                        },
+                        fixedNames = fixedPermissions,
+                        uid = uid,
+                        userPresent = user != null,
+                        packageName = packageName,
+                        resetAppOps = { appManager.resetAppOps(userId, packageName) },
+                        setOpsMode = { op, mode -> appManager.setOpsMode(op, uid, packageName, mode) },
+                        grant = { name -> appManager.grantRuntimePermission(packageName, name, user!!) },
+                        revoke = { name -> appManager.revokeRuntimePermission(packageName, name, user!!) },
                     )
-                },
-                fixedNames = fixedPermissions,
-                uid = uid,
-                userPresent = user != null,
-                packageName = packageName,
-                resetAppOps = { appManager.resetAppOps(userId, packageName) },
-                setOpsMode = { op, mode -> appManager.setOpsMode(op, uid, packageName, mode) },
-                grant = { name -> appManager.grantRuntimePermission(packageName, name, user!!) },
-                revoke = { name -> appManager.revokeRuntimePermission(packageName, name, user!!) },
-            )
-            newFixedPermissions.forEach { name ->
-                Log.w(TAG, "权限 $name 是不可变更的类型，添加到固定列表")
-            }
-            Log.i(TAG, "已恢复 ${metaPermissions.size} 个权限")
-        } else {
-            Log.i(TAG, "未找到权限数据或权限列表为空")
-        }
-
-        val ssaidWarnings = restoreSsaid(archiveItem.metaInfo.ssaid) { ssaid ->
-            appManager.setPackageSsaidAsUser(packageName, userId, ssaid)
-        }
-
-        if (newFixedPermissions.isNotEmpty()) {
-            try {
-                val str = JSON.toJSONString(fixedPermissions, JSONWriter.Feature.PrettyFormat)
-                fixedPermissionsFile.writeText(str)
-                Log.i(TAG, "已保存 ${fixedPermissions.size} 个不可变更的权限")
-            } catch (e: Exception) {
-                Log.e(TAG, "保存 fixed_permissions.json 失败：${e.message}")
-            }
-        }
-        if (ssaidWarnings.isNotEmpty()) {
-            Log.e(TAG, "setPackageSsaidAsUser failed for $packageName")
-        }
-        return ssaidWarnings
+                    report.recordedFixed.forEach { name ->
+                        Log.w(TAG, "权限 $name 是不可变更的类型，添加到固定列表")
+                    }
+                    if (report.failedNames.isEmpty()) {
+                        Log.i(TAG, "已恢复 ${metaPermissions.size} 个权限")
+                    } else {
+                        Log.w(TAG, "权限写回未完成: ${report.failedNames.joinToString(", ")}")
+                    }
+                    report
+                }
+            },
+            writeSsaid = {
+                val ssaidWarnings = restoreSsaid(archiveItem.metaInfo.ssaid) { ssaid ->
+                    appManager.setPackageSsaidAsUser(packageName, userId, ssaid)
+                }
+                if (ssaidWarnings.isNotEmpty()) {
+                    Log.e(TAG, "setPackageSsaidAsUser failed for $packageName")
+                }
+                ssaidWarnings
+            },
+            saveFixed = { recorded ->
+                if (recorded.isNotEmpty()) {
+                    try {
+                        val str = JSON.toJSONString(fixedPermissions, JSONWriter.Feature.PrettyFormat)
+                        fixedPermissionsFile.writeText(str)
+                        Log.i(TAG, "已保存 ${fixedPermissions.size} 个不可变更的权限")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "保存 fixed_permissions.json 失败：${e.message}")
+                    }
+                }
+            },
+            failureMessage = { failedNames, ssaidWarnings ->
+                val names = failedNames.joinToString(", ")
+                val warningText = ssaidWarnings.map { warning ->
+                    when (warning) {
+                        RestoreWarning.SSAID_RESTORE_FAILED ->
+                            app.getString(R.string.archive_ssaid_restore_failed)
+                        else -> warning.name
+                    }
+                }.distinct().joinToString("\n")
+                if (warningText.isEmpty()) {
+                    app.getString(R.string.archive_permission_restore_incomplete, names)
+                } else {
+                    app.getString(
+                        R.string.archive_permission_restore_incomplete_with_warning,
+                        names,
+                        warningText,
+                    )
+                }
+            },
+        )
     }
 }
 
@@ -125,11 +157,56 @@ internal data class ArchivedPermission(
 internal fun isUnchangeablePermissionType(isRemoteException: Boolean, message: String?): Boolean =
     isRemoteException && message?.contains("not a changeable permission type") == true
 
+internal data class PermissionWriteReport(
+    val recordedFixed: List<String>,
+    val failedNames: List<String>,
+)
+
+/** Permission write-back failed after the remaining entries and SSAID were still attempted. */
+internal class PermissionRestoreException(
+    message: String,
+    val warnings: List<RestoreWarning>,
+) : Exception(message) {
+    /** Batch failure details show [toString]; keep it to the user-facing text. */
+    override fun toString(): String = message.orEmpty()
+}
+
+/**
+ * Writes every archived permission, then SSAID, then persists newly fixed names.
+ * One failed entry does not skip the rest of [writePermissions]'s work: that lambda
+ * collects failures. This function then writes SSAID and saves fixed names before
+ * throwing [PermissionRestoreException] when [PermissionWriteReport.failedNames] is
+ * not empty. The exception carries the SSAID warnings.
+ *
+ * [writePermissions] still fails immediately when the uid or user handle is missing,
+ * or when resetting app ops fails, and this function does not catch that.
+ */
+internal fun completePermissionRestore(
+    writePermissions: () -> PermissionWriteReport,
+    writeSsaid: () -> List<RestoreWarning>,
+    saveFixed: (List<String>) -> Unit,
+    failureMessage: (failedNames: List<String>, ssaidWarnings: List<RestoreWarning>) -> String,
+): List<RestoreWarning> {
+    val report = writePermissions()
+    val ssaidWarnings = writeSsaid()
+    saveFixed(report.recordedFixed)
+    if (report.failedNames.isNotEmpty()) {
+        throw PermissionRestoreException(
+            failureMessage(report.failedNames, ssaidWarnings),
+            ssaidWarnings,
+        )
+    }
+    return ssaidWarnings
+}
+
 /**
  * After [resetAppOps], every archived op other than [opNone] is written back.
  * Names already in [fixedNames] skip runtime grant/revoke only.
- * [setOpsMode] and ordinary grant/revoke failures propagate.
- * A remote "not a changeable permission type" grant is recorded into [fixedNames].
+ * A failed mode, grant, or revoke is recorded by permission name and the loop continues,
+ * including grant or revoke of the same entry after its mode write failed.
+ * A remote "not a changeable permission type" grant is recorded into [fixedNames]
+ * and is not a failure. Missing uid or user, and a failed [resetAppOps], still throw
+ * before any entry is written.
  */
 internal fun writeArchivedPermissions(
     permissions: List<ArchivedPermission>,
@@ -145,8 +222,8 @@ internal fun writeArchivedPermissions(
         isUnchangeablePermissionType(error is RemoteException, error.message)
     },
     opNone: Int = AppPermission.OP_NONE,
-): List<String> {
-    if (permissions.isEmpty()) return emptyList()
+): PermissionWriteReport {
+    if (permissions.isEmpty()) return PermissionWriteReport(emptyList(), emptyList())
     if (uid == -1 || !userPresent) {
         throw IllegalStateException("Failed to get uid or user handle for $packageName")
     }
@@ -154,13 +231,18 @@ internal fun writeArchivedPermissions(
         throw IllegalStateException("Failed to reset app ops for $packageName")
     }
     val recorded = mutableListOf<String>()
+    val failedNames = mutableListOf<String>()
+    fun noteFailure(name: String) {
+        if (name !in failedNames) failedNames += name
+    }
     for (permission in permissions) {
         if (permission.op != opNone) {
-            if (!setOpsMode(permission.op, permission.mode)) {
-                throw IllegalStateException(
-                    "Failed to set app op ${permission.op} for $packageName",
-                )
+            val wroteMode = try {
+                setOpsMode(permission.op, permission.mode)
+            } catch (_: Exception) {
+                false
             }
+            if (!wroteMode) noteFailure(permission.name)
         }
         if (permission.name in fixedNames) continue
         try {
@@ -170,9 +252,9 @@ internal fun writeArchivedPermissions(
                 fixedNames.add(permission.name)
                 recorded.add(permission.name)
             } else {
-                throw error
+                noteFailure(permission.name)
             }
         }
     }
-    return recorded
+    return PermissionWriteReport(recorded, failedNames)
 }

@@ -30,7 +30,7 @@ summary: "独占归属由 repository+Guard 强制；共享组不参与冲突；�
 
 分组默认 **独占**：同一 `(packageName, userId)` 至多属于一个独占组。可选将组设为 **共享**，其成员不占用归属、不参与冲突检测。向独占组添加应用时若已在其它独占组，返回冲突并由 UI 提示 **移动**（连同 `packageDir` 存档一起迁到目标组）。向共享组添加一律放行。
 
-**不变量强制点是 `AppDataRepository`**（含 `addAppsToGroup` 写入时二次校验），UI 只消费结构化结果弹窗；禁止仅靠 Select 确认流守卫。首版不做「复制存档到多组」。
+**不变量强制点是 `AppDataRepository`**（含 `addAppsToGroup` 写入时二次校验），UI 只消费结构化结果弹窗；禁止仅靠 Select 确认流守卫。首版不做「复制存档到多组」。扫描失败时独占归属是未知（AS-09.5）。加载不锁已发布的成员表（AS-63）。宿主已结束时不弹移动确认框（AS-64）。未登记的分组和分组集不能删到全局根（AS-65），排序只重排当前仍在的项（AS-66）。带文件删除占子树锁（AS-05.4）。该组还有实例时不能删除全部（AS-51）。
 
 ---
 
@@ -171,7 +171,7 @@ summary: "独占归属由 repository+Guard 强制；共享组不参与冲突；�
    - `addAppsToGroup` / `moveAppBetweenGroups` 涉及该包 → 拒绝
 3. **修复路径（写清，move 不能修损坏）：**
    - 将其中一组改为 **shared**（`setMembershipMode`），或
-   - 从多余独占组 **删除成员**（现网 `ArchiveManager.deleteAppCompletely`）
+   - 从多余独占组 **删除成员**（现网 `ArchiveManager.deleteAppCompletely`）。该组有实例时先删实例或改为 shared。
    - **不要**建议用 move 修复：move 要求唯一 exclusive owner，损坏态下会被拒绝
 
 可选：启动非阻塞提示「检测到 N 个应用在多个独占组」。

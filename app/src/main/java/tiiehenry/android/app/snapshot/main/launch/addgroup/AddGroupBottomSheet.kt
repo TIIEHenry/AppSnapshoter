@@ -49,7 +49,8 @@ class AddGroupBottomSheet : BottomSheetDialogFragment() {
         )
         // 添加分组集时也记下 userId，切回添加分组后下拉框已选中目录里的用户
         GroupPathPickerHelper.readGroupConfigData(this, uri)?.let { configData ->
-            userSelection.onImported(configData.userId)?.let { userIdSpinner.setSelection(it) }
+            val index = userSelection.onImported(configData.userId)
+            if (userSelection.candidateIds != null) showUsers(index)
         }
         if (addingSet && binding.etGroupName.text.isNullOrBlank()) {
             val base = Paths.get(absolutePath).fileName?.toString().orEmpty()
@@ -117,14 +118,11 @@ class AddGroupBottomSheet : BottomSheetDialogFragment() {
                     emptyList()
                 }
             }
+            if (!isAdded) return@launch
             userInfoList.clear()
             userInfoList.addAll(users)
-            val userLabels = userInfoList.map { "${it.name} (${it.id})" }.toTypedArray()
-            val userAdapter =
-                ArrayAdapter(requireContext(), android.R.layout.simple_spinner_item, userLabels)
-            userAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            userIdSpinner.adapter = userAdapter
-            userSelection.onUsersLoaded(userInfoList.map { it.id })?.let { userIdSpinner.setSelection(it) }
+            val index = userSelection.onUsersLoaded(userInfoList.map { it.id })
+            showUsers(index)
         }
 
         binding.tilGroupPath.setEndIconOnClickListener {
@@ -137,6 +135,23 @@ class AddGroupBottomSheet : BottomSheetDialogFragment() {
 
         binding.btnConfirm.setOnClickListener {
             submit()
+        }
+    }
+
+    private fun showUsers(selectedIndex: Int?) {
+        if (!this::userIdSpinner.isInitialized || !isAdded) return
+        val labels = userSelection.spinnerLabels(userInfoList) { id ->
+            getString(R.string.group_user_not_on_device, id)
+        } ?: return
+        val userAdapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_item,
+            labels,
+        )
+        userAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        userIdSpinner.adapter = userAdapter
+        if (selectedIndex != null && selectedIndex in labels.indices) {
+            userIdSpinner.setSelection(selectedIndex)
         }
     }
 

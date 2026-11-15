@@ -20,6 +20,18 @@ class MeasuredTreeBytesTest {
         assertEquals(listOf("denied"), errors)
     }
 
+    @Test fun `an IllegalStateException from the binder proxy is reported and returns null`() {
+        val errors = mutableListOf<String>()
+        val size = measuredTreeBytes(
+            SizeFileSystem {
+                throw IllegalStateException("Failed to calculate tree size for '/x', errno=13")
+            },
+            listOf("/data/user/0/pkg"),
+        ) { errors += it }
+        assertNull(size)
+        assertEquals(listOf("Failed to calculate tree size for '/x', errno=13"), errors)
+    }
+
     @Test fun `sizes add up when every walk succeeds`() {
         val size = measuredTreeBytes(
             SizeFileSystem { path -> path.length.toLong() },

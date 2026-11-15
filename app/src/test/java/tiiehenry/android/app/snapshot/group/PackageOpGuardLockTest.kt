@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.group
+// 验收：AS-05.4。
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -213,5 +214,46 @@ class PackageOpGuardLockTest {
         requirePackageOpHeld(guard, dir)
         guard.endGlobalBatch()
         assertThrows(IllegalStateException::class.java) { requirePackageOpHeld(guard, dir) }
+    }
+
+    /** 验收：AS-05.1。子树挡住其下包目录和全局批，不挡住兄弟前缀。 */
+    @Test
+    fun `tree blocks packages underneath and the global batch but not a sibling prefix`() {
+        val guard = PackageOpGuard()
+        assertTrue(guard.tryBeginTree("/a/b"))
+        assertFalse(guard.tryBeginPackageOp("/a/b/com.foo"))
+        assertTrue(guard.tryBeginPackageOp("/a/bc"))
+        guard.endPackageOp("/a/bc")
+        assertFalse(guard.tryBeginGlobalBatch())
+        assertTrue(guard.tryBeginTree("/a/bc"))
+        guard.endTree("/a/bc")
+        guard.endTree("/a/b")
+        guard.assertIdle()
+    }
+
+    /** 验收：AS-05.1。包目录占用时子树取不到，也不残留登记。 */
+    @Test
+    fun `a held package refuses the covering tree without leaving it registered`() {
+        val guard = PackageOpGuard()
+        assertTrue(guard.tryBeginPackageOp("/a/b/com.foo"))
+        assertFalse(guard.tryBeginTree("/a/b"))
+        guard.endPackageOp("/a/b/com.foo")
+        assertTrue(guard.tryBeginGlobalBatch())
+        guard.endGlobalBatch()
+        assertTrue(guard.tryBeginTree("/a/b"))
+        guard.endTree("/a/b")
+        guard.assertIdle()
+    }
+
+    /** 验收：AS-05.1。全局批进行中不能占子树。 */
+    @Test
+    fun `a global batch refuses a tree`() {
+        val guard = PackageOpGuard()
+        assertTrue(guard.tryBeginGlobalBatch())
+        assertFalse(guard.tryBeginTree("/a/b"))
+        guard.endGlobalBatch()
+        assertTrue(guard.tryBeginTree("/a/b"))
+        guard.endTree("/a/b")
+        guard.assertIdle()
     }
 }

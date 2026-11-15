@@ -63,13 +63,33 @@ internal object RootArgv {
     fun amForceStop(userId: Int, packageName: String): List<String> =
         AM + listOf("force-stop", "--user", userId.toString(), PackageNames.require(packageName))
 
-    fun amStartLauncher(userId: Int, packageName: String): List<String> =
-        AM + listOf(
-            "start", "--user", userId.toString(),
-            "-a", "android.intent.action.MAIN",
-            "-c", "android.intent.category.LAUNCHER",
-            PackageNames.require(packageName)
-        )
+    fun amStartLauncher(userId: Int, packageName: String, className: String): List<String> {
+        val pkg = PackageNames.require(packageName)
+        val cls = JavaClassNames.require(className)
+        return AM + listOf("start", "--user", userId.toString(), "-n", "$pkg/$cls")
+    }
+
+    /** True when no line starts with `Error`. A `Warning:` line is still success. */
+    fun amStartAccepted(output: String): Boolean =
+        output.lineSequence().none { it.trimStart().startsWith("Error") }
+
+    /**
+     * `cmd package suspend` prints this line and exits 0 even when the system
+     * refused. True only for an exact `Package <name> new suspended state: true`.
+     */
+    fun suspendConfirmed(output: String, packageName: String): Boolean {
+        val marker = "Package $packageName new suspended state: "
+        var confirmed = false
+        for (line in output.lineSequence()) {
+            val trimmed = line.trim()
+            if (!trimmed.startsWith(marker)) continue
+            when (trimmed.removePrefix(marker)) {
+                "true" -> confirmed = true
+                else -> return false
+            }
+        }
+        return confirmed
+    }
 
     fun appopsReset(userId: Int, packageName: String): List<String> =
         APPOPS + listOf("reset", "--user", userId.toString(), PackageNames.require(packageName))

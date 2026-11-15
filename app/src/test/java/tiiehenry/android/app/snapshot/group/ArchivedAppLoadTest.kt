@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.group
+// 验收：AS-09.5。
 
 import com.alibaba.fastjson2.JSON
 import org.junit.After
@@ -267,6 +268,84 @@ class ArchivedAppLoadTest {
         assertFalse(ArchivedApp.manifestMatchesPackageDir(testMeta("com.evil"), "/snap/g/com.example"))
         assertFalse(ArchivedApp.manifestMatchesPackageDir(testMeta("com.example"), "/snap/g/com.example.x"))
         assertEquals("com.example", ArchivedApp.packageNameOfDir("/snap/g/com.example"))
+    }
+
+    /** 验收：AS-09。包目录读不到时保留已发布存档，完整性为假。 */
+    @Test
+    fun packageDirNullKeepsPublishedArchives() {
+        val packageDir = "/snap/g/com.example"
+        val app = archivedApp(packageDir)
+        val fs = archiveFs(packageDir, listOf("a")) { path ->
+            if (path.endsWith("/${MetaInfoHelper.META_INFO_FILE_NAME}")) {
+                IFileType.TYPE_FILE
+            } else {
+                IFileType.TYPE_DIR
+            }
+        }
+        ArchivedApp.metaReader = { _, _ -> testMeta("com.example") }
+        app.loadArchives(fs, BatchTestStubAppManager, false)
+        assertEquals(listOf("a"), app.archives.keys.toList())
+        assertTrue(app.archivesComplete)
+        fs.onListDirOrNull = { null }
+        app.loadArchives(fs, BatchTestStubAppManager, true)
+        assertEquals(listOf("a"), app.archives.keys.toList())
+        assertFalse(app.archivesComplete)
+    }
+
+    /** 验收：AS-09。条目类型读不出时不替换已发布存档表。 */
+    @Test
+    fun unreadableArchiveEntryDoesNotReplacePublishedArchives() {
+        val packageDir = "/snap/g/com.example"
+        val app = archivedApp(packageDir)
+        val fs = archiveFs(packageDir, listOf("a")) { path ->
+            if (path.endsWith("/${MetaInfoHelper.META_INFO_FILE_NAME}")) {
+                IFileType.TYPE_FILE
+            } else {
+                IFileType.TYPE_DIR
+            }
+        }
+        ArchivedApp.metaReader = { _, _ -> testMeta("com.example") }
+        app.loadArchives(fs, BatchTestStubAppManager, false)
+        fs.onFileType = { IFileType.TYPE_OTHER }
+        app.loadArchives(fs, BatchTestStubAppManager, true)
+        assertEquals(listOf("a"), app.archives.keys.toList())
+        assertFalse(app.archivesComplete)
+    }
+
+    /** 验收：AS-09。清单读失败时完整性为假。 */
+    @Test
+    fun unreadableManifestMarksArchivesIncomplete() {
+        val packageDir = "/snap/g/com.example"
+        val app = archivedApp(packageDir)
+        val fs = archiveFs(packageDir, listOf("a")) { path ->
+            if (path.endsWith("/${MetaInfoHelper.META_INFO_FILE_NAME}")) {
+                IFileType.TYPE_FILE
+            } else {
+                IFileType.TYPE_DIR
+            }
+        }
+        ArchivedApp.metaReader = { _, _ -> null }
+        app.loadArchives(fs, BatchTestStubAppManager, false)
+        assertTrue(app.archives.isEmpty())
+        assertFalse(app.archivesComplete)
+    }
+
+    /** 验收：AS-09。点开头的暂存目录不影响完整性。 */
+    @Test
+    fun pendingSnapshotDirDoesNotAffectCompleteness() {
+        val packageDir = "/snap/g/com.example"
+        val app = archivedApp(packageDir)
+        val fs = archiveFs(packageDir, listOf("a", ".snapshot-1.pending")) { path ->
+            if (path.endsWith("/${MetaInfoHelper.META_INFO_FILE_NAME}")) {
+                IFileType.TYPE_FILE
+            } else {
+                IFileType.TYPE_DIR
+            }
+        }
+        ArchivedApp.metaReader = { _, _ -> testMeta("com.example") }
+        app.loadArchives(fs, BatchTestStubAppManager, false)
+        assertEquals(listOf("a"), app.archives.keys.toList())
+        assertTrue(app.archivesComplete)
     }
 
     private fun archivedApp(packageDir: String): ArchivedApp {

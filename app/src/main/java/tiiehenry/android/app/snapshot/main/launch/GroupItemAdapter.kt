@@ -463,13 +463,15 @@ class GroupItemAdapter(
                     snapshotViewModel.batchBusyMessageRes(),
                 )
                 Toast.makeText(binding.root.context, ui.messageRes, Toast.LENGTH_SHORT).show()
-                applyDeleteAppResult(
-                    success = ui.refreshGrid,
-                    group = group,
-                    item = item,
-                    refresh = { refreshCard(host, item) },
-                    loadGroups = { snapshotViewModel.loadGroups() },
-                )
+                if (result !is ArchiveMutation.HasInstances) {
+                    applyDeleteAppResult(
+                        success = ui.refreshGrid,
+                        group = group,
+                        item = item,
+                        refresh = { refreshCard(host, item) },
+                        loadGroups = { snapshotViewModel.loadGroups() },
+                    )
+                }
                 onComplete()
             }
         }
@@ -543,7 +545,7 @@ class GroupItemAdapter(
     }
 }
 
-/** 删档、清空或完全删除成功才提交分组网格；失败不刷新角标；包目录被占用时只提示占用，不报删除失败。 */
+/** 删档、清空或完全删除成功才提交分组网格；失败不刷新角标；包目录被占用时只提示占用，不报删除失败。有实例时只提示先删实例。 */
 internal data class ArchiveMutationUi(val refreshGrid: Boolean, @StringRes val messageRes: Int)
 
 internal fun archiveMutationUi(
@@ -553,6 +555,8 @@ internal fun archiveMutationUi(
 ): ArchiveMutationUi = when (result) {
     ArchiveMutation.Busy -> ArchiveMutationUi(refreshGrid = false, messageRes = busyRes)
     ArchiveMutation.Locked -> ArchiveMutationUi(refreshGrid = false, messageRes = R.string.archive_delete_locked)
+    ArchiveMutation.HasInstances ->
+        ArchiveMutationUi(refreshGrid = false, messageRes = R.string.archive_delete_all_has_instances)
     is ArchiveMutation.Done ->
         if (result.success) ArchiveMutationUi(refreshGrid = true, messageRes = successRes)
         else ArchiveMutationUi(refreshGrid = false, messageRes = R.string.group_delete_failed)

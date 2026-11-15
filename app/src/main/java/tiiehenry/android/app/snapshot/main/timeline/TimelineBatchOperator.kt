@@ -53,6 +53,7 @@ class TimelineBatchOperator(
         strategy: RestoreStrategy,
         onStarted: () -> Unit = {},
     ) {
+        val apps = TimelineRepository.restoreSelection(entries, groups, timeRange).apps
         if (!snapshotViewModel.tryBeginBatchOperation()) {
             Toast.makeText(context, snapshotViewModel.batchBusyMessageRes(), Toast.LENGTH_SHORT).show()
             return
@@ -61,7 +62,7 @@ class TimelineBatchOperator(
         val appContext = context.applicationContext
         val progress = BatchProgressCenter.store
         val session = TaskSession()
-        val id = progress.start(entries.size, session, forceCancel = true)
+        val id = progress.start(apps.size, session, forceCancel = true)
         val startTime = System.currentTimeMillis()
 
         launchGlobalBatch(
@@ -73,23 +74,36 @@ class TimelineBatchOperator(
             },
         ) {
             runGroupRestoreLoop(
-                taskCount = entries.size,
+                taskCount = apps.size,
                 session = session,
-                resolve = { index ->
-                    TimelineRepository.resolveEntry(entries[index].key, groups, timeRange)
-                        ?.let { (archivedApp, matchingArchives) ->
-                            archivedApp to TimelineRepository.resolveArchive(matchingArchives, strategy)
-                        }
+                resolve = { index -> apps[index].pick(strategy) },
+                onItem = { index, candidate ->
+                    progress.update(id) { progressAt(it, index, candidate.entry) }
                 },
-                onItem = { index, _ -> progress.update(id) { progressAt(it, index, entries[index]) } },
                 onStale = { index ->
-                    progress.addFailed(id, failedRow(entries[index], IllegalStateException(appContext.getString(R.string.timeline_entry_stale))))
+                    progress.addFailed(
+                        id,
+                        failedRow(
+                            apps[index].entries.first(),
+                            IllegalStateException(appContext.getString(R.string.timeline_entry_stale)),
+                        ),
+                    )
                 },
-                restore = { (archivedApp, archive), taskSession ->
-                    ArchiveRestorer.restoreArchiveSuspend(appContext, archivedApp, archive, session = taskSession)
+                restore = { candidate, taskSession ->
+                    ArchiveRestorer.restoreArchiveSuspend(
+                        appContext,
+                        candidate.app,
+                        candidate.archive,
+                        session = taskSession,
+                    )
                 },
-                onSucceeded = { index, (archivedApp, _) -> progress.addSucceeded(id, succeededRow(entries[index], archivedApp)) },
-                onFailed = { index, error -> progress.addFailed(id, failedRow(entries[index], error)) },
+                onSucceeded = { _, candidate ->
+                    progress.addSucceeded(id, succeededRow(candidate.entry, candidate.app))
+                },
+                onFailed = { index, error ->
+                    val entry = apps[index].pick(strategy)?.entry ?: apps[index].entries.first()
+                    progress.addFailed(id, failedRow(entry, error))
+                },
             )
         }
     }
@@ -272,6 +286,7 @@ class TimelineBatchOperator(
         destinationPath: String,
         onStarted: () -> Unit = {},
     ) {
+        if (entries.isEmpty()) return
         if (!snapshotViewModel.tryBeginBatchOperation()) {
             Toast.makeText(context, snapshotViewModel.batchBusyMessageRes(), Toast.LENGTH_SHORT).show()
             return

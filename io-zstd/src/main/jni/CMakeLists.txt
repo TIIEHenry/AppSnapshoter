@@ -21,6 +21,8 @@ add_link_options(
         -Wl,--gc-sections
         -Wl,--build-id=none
         -Wl,--hash-style=both
+        # NDK r25 links at 4 KB. 16 KB page kernels reject a smaller LOAD alignment.
+        -Wl,-z,max-page-size=16384
 )
 
 file(READ zstd-jni/version ZSTD_VERSION)

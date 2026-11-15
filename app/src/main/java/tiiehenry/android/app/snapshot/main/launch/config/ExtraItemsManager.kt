@@ -58,11 +58,9 @@ class ExtraItemsManager(
     }
     
     /**
-     * 保存配置
+     * 交出当前列表的副本。写盘由调用方的整份保存完成，这里不写 extra.json。
      */
-    fun saveToConfig() {
-        appConfig.saveExtraItems(extraItems)
-    }
+    fun saveToConfig(): List<ExtraCompressItem> = extraItems.map { it.copy() }
     
     /**
      * 添加新的额外项目

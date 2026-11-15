@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -104,6 +105,7 @@ object InstanceConfirmations {
     fun ask(context: Context, id: String, instanceName: String, account: String, packageName: String): Boolean {
         val appContext = context.applicationContext
         val intent = Intent(appContext, InstanceConfirmActivity::class.java)
+            .setData(Uri.parse(confirmData(id)))
             .putExtra(EXTRA_ID, id)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -179,4 +181,10 @@ object InstanceConfirmations {
 
     const val EXTRA_ID = "confirmId"
     private const val CHANNEL = "instance_confirm"
+
+    /**
+     * 每个确认请求的 data。同一 id 结果不变，不同 id 结果不同，
+     * 用来让启动 Intent 的过滤条件互不相同。确认页仍从 extra [EXTRA_ID] 读 id。
+     */
+    internal fun confirmData(id: String): String = "snapshot-instance-confirm://request/$id"
 }

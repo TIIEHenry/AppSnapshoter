@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.utils
+// 验收：AS-36.3。
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -6,7 +7,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tiiehenry.android.app.snapshot.main.launch.batch.BatchTestStubFileSystem
 import tiiehenry.android.app.snapshot.main.launch.group.item.PackageStatus
+import tiiehenry.android.app.snapshot.main.launch.makearchive.finishSnapshotAttempt
+import tiiehenry.android.snapshot.file.IFileSystem
 
 /** 验收：r06-5、AS-05.3。 */
 class PackageStatusAndRenameTest {
@@ -38,5 +42,24 @@ class PackageStatusAndRenameTest {
             runBlocking { releaseSuspensionThenEndOp(release = { error("binder") }, endOp = { ended = true }) }
         }
         assertTrue(ended)
+    }
+
+    /** 验收：AS-36。删除 pending 抛错时仍解除挂起并释放包锁，异常不外抛。 */
+    @Test fun `deleting the pending snapshot still releases the package op`() = runBlocking {
+        val events = mutableListOf<String>()
+        val fs = object : IFileSystem by BatchTestStubFileSystem {
+            override fun delete(path: String): Boolean = error("delete failed")
+        }
+        finishSnapshotAttempt(
+            fs = fs,
+            pendingDir = "/pending",
+            packageDir = "/pkg",
+            stagedApk = null,
+            published = false,
+            release = { events += "release" },
+            endOp = { events += "end" },
+            reload = { events += "reload" },
+        )
+        assertEquals(listOf("release", "end", "reload"), events)
     }
 }

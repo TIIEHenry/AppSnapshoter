@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="config_read_failed">配置文件读不出来，已停止这次操作：%1$s</string>
+</resources>

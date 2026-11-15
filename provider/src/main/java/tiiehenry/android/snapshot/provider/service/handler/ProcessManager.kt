@@ -2,6 +2,7 @@ package tiiehenry.android.snapshot.provider.service.handler
 
 import android.app.ActivityManagerHidden
 import tiiehenry.android.snapshot.provider.appmanager.util.LogHelper
+import tiiehenry.android.snapshot.provider.root.CommandResult
 import tiiehenry.android.snapshot.provider.root.RootArgv
 import tiiehenry.android.snapshot.provider.root.RootCommand
 
@@ -23,7 +24,12 @@ internal class ProcessManager(
         }
 
     fun suspendPackage(packageName: String, userId: Int): Boolean =
-        runPackageCommand("suspendPackage", packageName, 30) {
+        runPackageCommand(
+            "suspendPackage",
+            packageName,
+            30,
+            accept = { it.isSuccess && RootArgv.suspendConfirmed(it.output, packageName) }
+        ) {
             RootArgv.pmSuspend(userId, packageName)
         }
 
@@ -36,11 +42,12 @@ internal class ProcessManager(
         method: String,
         packageName: String,
         timeoutSeconds: Long,
+        accept: (CommandResult) -> Boolean = { it.isSuccess },
         argv: () -> List<String>
     ): Boolean {
         return try {
             val result = RootCommand.run(argv(), timeoutSeconds)
-            if (result.isSuccess) {
+            if (accept(result)) {
                 LogHelper.i("SnapshotRootService", method, "Succeeded for package: $packageName")
                 true
             } else {

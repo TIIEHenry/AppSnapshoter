@@ -14,6 +14,7 @@ import tiiehenry.android.snapshot.provider.filesystem.ReliablePipeTransfer
 import tiiehenry.android.snapshot.provider.filesystem.compressTask
 import tiiehenry.android.snapshot.provider.filesystem.extractScratch
 import tiiehenry.android.snapshot.provider.filesystem.publishExtractedDirectory
+import tiiehenry.android.snapshot.provider.filesystem.reportPublishedExtract
 import tiiehenry.android.snapshot.provider.filesystem.requireExtracted
 import tiiehenry.android.snapshot.provider.filesystem.shouldCommitExtract
 import tiiehenry.android.snapshot.task.ITaskHandler
@@ -32,12 +33,13 @@ internal object ZstdDecompressor {
     ): ITaskHandler = compressTask("zstd-decompress:$file", callback, CANCELLED) { cancellation, events ->
         val scratch = extractScratch(targetDir, UUID.randomUUID().toString())
         var committed = false
+        var sourceSize = 0L
         try {
             events.started()
             if (!fileSystem.exists(file)) {
                 throw CompressFailure(CompressErrorCode.ERR_SOURCE_NOT_FOUND, "Source file not exists: $file")
             }
-            val sourceSize = fileSystem.length(file)
+            sourceSize = fileSystem.length(file)
             // Open the archive before touching the destination or starting
             // tar. An unreadable source cannot leave a consumer waiting.
             val descriptor = fileSystem.openInputStream(file)
@@ -88,26 +90,38 @@ internal object ZstdDecompressor {
             if (!shouldCommitExtract(cancellation.cancelled.get(), extracted = true)) {
                 throw CancellationException(CANCELLED)
             }
-            if (!publishExtractedDirectory(
-                    scratch.temp,
-                    targetDir,
-                    scratch.backup,
-                    fileSystem::exists,
-                    fileSystem::moveExtracted,
-                    fileSystem::delete
-                )
-            ) {
+            val published = publishExtractedDirectory(
+                scratch.temp,
+                targetDir,
+                scratch.backup,
+                fileSystem::exists,
+                fileSystem::moveExtracted,
+                fileSystem::delete
+            )
+            if (!published.replaced) {
                 throw CompressFailure(CompressErrorCode.ERR_IO, "Failed to replace $targetDir")
             }
+            if (!published.backupRemoved) {
+                Log.w(TAG, "Replaced $targetDir but the previous tree remains at ${scratch.backup}")
+            }
             committed = true
-            // The target is already replaced; a size lookup failure must not report it as failed.
-            val targetSize = runCatching { fileSystem.calculateSize(targetDir) }.getOrDefault(0L)
-            events.done(sourceSize, targetSize, "")
         } catch (error: Exception) {
             Log.e(TAG, "Decompression failed", error)
             throw error
         } finally {
             if (!committed) runCatching { fileSystem.delete(scratch.temp) }
         }
+        // Outside the try that decides failure: the target is already replaced.
+        val measured = runCatching { fileSystem.calculateSize(targetDir) }
+        measured.exceptionOrNull()?.let { error ->
+            Log.e(TAG, "Published $targetDir but size lookup failed", error)
+        }
+        reportPublishedExtract(
+            committed,
+            cancellation.cancelled.get(),
+            measured,
+            sourceSize,
+            events,
+        )
     }
 }

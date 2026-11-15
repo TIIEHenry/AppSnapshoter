@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.external
+// 验收：AS-56.1、AS-56.2。
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +18,8 @@ import org.json.JSONObject
 class McpInstanceServerTest {
     private val server = McpInstanceServer(
         port = 0,
+        serverName = "AppSnapshoter",
+        serverVersion = "1.2.3",
         tokenHash = { McpInstanceServer.sha256("token") },
         callTool = { name, args -> "$name:${args.optString("value")}" },
     )
@@ -142,6 +145,126 @@ class McpInstanceServerTest {
         val text = output.toString(Charsets.UTF_8.name())
         assertTrue(text.startsWith("HTTP/1.1 200 OK\r\n"))
         assertTrue(text.contains("get_operation"))
+    }
+
+    @Test
+    fun initialize_returns_required_fields() {
+        val response = JSONObject(
+            server.answer(
+                "Bearer token",
+                """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}""",
+            ),
+        )
+        val result = response.getJSONObject("result")
+        assertTrue(result.get("protocolVersion") is String)
+        assertEquals(0, result.getJSONObject("capabilities").getJSONObject("tools").length())
+        val info = result.getJSONObject("serverInfo")
+        assertEquals("AppSnapshoter", info.getString("name"))
+        assertEquals("1.2.3", info.getString("version"))
+    }
+
+    @Test
+    fun tools_declare_parameters() {
+        val response = JSONObject(
+            server.answer(
+                "Bearer token",
+                """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""",
+            ),
+        )
+        val tools = response.getJSONObject("result").getJSONArray("tools")
+        fun tool(name: String): JSONObject {
+            for (index in 0 until tools.length()) {
+                val item = tools.getJSONObject(index)
+                if (item.getString("name") == name) return item
+            }
+            error(name)
+        }
+        val switchSchema = tool("switch_instance").getJSONObject("inputSchema")
+        val properties = switchSchema.getJSONObject("properties")
+        assertTrue(properties.has("packageName"))
+        assertTrue(properties.has("userId"))
+        assertTrue(properties.has("instanceId"))
+        assertTrue(properties.has("externalId"))
+        val required = List(switchSchema.getJSONArray("required").length()) {
+            switchSchema.getJSONArray("required").getString(it)
+        }
+        assertTrue(required.containsAll(listOf("packageName", "instanceId")))
+        val operation = tool("get_operation").getJSONObject("inputSchema")
+        val operationRequired = List(operation.getJSONArray("required").length()) {
+            operation.getJSONArray("required").getString(it)
+        }
+        assertTrue(operationRequired.contains("operationId"))
+        for (index in 0 until tools.length()) {
+            val item = tools.getJSONObject(index)
+            assertTrue(item.getString("description").isNotEmpty())
+            assertTrue(item.getJSONObject("inputSchema").has("properties"))
+        }
+    }
+
+    @Test
+    fun notification_gets_202_without_body() {
+        val body = """{"jsonrpc":"2.0","method":"notifications/initialized"}""".toByteArray()
+        val request = "Content-Length: ${body.size}\r\nAuthorization: Bearer token\r\n\r\n".toByteArray() + body
+        val output = ByteArrayOutputStream()
+        assertTrue(server.serveClient(ByteArrayInputStream(request), output))
+        val text = output.toString(Charsets.UTF_8.name())
+        assertTrue(text.startsWith("HTTP/1.1 202"))
+        val headEnd = text.indexOf("\r\n\r\n")
+        assertTrue(headEnd >= 0)
+        assertEquals("", text.substring(headEnd + 4))
+    }
+
+    @Test
+    fun slow_header_hits_total_deadline() {
+        var now = 1_000_000L
+        var reads = 0
+        val input = object : InputStream() {
+            override fun read(): Int {
+                reads += 1
+                now += 9_000L
+                return 'A'.code
+            }
+        }
+        assertFalse(
+            server.serveClient(
+                input,
+                ByteArrayOutputStream(),
+                acceptedAtMs = 1_000_000L,
+                nowMs = { now },
+            ),
+        )
+        assertTrue(reads in 1..2)
+    }
+
+    @Test
+    fun unauthorized_header_skips_body() {
+        val header = "Content-Length: 4\r\nAuthorization: Bearer wrong\r\n\r\n".toByteArray()
+        var index = 0
+        var bodyRead = false
+        val input = object : InputStream() {
+            override fun read(): Int {
+                if (index >= header.size) {
+                    bodyRead = true
+                    throw IOException("body")
+                }
+                return header[index++].toInt() and 0xff
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                bodyRead = true
+                throw IOException("body")
+            }
+        }
+        val output = ByteArrayOutputStream()
+        assertTrue(server.serveClient(input, output))
+        assertFalse(bodyRead)
+        assertTrue(output.toString(Charsets.UTF_8.name()).contains("unauthorized"))
+    }
+
+    @Test
+    fun expired_queue_entry_is_closed() {
+        assertTrue(McpInstanceServer.queuedClientExpired(0L, 10_000L))
+        assertFalse(McpInstanceServer.queuedClientExpired(0L, 9_999L))
     }
 
 }

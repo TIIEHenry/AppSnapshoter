@@ -4,6 +4,7 @@ import android.content.Context
 import android.text.format.Formatter
 import android.util.Log
 import android.widget.Toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -17,9 +18,13 @@ import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.config.AppConfigManager
+import tiiehenry.android.app.snapshot.config.ConfigReadFailedException
+import tiiehenry.android.app.snapshot.config.ConfigReadGate
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
 import tiiehenry.android.app.snapshot.archive.manage.RetentionPolicyExecutor
 import tiiehenry.android.app.snapshot.archive.make.ArchiveMaker
+import tiiehenry.android.app.snapshot.archive.make.StagedSharedApk
+import tiiehenry.android.app.snapshot.main.launch.launchUiContextUsable
 import tiiehenry.android.app.snapshot.archive.make.TaskSession
 import tiiehenry.android.app.snapshot.archive.make.SnapshotCancelledException
 import tiiehenry.android.app.snapshot.archive.make.SnapshotCommitException
@@ -39,6 +44,7 @@ import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.ItemProgr
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
 import tiiehenry.android.app.snapshot.utils.releaseSuspensionThenEndOp
 import tiiehenry.android.snapshot.file.ICompressCallback
+import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.CompressErrorCode
 import tiiehenry.android.snapshot.task.ITaskHandler
 import java.util.concurrent.atomic.AtomicBoolean
@@ -145,14 +151,22 @@ class SnapshotCreator(
                 }
                 return@launchWithFinish
             }
+            var fs: IFileSystem? = null
+            var pendingDir: String? = null
+            var stagedApk: StagedSharedApk? = null
+            var published = false
             try {
                 val snapShotApp = SnapshotApp.getInstance()
-                val fs = snapShotApp.fileSystem
+                val resolvedFs = snapShotApp.fileSystem
+                fs = resolvedFs
                 val appManager = snapShotApp.appManager
 
                 // 获取应用配置（使用 AppConfigManager 复用实例）
                 val appConfig = AppConfigManager.getInstance().getConfig(packageName, userId)
                 val groupConfig = group.config
+                groupConfig.reloadIfChanged()
+                appConfig.reloadIfChanged()
+                ConfigReadGate.rejectIfUnreadable(groupConfig, appConfig)
                 Log.i(
                     TAG,
                     "createSnapshot pkg=$packageName user=$userId dir=${item.packageDir} group=${group.id}"
@@ -176,7 +190,7 @@ class SnapshotCreator(
                 val job = coroutineContext.job
                 val snapshotTasks = try {
                     ArchiveMaker.makeSnapshot(
-                        fs, appManager, item, item.appInfo, compressCallback, groupConfig, appConfig,
+                        resolvedFs, appManager, item, item.appInfo, compressCallback, groupConfig, appConfig,
                         checkCancelled = {
                             if (session.isForceCancelled || !job.isActive) throw SnapshotCancelledException()
                         },
@@ -184,8 +198,10 @@ class SnapshotCreator(
                 } catch (_: SnapshotCancelledException) {
                     return@launchWithFinish
                 }
+                pendingDir = snapshotTasks.dir
+                stagedApk = snapshotTasks.stagedApk
                 val committer = SnapshotCommitter(
-                    fs,
+                    resolvedFs,
                     packageDir,
                     isCancelled = { session.isForceCancelled },
                     failed = failed::get,
@@ -218,7 +234,10 @@ class SnapshotCreator(
                     return@launchWithFinish
                 }
                 val backupWarnings = when (outcome) {
-                    is SnapshotCommitOutcome.Published -> outcome.warnings
+                    is SnapshotCommitOutcome.Published -> {
+                        published = true
+                        outcome.warnings
+                    }
                     SnapshotCommitOutcome.Cancelled -> return@launchWithFinish
                 }
                 // 重新加载应用数据
@@ -229,6 +248,21 @@ class SnapshotCreator(
                     callback?.onSuccess(backupWarnings)
                     loadingDialog.dismissItem()
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ConfigReadFailedException) {
+                withContext(Dispatchers.Main) {
+                    val ex = ArchiveFailedException(
+                        context.getString(R.string.snapshot_config_unreadable, e.message.orEmpty()),
+                    )
+                    if (launchUiContextUsable(context)) {
+                        reportError(ex)
+                    } else {
+                        failed.set(true)
+                        errorMessage.compareAndSet(null, ex.message)
+                    }
+                    callback?.onError(ex)
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
@@ -237,7 +271,12 @@ class SnapshotCreator(
                 }
             } finally {
                 withContext(NonCancellable) {
-                    releaseSuspensionThenEndOp(
+                    finishSnapshotAttempt(
+                        fs = fs,
+                        pendingDir = pendingDir,
+                        packageDir = packageDir,
+                        stagedApk = stagedApk,
+                        published = published,
                         release = {
                             if (!AppStatusHelper.releasePackageAfterSnapshot(packageName, userId)) {
                                 withContext(Dispatchers.Main) {
@@ -250,8 +289,8 @@ class SnapshotCreator(
                             }
                         },
                         endOp = { endSnapshotPackageOp(packageOp, guard::endPackageOp) },
+                        reload = { ArchiveManager.reloadArchives(item, true) },
                     )
-                    ArchiveManager.reloadArchives(item, true)
                 }
             }
         }
@@ -363,4 +402,28 @@ internal fun endSnapshotPackageOp(
     if (op is SnapshotPackageOp.Acquired) {
         endPackageOp(op.packageDir, op.appKey)
     }
+}
+
+/**
+ * 收尾复用尝试开始时解析好的 [fs]。删除 pending 失败只记在 runCatching 里，
+ * [release] 和 [endOp] 仍然执行。已发布的快照不删目录、不回收共享 APK。
+ */
+internal suspend fun finishSnapshotAttempt(
+    fs: IFileSystem?,
+    pendingDir: String?,
+    packageDir: String,
+    stagedApk: StagedSharedApk?,
+    published: Boolean,
+    release: suspend () -> Unit,
+    endOp: () -> Unit,
+    reload: suspend () -> Unit,
+) {
+    if (!published && fs != null) {
+        if (pendingDir != null) {
+            runCatching { fs.delete(pendingDir) }
+        }
+        ArchiveManager.discardUnpublishedSharedApk(fs, packageDir, stagedApk)
+    }
+    releaseSuspensionThenEndOp(release = release, endOp = endOp)
+    reload()
 }

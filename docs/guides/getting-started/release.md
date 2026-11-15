@@ -2,8 +2,8 @@
 title: "发布指南"
 type: guide
 status: active
-updated: 2026-06-18
-summary: "GitHub Release 发布流程、CHANGELOG 维护与 AI 辅助发布"
+updated: 2026-11-12
+summary: "GitHub Release 发布流程、签名、CHANGELOG 维护与 AI 辅助发布"
 ---
 
 # 发布指南
@@ -16,9 +16,12 @@ Release 页：https://github.com/TIIEHenry/AppSnapshoter/releases
 
 向 GitHub 推送 `v*` 格式的 Git tag 后，[`.github/workflows/release.yml`](../../../.github/workflows/release.yml) 会自动：
 
-1. 运行 `./gradlew assembleRelease` 构建 Release APK
-2. 从 [`CHANGELOG.md`](../../../CHANGELOG.md) 提取对应版本段落作为 Release 说明
-3. 创建 GitHub Release 并上传 APK（按 ABI 拆分：`arm64-v8a`、`x86_64`）
+1. 检查四个发布签名 Secrets；缺任何一个就失败。把 keystore 从 base64 解码到 runner 的临时目录，不写入仓库
+2. 运行 `./gradlew assembleRelease`，用这把密钥签名
+3. 检查 APK 内原生库的 LOAD 段对齐
+4. 用 `apksigner verify --print-certs` 核对证书 SHA-256；不一致，或指纹尚未登记，就失败
+5. 从 [`CHANGELOG.md`](../../../CHANGELOG.md) 提取对应版本段落作为 Release 说明
+6. 创建 GitHub Release 并上传 APK（按 ABI 拆分：`arm64-v8a`、`x86_64`）
 
 ```mermaid
 flowchart LR
@@ -41,6 +44,31 @@ flowchart LR
 `versionCode` 为递增整数（每次发布 +1），仅用于 Android 安装/升级判断，与 tag 无固定换算关系。
 
 当前版本定义见 [`app/build.gradle.kts`](../../../app/build.gradle.kts) 的 `defaultConfig`。
+
+## 签名
+
+发布 APK 使用一把固定的发布密钥（AS-78）。keystore、两个口令和别名不进仓库，也不写进日志或 Gradle 命令行。四个值缺任何一个时，`assembleRelease` 不签名，也不回退到调试密钥。
+
+| 用途 | 环境变量或 Gradle 属性 | GitHub Secret |
+|------|------------------------|---------------|
+| keystore 路径 | `SNAPSHOT_RELEASE_STORE_FILE` | `RELEASE_KEYSTORE_BASE64`：keystore 文件的 base64。工作流解码到 `RUNNER_TEMP`，再把路径写进上面的变量 |
+| keystore 口令 | `SNAPSHOT_RELEASE_STORE_PASSWORD` | `RELEASE_STORE_PASSWORD` |
+| 密钥别名 | `SNAPSHOT_RELEASE_KEY_ALIAS` | `RELEASE_KEY_ALIAS` |
+| 密钥口令 | `SNAPSHOT_RELEASE_KEY_PASSWORD` | `RELEASE_KEY_PASSWORD` |
+
+相对路径相对于仓库根目录。CI 使用绝对路径。
+
+证书 SHA-256 尚未登记。固定发布密钥还没有生成，工作流里的 `EXPECTED_CERT_SHA256` 和本节都只写这句占位说明，不是指纹：
+
+> 未登记：固定发布密钥还没有生成，这里不是证书指纹。
+
+生成密钥后，用 build-tools 的 `apksigner verify --print-certs` 读出 SHA-256 digest（64 位小写十六进制，无冒号），同时改工作流里的 `EXPECTED_CERT_SHA256` 和本节。两个 ABI 的证书都必须等于这个值。仍是占位说明，或与 APK 不一致时，工作流失败，不创建 Release。不要编造指纹。
+
+保管与备份：keystore 和两句口令只放在密码管理器，并另存一份离线备份；GitHub 上只放在 Actions Secrets。1.3.0 及更早版本用的调试密钥已经随 runner 销毁，不能做 APK Signature Scheme v3 的密钥轮换。这把发布密钥如果丢失，已经装上它的设备只能卸载后再安装。
+
+从 1.3.0 及更早版本升到第一个使用这把密钥的版本，要先卸载。卸载会清掉本机 MMKV 状态，快照文件不受影响，见 [`CHANGELOG.md`](../../../CHANGELOG.md) 与 [README](../../../README.md)。
+
+本地签发布包：在仓库外准备 keystore，导出上表四个环境变量，或写在用户目录的 `~/.gradle/gradle.properties`（不要写进本仓库的 `gradle.properties`），然后运行 `./gradlew assembleRelease`。
 
 ## CHANGELOG 维护
 
@@ -104,6 +132,8 @@ git push origin v1.1.0
 
 ### 本地仅构建 APK（不上传 Release）
 
+没配齐[签名](#签名)一节的四个值时，这条命令仍会编出 APK，但不会签名，也不会改用调试密钥。
+
 ```bash
 ./gradlew assembleRelease
 # 输出：app/build/outputs/apk/release/
@@ -151,6 +181,7 @@ git push origin v1.1.0
 - [ ] `scripts/extract-changelog.sh x.y.z` 有非空输出
 - [ ] `versionCode` 已递增
 - [ ] 已 push 包含版本 bump 的 commit，再打 tag（避免 tag 指向旧代码）
+- [ ] 发布证书 SHA-256 已登记：`.github/workflows/release.yml` 的 `EXPECTED_CERT_SHA256` 是固定发布密钥的指纹，不再是占位说明；与 `apksigner verify --print-certs` 的证书 SHA-256 一致，并与本文「签名」一节相同
 
 ## 故障排除
 
@@ -161,6 +192,9 @@ git push origin v1.1.0
 | 推送 tag 后无 workflow | tag 不以 `v` 开头 | 使用 `v1.0.0` 格式 |
 | APK 版本与 Release 标题不一致 | 打 tag 前未 bump `versionName` | 重新发版或修正后打新 tag |
 | 多个 APK 不知选哪个 | 启用了 ABI split | 手机选 `arm64-v8a`，模拟器/x86 设备选 `x86_64` |
+| 任务在构建前失败，提示缺少 Secret | 四个发布签名 Secret 未配齐 | 在仓库 Settings → Secrets 配齐。不要改回调试签名 |
+| apksigner 步骤失败，提示尚未登记 | 指纹仍是占位说明 | 把该步骤打印的 SHA-256 写入工作流和本文「签名」一节。不要编造指纹 |
+| 覆盖安装 1.3.0 或更早版本失败 | 旧发布包的证书与固定发布密钥不同 | 先卸载再安装。卸载会清掉本机 MMKV 状态，快照文件还在 |
 
 ## 相关文件
 
@@ -168,6 +202,7 @@ git push origin v1.1.0
 |------|------|
 | [`CHANGELOG.md`](../../../CHANGELOG.md) | 面向用户的更新日志 |
 | [`scripts/extract-changelog.sh`](../../../scripts/extract-changelog.sh) | CI 提取指定版本段落 |
-| [`.github/workflows/release.yml`](../../../.github/workflows/release.yml) | 自动构建与发布 |
+| [`.github/workflows/release.yml`](../../../.github/workflows/release.yml) | 自动构建、核对证书与发布 |
+| [`scripts/check-elf-page-align.py`](../../../scripts/check-elf-page-align.py) | 检查 APK 内 `.so` 的 LOAD 段对齐 |
 | [`.github/prompts/release.md`](../../../.github/prompts/release.md) | AI 发布 prompt |
 | [`app/build.gradle.kts`](../../../app/build.gradle.kts) | `versionCode` / `versionName` |

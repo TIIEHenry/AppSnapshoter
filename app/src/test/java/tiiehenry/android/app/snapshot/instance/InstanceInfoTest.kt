@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.instance
+// 验收：AS-55.1。
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,6 +41,24 @@ class InstanceInfoTest {
         val bound = listOf(instance("id1", "工作", "alice").copy(externalId = "acct-1"))
         assertTrue(
             InstanceNames.check("生活", "bob", "", bound, null, "acct-1") is InstanceInfoCheck.ExternalTaken
+        )
+    }
+
+    @Test
+    fun external_id_allows_slash_and_rejects_controls() {
+        val ok = InstanceNames.check("生活", "", "", emptyList(), null, "xai/acct-1")
+        assertEquals("xai/acct-1", (ok as InstanceInfoCheck.Ok).info.externalId)
+        val padded = InstanceNames.check("生活", "", "", emptyList(), null, " xai/acct-1 ")
+        assertEquals("xai/acct-1", (padded as InstanceInfoCheck.Ok).info.externalId)
+        val slashed = InstanceNames.check("其他", "", "", emptyList(), null, "a\\b")
+        assertEquals("a\\b", (slashed as InstanceInfoCheck.Ok).info.externalId)
+        assertTrue(InstanceNames.check("生活", "", "", emptyList(), null, "xai\nacct") is InstanceInfoCheck.ExternalInvalid)
+        assertTrue(InstanceNames.check("生活", "", "", emptyList(), null, "a\u0000b") is InstanceInfoCheck.ExternalInvalid)
+        assertTrue(InstanceNames.check("生活", "", "", emptyList(), null, "a".repeat(81)) is InstanceInfoCheck.ExternalInvalid)
+        assertTrue(InstanceNames.check("a/b", "", "", emptyList(), null) is InstanceInfoCheck.NameInvalid)
+        val taken = listOf(instance("id1", "工作", "alice").copy(externalId = "xai/acct-1"))
+        assertTrue(
+            InstanceNames.check("生活", "", "", taken, null, "xai/acct-1") is InstanceInfoCheck.ExternalTaken
         )
     }
 

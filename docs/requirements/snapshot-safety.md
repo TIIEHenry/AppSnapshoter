@@ -29,11 +29,12 @@
 - AS-03.1 备份时 SSAID 或权限读取失败，写进清单，不当成「没有」，并在备份结果里告诉用户：单应用快照在成功提示里列出告警；实例备份的返回文案逐行追加告警；分组批量存档不逐项弹提示，完成时进度框写明有告警的应用数，成功列表在对应条目下列出告警。
 - AS-03.2 清单写明已保存权限时，`permissions.json` 缺失或损坏使恢复预检失败；没有这项记录的旧快照，缺文件或损坏都告警并跳过权限。
 - AS-03.3 数据项全部恢复后先写恢复记录，再写回权限和 SSAID。SSAID 写回失败不阻止恢复记录，结果以告警提示用户；权限写回失败使恢复报失败，但恢复记录已写。SSAID 写回只有写进 `settings_ssaid.xml` 落盘后才算成功，落盘失败按写回失败处理。
-- AS-03.4 高级恢复只在所选项覆盖快照的全部数据项和额外项目、且已安装 APK 与快照一致或本次也恢复了 APK 时写恢复记录；只取了部分项时不写，应用不因局部提取退出「自上次恢复以来」的范围。
+- AS-03.4 高级恢复只在所选项覆盖快照的全部数据项和额外项目时写恢复记录。是否勾选 APK、已安装 APK 是否与快照一致，都不参与这个判断。只取了部分数据项或额外项目时不写，应用不因局部提取退出「自上次恢复以来」的范围。
 - AS-03.5 `settings_ssaid.xml` 不存在或为空时按新编码初始化，写出的 `<settings version>` 不低于 121；值为空的 `tag` 不写成 `"null"`。
 - AS-03.6 外部调用方创建或更新实例成功时，结果和 `getOperation` 的终态带 `warnings` 字符串数组，取值 `SSAID_READ_FAILED`、`PERMISSIONS_READ_FAILED`；没有告警时不出现这个字段，旧调用方不受影响。
 - AS-03.7 SSAID 写回后，`settings_ssaid.xml` 的属主、属组、权限位和 SELinux 标签与写回前相同：先在同一目录建临时文件，设好这些属性再写入内容，然后原子改名替换。文件原先不存在，或属主是 root（system_server 只以 system 身份建这个文件，root 属主只可能是本应用早先的写回留下的）时，用 system:system（1000:1000）、0600；读不到标签时用父目录的标签。写回失败时不留临时文件，原文件不变。
 - AS-03.8 SSAID 写回只改目标那一条 `<setting>`：值和默认值换成新值、包名换成目标包、`id` 取文件里最大值加一；没有这一条时追加在 `<settings>` 末尾。文件格式（ABX 或文本）、`<settings version>`、其他元素和其他条目的全部属性保持原样；值按原版本编码，版本低于 121 时空 `tag` 照旧写成 `"null"`，和 system_server 自己写出的一样。文件不是完整的 `<settings>` 文档（缺整数 `version`、元素没有闭合）时不写。
+- AS-03.9 权限写回时，单条 `setOpsMode`、授予或撤销失败记入失败名单后继续其余权限；同一条在模式失败后仍尝试授予或撤销。`resetAppOps` 失败，或 uid、用户句柄取不到时，在写任何一条之前失败。权限、SSAID 和 `fixed_permissions.json` 都尝试之后，失败名单非空才使这次恢复报失败。
 
 来源：[r05-4](../../dev/reviews/2026-11-06-architecture/r05-snapshot-domain.md)、[r10-1、r10-6](../../dev/reviews/2026-11-06-architecture/r10-fix-archive.md)、[项目审查 r02-1](../../dev/reviews/2026-11-06-project/r02-provider.md)、[项目审查 r03-4](../../dev/reviews/2026-11-06-project/r03-archive-core.md)、[项目审查 r01-1](../../dev/reviews/2026-11-06-project/r01-contracts-native.md)、[r11-2](../../dev/reviews/2026-11-06-architecture/r11-fix-integration.md)。验收由 `SnapshotSideStateTest`、`RestorePreflightTest`、`PermissionRestoreTest`、`RestoreCompletionOrderTest`、`SsaidStoreTest`、`SsaidXmlTest`（AS-03.5、AS-03.8，文本与 ABX 两种格式的样例，含 `version="-1"` 和 `tag="null"`）、`SsaidFileOwnershipTest`（AS-03.7，属性推导、临时文件先设属性再替换、失败不留临时文件）、`ExternalAccessTest.backup_warnings_reach_the_finished_operation`（AS-03.6）覆盖；AS-03.1 的三处界面提示只经代码阅读，未在真机上制造读取失败验证；SSAID 写入后 system_server 内存里的表会不会在它下次写盘时盖掉这次写入，未经真机验证。恢复后 `settings_ssaid.xml` 立即落盘，2026-11-07 真机确认（agent:device-verifier）；同一轮发现写出的文件属主变成 `root:root`、权限 `0644`、版本从 -1 变成 121、`tag="null"` 被去掉，见[真机验收第二轮](../../dev/reviews/2026-11-06-project/README.md#第二轮d1318b1)，由 AS-03.7、AS-03.8 修正。`SystemSsaidFile` 里 `Os.stat`、`fchown`、`fchmod`、`setxattr` 的调用和 ABX 文件在真机上的往返只经代码阅读，未经真机验证。
 
@@ -53,6 +54,7 @@
 - AS-05.1 单次恢复、锁定切换、重命名与同一存档目录的快照、删除互斥；读写应用数据的操作（单次恢复、快照、实例备份与恢复）还与同一应用（同一用户下的同一包名）在任何分组里的这类操作互斥。包级锁经 `PackageOpGuard` 同时以存档目录和 `userId:packageName` 登记，只改存档目录的操作（删除、锁定、重命名、移动）只取目录键。单次操作进行中不能开始全局批处理。取不到锁时提示用户，提示区分「批处理进行中」和「单应用操作占用」，删除类操作被占用时不报删除失败。卸载、加入分组和在分组间移动被占用时，仓库的 `Busy` 结果带上占用原因，界面按原因提示；卸载挡的是任意目录的占用，非批处理时提示「有备份、恢复或存档操作正在进行」，不说成是这个应用。
 - AS-05.2 批处理的协程被取消、抛错、正常结束，或作用域在协程开始前已取消时，全局批处理锁和逐项取的包级锁都会释放。
 - AS-05.3 快照和实例备份先解除对应用的挂起，再释放包级锁；解除挂起抛错时锁照样释放。挂起、解除挂起和包级锁都用应用自己的 `userId`。
+- AS-05.4 带文件删除分组或分组集之前占住该目录的子树，与包级锁、全局批处理和其他子树互斥。比较前缀时带目录分隔符，`/a/b` 不挡住 `/a/bc`。取不到锁则不删、不改登记，结果为忙。只移除登记不占子树。锁在 `finally` 释放，删除抛错也释放。
 
 来源：[r05-1](../../dev/reviews/2026-11-06-architecture/r05-snapshot-domain.md)、[r04-1](../../dev/reviews/2026-11-06-architecture/r04-app-state.md)、[r09](../../dev/reviews/2026-11-06-architecture/r09-fix-locks.md)、[r11-1](../../dev/reviews/2026-11-06-architecture/r11-fix-integration.md)、[项目审查 r06-5](../../dev/reviews/2026-11-06-project/r06-repository-state.md)。`PackageStatusAndRenameTest` 覆盖 AS-05.3 的解冻与放锁顺序；`PackageOpGuardLockTest`、`GlobalBatchReleaseTest`、`SingleRestoreGuardTest`、`ArchiveMutationUiTest`、`AddAppsResultUiTest` 覆盖锁的取放、占用原因、单次恢复的占用分支、删除被占用时的提示和批处理启动；`BatchArchiveSequenceTest` 经 `archiveSequentially` 与 `launchWithFinish` 覆盖分组批量存档的逐项释放链（作用域已取消、执行中取消、停止请求、跳过被占用项、重复 `onFinish`）；`SnapshotViewModel.endBatchOperation()` 的线程分支只经代码阅读和真机。
 
@@ -78,7 +80,7 @@
 
 - AS-07.1 改写起点（预检通过、强停之前）之前的任何取消使恢复中止，目标应用的 APK、数据、权限和 SSAID 不变，结果为「已取消，未改动」。
 - AS-07.2 改写起点之后，协程取消不中断恢复，当前应用做完；普通取消只阻止下一个应用开始。
-- AS-07.3 强制取消立即中断当前数据项，该项目标目录保持原样；剩余项、权限、SSAID 不恢复，不写恢复记录；结果列出已替换与未替换的项，批处理把它计入失败名单。强制取消到达时若全部数据项都已替换，没有可中断的项，按完成处理：照常恢复权限与 SSAID 并写恢复记录，避免留下数据完整、权限缺失且落回「自上次恢复以来」范围的应用。
+- AS-07.3 强制取消立即中断当前数据项。取消到达时若该项还没通过提交判断，目标目录保持原样；剩余项、权限、SSAID 不恢复，不写恢复记录；结果列出已替换与未替换的项，批处理把它计入失败名单。该项已经替换成功之后到达的取消不改完成：目标是新内容，调用方照常修属主和 SELinux；发布后的尺寸统计失败只记日志，报告的大小为 -1。全部数据项都已替换、没有可中断的项时，按完成处理：照常恢复权限与 SSAID 并写恢复记录，避免留下数据完整、权限缺失且落回「自上次恢复以来」范围的应用。
 - AS-07.4 单次恢复、分组批量、时间线批量、实例恢复、外部切换实例的取消语义相同，都由 `ArchiveRestorer` 实现。
 - AS-07.5 预检的载荷 md5 校验响应 AS-07.1 的取消（会话的普通或强制取消、协程取消）：两次 md5 之间不再开始下一次，正在算的 md5 在下一个 1 MiB 块之前停下；结果同 AS-07.1，为「已取消，未改动」，不报校验失败。
 
@@ -101,6 +103,7 @@
 - AS-09.2 新建分组、新建分组集、改分组路径、改分组集路径，以及向分组添加应用时预建包目录，都先确认目录可用：已是目录直接通过；不存在时 `mkdirs` 后复核类型，仍不是目录则返回错误；原本是文件或其他类型时直接返回错误。前四种失败时不写配置、不扫描；添加应用时该包记为添加失败并跳过，不写图标。
 - AS-09.3 跨独占分组迁移应用时，目标包目录只有含已提交快照（不以 `.` 开头、内有 `meta-info.json` 的子目录）或已提交实例（`instances/{id}/meta-info.json`）才视为已经迁移完成；只有 `apks/`、空 `instances/` 或只有待提交清单都不算。
 - AS-09.4 迁移时源或目标遇到特殊文件、读不出类型或任一层列目录失败，判为不可比较：不复制、不删源，返回错误。复制后目标缺少源里的任何文件或目录（含深层空目录）时也不删源。
+- AS-09.5 分组目录或包目录 `listDirOrNull` 返回 null，或刚列出的子项类型是 `TYPE_OTHER`、`TYPE_NONE` 时，不替换已发布的成员或存档，并把这次扫描记为失败。空目录仍发布空表并记为成功。同用户下任一独占分组尚未扫成功时，独占归属是未知。未知时拒绝加入、切换独占、在分组间移动，以及为独占分组新建包目录。只有最近一次扫描成功的空分组才能升级为分组集。
 
 来源：[项目审查 r06-2、r06-3、r06-4](../../dev/reviews/2026-11-06-project/r06-repository-state.md)。验收由 `GroupSetDiscoveryTest`（AS-09.1）、`PrepareRegistrationDirectoryTest`（AS-09.2）和 `PackageDirTransferTest`（AS-09.3、AS-09.4）覆盖；`AppDataRepository` 里四个登记入口、`addAppsToGroup` 和 `moveAppBetweenGroupsLocked` 的接入没有单测接缝（[r04-8](../../dev/reviews/2026-11-06-architecture/r04-app-state.md)），只经代码阅读。
 
@@ -110,6 +113,7 @@
 
 - AS-10.1 Root 服务未连接，或查询某个用户的已安装应用得不到回复时，这次查询抛错，不返回空列表。
 - AS-10.2 任一用户的已安装列表获取失败，这一轮目录扫描不发布结果：应用页保留上一次的列表，目录不标记为已加载；页面可见时按 `AppsCatalogUi.MAX_VISIBLE_ATTEMPTS` 退避重试。
+- AS-10.3 忽略应用页与应用页共用这一套可见重试：目录未加载且空闲时才发起下一次，等待和停止不增加次数，已经加载优先于正在加载。加载成功或页面再次可见时清零次数。
 
 来源：[项目审查 r02-2](../../dev/reviews/2026-11-06-project/r02-provider.md)。验收由 `InstalledPackagesForUserTest`（AS-10.1）和 `InstalledCatalogScanTest`（AS-10.2）覆盖；重试节奏和进度条只经代码阅读，Root 服务被杀后应用页显示进度并重试未经真机验证。
 
@@ -132,6 +136,7 @@
 - AS-12.2 时间线批量恢复、删除、导出只在拿到全局批处理锁之后清空多选；拿不到锁时提示占用，多选保持不变。（人工验证）
   验收核对：AS-12.2，agent:spec-writer，2026-11-07。
 - AS-12.3 导出目录里每个应用是 `{目标}/{分组 id}/{userId}/{包名}/`，和分组里的包目录同构：快照目录之外，还复制所选快照的清单引用的共享 APK，放在其下 `apks/{versionCode}/`，每个清单取 `{size}-{摘要}` 的描述文件和载荷，只有旧名 `{size}` 时取旧名（AS-02.4 的退路）。重复导出时 APK 同样覆盖。源目录里没有对应 APK 时照常导出。
+- AS-12.4 点导出时把待导出条目和当时的有效区间放进时间线的 `TimelineViewModel`。选择目录回来后取出一次；没有待导出条目就不导出、提示重新选择，多选保持不变。空条目在取得全局批处理锁之前返回。
 
 来源：[项目审查 r07-3](../../dev/reviews/2026-11-06-project/r07-timeline-apps-settings.md)、[真机验收第二轮缺陷 7](../../dev/reviews/2026-11-06-project/README.md#第二轮d1318b1)（AS-12.3）。`TimelineBatchHelpersTest` 覆盖 AS-12.1，`TimelineExportApksTest` 覆盖 AS-12.3（选哪些文件、去重、旧名退路、导出后 `SharedApks.dir` 能找到、重复导出覆盖）；AS-12.2 的核对是代码阅读（`TimelineBatchOperator` 三个入口在 `tryBeginBatchOperation()` 成功后才调 `onStarted`，`TimelineFragment` 只在 `onStarted` 里 `clearSelection()`），未经真机验证。
 
@@ -178,6 +183,7 @@
 - AS-17.1 恢复数据目录前、解压替换之前取属组和 SELinux 标签：外部 `data`、`obb`、`media` 的目标已存在时取目标自己的，不存在时取父目录 `/data/media/{u}/Android/{data,obb,media}` 的；内部 `user`、`user_de` 的属组用应用 uid，目标不存在时不拿父目录的系统标签重标。
 - AS-17.2 读不到属组时在解压之前报失败，不先覆盖数据再报错。（人工验证）
   验收核对：AS-17.2，agent:spec-writer，2026-11-07。
+- AS-17.3 额外项目替换成功后，目标落在本应用私有目录（含用户 0 的 `/data/data` 别名）时，把这次新建的最高一层或目标本身的属主改成应用 uid，并设置 SELinux 标签。共享存储上的额外项目只改标签。uid 取不到时在解压之前失败，与数据目录恢复相同。
 
 来源：[项目审查 r03-3](../../dev/reviews/2026-11-06-project/r03-archive-core.md)。`RestoreOwnershipTest` 覆盖 AS-17.1；AS-17.2 的核对是代码阅读（`DataRestorer.restoreData` 在 `resolveRestoreOwnership` 之后、解压之前判断 `gid < 0` 并返回失败）。应用安装后从未启动、外部目录还不存在时，取父目录的标签是否与系统新建的一致（尤其 MLS 类别），未经真机验证。
 
@@ -190,6 +196,8 @@
 - AS-18.3 重读分组集时颜色以 `groupset.json` 为准：文件里的颜色能解析就采用，缺省、空白或非法时回到默认色；文件不存在时保留本机颜色。
 - AS-18.4 分组和分组集的 ID 不能为空白或含逗号：构造和写进分组登记表时拒绝，解析顶层顺序时非法项返回空而不抛错。
 - AS-18.5 分组离开登记表时（仅删除分组、连同分组集移除其下分组、扫描发现目录已不在、空分组升级为分组集），立刻清空该分组的 MMKV（`group:{id}`，里面有 `rootPath`、折叠状态和各应用的恢复记录），并把 id 记入待删除名单。mmap 文件不在当场删掉：别处的 `SnapGroup` 可能还握着这个实例的本地句柄。下次进程启动、创建任何分组对象之前，对仍未重新登记的 id 删除文件；删不掉的留到再下次；同一 id 又登记回来的保留文件。
+- AS-18.6 拖拽排序、排序菜单和锁定经 `updateGroupData` 只写 `group.json`。写失败不替换内存：排序提示保存失败并退出排序模式，锁定提示保存失败且不换图标。计算显示顺序不写盘。
+- AS-18.7 分组配置弹窗按分组 id 取仓库里当前的 `GroupConfig`，打开和保存前按内容重读。保存改在副本上，经 `saveContents` 落盘。读失败或写盘失败时弹窗不关闭。分组已不在仓库里时提示并关闭。
 
 来源：[项目审查 r05-2、r05-5](../../dev/reviews/2026-11-06-project/r05-config-group.md)、[真机验收第二轮缺陷 9](../../dev/reviews/2026-11-06-project/README.md#第二轮d1318b1)（AS-18.5）。布局与写入分工见 [存储策略](../architecture/cross-cutting/storage.md)。验收由 `GroupConfigTest`（AS-18.1、AS-18.2）、`GroupSetConfigTest`（AS-18.3）、`ArchiveRootTest`（AS-18.4）和 `GroupLocalStorageTest`（AS-18.5）覆盖。排序类型菜单只写 `group.json` 只经代码阅读；`AppDataRepository.updateGroupPath`、`setMembershipMode` 和 `GroupsAdapter` 自定义排序仍从各自持有的实例写，旧实例锁定仍可能用旧名称或用户覆盖 `group.json`。AS-18.5 里四条取消登记的接线只经代码阅读。未经真机验证：仅删除分组后该分组 MMKV 里不再有 `rootPath` 和恢复记录，冷启动后 `files/mmkv` 下对应文件消失。
 
@@ -197,9 +205,10 @@
 
 状态：已实现。
 
-- AS-19.1 新建或编辑分组时，用户下拉框选中目标用户（编辑时为分组当前用户，选了已有分组目录时为其 `group.json` 里的用户），不论用户列表和目录导入谁先返回；保存时用户列表还不可用，就保存这个目标用户。
+- AS-19.1 新建或编辑分组时，用户下拉框选中目标用户（编辑时为分组当前用户，选了已有分组目录时为其 `group.json` 里的用户），不论用户列表和目录导入谁先返回；保存时用户列表还不可用，就保存这个目标用户。目标用户不在本机列表里时，下拉框仍选中该用户，并标明本机不存在。
 - AS-19.2 向分组添加应用和加载分组时补存缺失图标，都按分组的 userId 取图标。（人工验证）
   验收核对：AS-19.2，agent:spec-writer，2026-11-07。
+- AS-19.3 把分组改成独占，或修改路径、用户后会与其他独占分组冲突时，按写入后的成员和用户检查。扫描未知或冲突时不写 `group.json`，也不把新路径写进 MMKV。
 
 来源：[项目审查 r05-3](../../dev/reviews/2026-11-06-project/r05-config-group.md)、[r06-2](../../dev/reviews/2026-11-06-project/r06-repository-state.md)。`PendingUserSelectionTest` 覆盖 AS-19.1；AS-19.2 的核对是代码阅读（`AppDataRepository.addAppsToGroup` 传 `group.userId`，`SnapGroup.loadApps` 传分组的 `userId`）。多用户设备上未经真机验证。
 
@@ -212,6 +221,7 @@
 - AS-20.3 用户确认后到恢复结束前，`getOperation` 返回 `RUNNING`，不因确认有效期被取消。
 - AS-20.4 确认页在恢复期间因配置变更重建时继续显示同一份进度，恢复结束后自动关闭，不遗留对话框窗口。（人工验证）
   验收核对：AS-20.4，agent:spec-writer，2026-11-07。
+- AS-20.5 确认通知和直接打开确认页使用同一条带确认 id 的 data。不同 id 的 data 不同。确认页仍从 extra 里的 id 读请求。
 
 来源：[项目审查 r04-2、r04-6](../../dev/reviews/2026-11-06-project/r04-instance-external.md)。行为细节见 [固定实例](../systems/snapshot/INSTANCE.md)。`ExternalAccessTest` 覆盖 AS-20.1 至 AS-20.3；AS-20.4 的核对是代码阅读（`InstanceConfirmActivity.onCreate` 先查 `InstanceConfirmations.restoring(id)`，在进行就禁用按钮并重新挂上进度，结束回调里 `finish()`；`onDestroy` 先 `detach` 再关闭进度框）。Android 13 以上拒绝通知权限、恢复期间切换深色模式，未经真机验证。
 
@@ -250,6 +260,7 @@
 - AS-24.1 连续切换时间范围时，列表只显示最后一次选择的查询结果；较早的查询晚算完也不覆盖。
 - AS-24.2 已选中的「自定义」可以再次点击，重开日期选择器修改区间；取消选择器时，Chip 和区间都保持打开前的样子。（人工验证）
   验收核对：AS-24.2，agent:spec-writer，2026-11-07。
+- AS-24.3 「今天」和「昨天」在每次查询时按查询当天重算。时间线页再次可见且本地日期已变时重查。自定义区间保持用户选中的起止。
 
 来源：[项目审查 r07-4](../../dev/reviews/2026-11-06-project/r07-timeline-apps-settings.md)。`LatestQueryRunnerTest` 覆盖 AS-24.1；AS-24.2 的核对是代码阅读（`TimelineFragment` 给 `chipCustom` 单独挂点击监听打开选择器，选中变化监听对 `chip_custom` 直接返回；选择器的取消和否定按钮都走 `revertToPreviousChip`，经 `checkTimeChip` 回到原 Chip，不触发选中监听重置区间）。快速切换 Chip、已选自定义再点、取消选择器，未经真机验证。
 
@@ -351,6 +362,7 @@
 
 - AS-36.1 `IAppManager` 与 `IFileSystem` 取 Root 主服务都经同一个等待入口：binder 存活就直接用；否则在主线程发起一次重绑，调用线程等待绑定与连接，超时、绑定失败或中断时抛错，不折成默认值。并发调用只发起一次重绑。
 - AS-36.2 在主线程上调用时同样发起重绑，但立即抛错，不阻塞界面。
+- AS-36.3 分组统计、快照收尾、高级恢复和分组、应用两个配置弹窗，在 IO 线程的 try 里解析文件系统。快照收尾复用开始时拿到的实例删除未发布目录；删除抛错仍解除挂起并释放包锁。
 
 来源：[架构审查 r02-5](../../dev/reviews/2026-11-06-architecture/r02-root-ipc.md)。验收由 `RootServiceBindingTest` 覆盖等待入口的各分支（原 `RootServiceAwaitTest`，随 AS-37 并入）；`AppManagerImpl.rootService()` 与 `FileSystemProviderImpl` 改调它只经代码阅读。杀掉 Root 服务进程后不经文件系统直接在应用页查安装状态、日志出现一次重绑，2026-11-07 真机确认（agent:device-verifier）。
 
@@ -412,3 +424,273 @@
 - AS-42.2 创建快照和执行保留策略在取得包级锁、选出待删快照之前做这个检查。目录不属于传入的分组就拒绝：快照失败并提示，保留策略不删任何快照。格子上的快照、恢复和删除用该应用自己的分组（按 `item.group.id` 从 `groupList` 取当前实例），不用外层卡片当前绑定的分组。
 
 来源：[真机验收第二轮缺陷 3](../../dev/reviews/2026-11-06-project/README.md#第二轮d1318b1)。验收由 `PackageDirOwnershipTest` 覆盖。未经真机验证：长按「快照」的日志里 `group=` 与目录所属分组一致；把别的分组配成最多保留 1 个版本，不会因此删掉这个分组里的旧快照。目录对不上时日志有 `createSnapshot refused`。
+
+### AS-43 目录大小遇到中途消失的子项时跳过，其余失败不变成 0
+
+状态：已实现。
+
+- AS-43.1 统计目录大小时，非根层级且 errno 为 ENOENT 的 `FTS_NS`、`FTS_DNR` 跳过，不累加、不算失败。其余失败离开 Root 服务时是带路径和 errno 的 `IllegalStateException`，不得变成 0。发布后的尺寸统计失败只记日志，目标大小为 -1，不把已替换的目录改判失败。
+
+来源：[r01-1](../../dev/reviews/2026-11-07-sixteen-lane/r01-contracts-native.md)。验收由 `RootTreeSizeTest`、`MeasuredTreeBytesTest` 覆盖异常形状；原生遍历的跳过只经代码阅读。未经真机验证：缓存目录在统计中途被删时，快照仍完成且大小为 -1。
+
+### AS-44 删除目录时一个子项失败不停下其余子项
+
+状态：已实现。
+
+- AS-44.1 删除一个目录时，先尝试删除每一个直接子项，某个子项删不掉或抛错也不跳过其余子项，然后再删自身，并汇总是否全部成功。
+
+来源：[r04-3](../../dev/reviews/2026-11-07-sixteen-lane/r04-provider-filesystem.md)。验收由 `DeleteEntryTest` 覆盖。解压暂存目录的按名清扫仍是 AS-38，不扫 `.backup-`。
+
+### AS-45 读取 SSAID 时只读已提交的那一份
+
+状态：已实现。
+
+- AS-45.1 读取 `settings_ssaid.xml` 时，同目录的「主文件名.bak」是普通文件就只读它，否则只读主文件。两份都不是普通文件则按文件不存在。不打开、不删除、不改名 `.new`。
+
+来源：[r02-2](../../dev/reviews/2026-11-07-sixteen-lane/r02-system-shims.md)。验收由 `SsaidCommittedReadTest` 覆盖。API 30 以上在 `settings_ssaid.xml.new` 旁边读一次 SSAID、确认 `.new` 仍在，未经真机验证。
+
+### AS-46 截断的 SSAID 文档不另立需求
+
+状态：已废止。
+
+不是完整 `<settings>` 文档时不写回，已由 AS-03.8 覆盖。2026-11-12 核对现行解析已拒绝缺版本、未闭合和根元素不对的文件，不再单列。
+
+### AS-47 SSAID 落盘失败不另立需求
+
+状态：已废止。
+
+写回只有落盘后才算成功、失败不留临时文件且原文件不变，已由 AS-03.3、AS-03.7 覆盖。不把 system_server 的 `.new` 当成这次提交失败。
+
+### AS-48 读取 AppOps 兼容两种重载
+
+状态：已实现。
+
+- AS-48.1 读取某个包的 AppOps 时，先找 `(int, String, String[])`，没有再找 `(int, String, int[])`。两种都没有就抛 `IllegalStateException`，不返回空。快照仍按 AS-03.1 把读失败记进结果。
+
+来源：[r03-1](../../dev/reviews/2026-11-07-sixteen-lane/r03-provider-service.md)。验收由 `GetOpsForPackageMethodTest` 覆盖方法选择。Android 9 与 10 上的真机读取未做。
+
+### AS-49 启动应用按启动组件，并认输出里的 Error
+
+状态：已实现。
+
+- AS-49.1 Root 侧启动应用时，用 `ACTION_MAIN` 和 `CATEGORY_LAUNCHER` 查出组件，再以 `-n 包名/类名` 启动。退出码为 0 且输出没有以 `Error` 开头的行才返回 true。查不到组件或输出含 `Error` 时返回 false。
+
+来源：[r03-2](../../dev/reviews/2026-11-07-sixteen-lane/r03-provider-service.md)。验收由 `RootArgvTest` 覆盖命令形状和输出判定。没有 `CATEGORY_DEFAULT` 的启动 Activity 在 Android 9 至 16 上的真机启动未做。
+
+### AS-50 挂起成功要看到该包的新状态
+
+状态：已实现。
+
+- AS-50.1 `suspendPackage` 返回 true 当且仅当命令退出码为 0，且输出里有该包的 `Package <包名> new suspended state: true`。缺行、状态为 false 或其他包的行都返回 false。解除挂起仍只看退出码。
+
+来源：[r03-3](../../dev/reviews/2026-11-07-sixteen-lane/r03-provider-service.md)。验收由 `RootArgvTest` 覆盖输出判定。真机未做。
+
+### AS-51 该组还有实例时不能删除全部
+
+状态：已实现。
+
+- AS-51.1 删除该应用的全部存档和目录之前，若实例槽存在，或 `instances/` 列不出来，则不删除目录、共享 APK、快照和图标，并提示先删实例或改为 shared。目录不存在仍视为没有实例。
+
+来源：[r05-1](../../dev/reviews/2026-11-07-sixteen-lane/r05-archive-make.md)。验收由 `ArchiveDeletionTest`、`ArchiveMutationUiTest` 覆盖。真机未做。
+
+### AS-52 额外项目不能占用快照保留名
+
+状态：已实现。
+
+- AS-52.1 额外项目的名称不得与清单、待提交清单、权限文件和实例元数据去掉 `.json` 后的主名相同。编辑时命中就停在名称输入框，不保存。已经写在配置里的同名项不自动改名。
+
+来源：[r05-2](../../dev/reviews/2026-11-07-sixteen-lane/r05-archive-make.md)。验收由 `ExtraItemSnapshotGateTest` 覆盖保留名冲突。真机未做。
+
+### AS-53 共享 APK 按描述文件里的载荷复用
+
+状态：已实现。
+
+- AS-53.1 描述文件记录的载荷文件名通过目录内检查时，即使扩展名不是当前算法，也复用该载荷，不另打新包。发布新的一对之后，删掉同一主名下不再被新描述指向的其他载荷。逃出目录或属于别的主名的路径不复用。
+
+来源：[r05-3](../../dev/reviews/2026-11-07-sixteen-lane/r05-archive-make.md)。验收由 `SharedApksTest`、`SharedApkStagingTest` 覆盖。描述文件只剩 `.bak` 时的读取窗口未做。
+
+### AS-54 外部调用方逐项同意和撤销
+
+状态：已实现。
+
+- AS-54.1 同意、拒绝和撤销只改被点的那一个调用方。撤销某一行不关掉本机 MCP，也不动其他调用方。名单回到前台时按存储重画。
+
+来源：[r07-1](../../dev/reviews/2026-11-07-sixteen-lane/r07-instance-external.md)。验收由 `ExternalAccessTest` 覆盖。真机未做。
+
+### AS-55 外部编号允许路径分隔符
+
+状态：已实现。
+
+- AS-55.1 `externalId` 去掉首尾空白。空串表示未绑定。超过 80 或含 ISO 控制字符则无效。允许 `/` 和反斜杠。
+
+来源：[r07-2](../../dev/reviews/2026-11-07-sixteen-lane/r07-instance-external.md)。验收由 `InstanceInfoTest`、`ExternalAccessTest` 覆盖。真机未做。
+
+### AS-56 本机 MCP 握手和连接时限按规范完成
+
+状态：已实现。
+
+- AS-56.1 `initialize` 返回 `capabilities.tools` 和 `serverInfo`。不带 id 的通知返回 202 且没有正文。
+- AS-56.2 从接受连接起计算 10 秒。每次读取之前把剩余时间设为读超时，剩余时间用尽就不再读。排队时已经过期的连接直接关闭。请求头读完就校验 `Authorization`，失败时不读请求体。
+
+来源：[r07-3、r07-4](../../dev/reviews/2026-11-07-sixteen-lane/r07-instance-external.md)。验收由 `McpInstanceServerTest` 覆盖。真机未做。
+
+### AS-59 配置按文件内容重读，写成功后才换内存
+
+状态：已实现。
+
+- AS-59.1 分组、应用和分组集配置用文件字节的 SHA-256 当版本，不比较修改时间。`reloadIfChanged()` 只重读摘要变了的文件；路径变了则整份重载。`updateGroupData`、`updateShotOptions` 和 `GroupSetConfig.update` 先重读再改副本，写成功后才换内存，失败则恢复写入前的对象。实例备份在挂起应用之前重读并拒绝读失败。保留策略在删除之前同样拒绝，失败则不删。
+
+来源：[r08-1](../../dev/reviews/2026-11-07-sixteen-lane/r08-config-meta.md)。验收由 `ConfigReadSyncTest` 覆盖内容版本、外部改写和写失败回滚。两台设备经 Syncthing 改同一字段，未经真机验证。
+
+### AS-60 已存在但读不出的配置拒绝后续写入
+
+状态：已实现。
+
+- AS-60.1 已存在且为 0 字节，或解析失败的配置文件算读失败。文件不存在仍用默认值。制作快照、保存、实例备份和保留策略删除在任一份相关配置读失败时拒绝，提示里带失败文件名。
+
+来源：[r08-2](../../dev/reviews/2026-11-07-sixteen-lane/r08-config-meta.md)。验收由 `ConfigReadSyncTest` 覆盖空文件和拒绝写入。把 `group.json` 改坏后确认不挂起、不卸载，未经真机验证。
+
+### AS-61 压缩算法和排除规则不保留 null
+
+状态：已实现。
+
+- AS-61.1 `compressAlgorithm` 的 null 与缺省一样，读成空串。`compressLevel` 保持原值，包括 12。排除规则丢掉 null 键，null 值表示该项没有规则，列表里的 null 元素丢掉。按项读取时不返回 null。
+
+来源：[r08-3](../../dev/reviews/2026-11-07-sixteen-lane/r08-config-meta.md)。验收由 `ConfigReadSyncTest` 覆盖。界面上把等级收到奇数档是 AS-77。
+
+### AS-62 配置文件在替换前同步到存储
+
+状态：已实现。
+
+- AS-62.1 配置写入先写同目录临时文件，关闭前 `flush` 并 `sync`，然后原子替换。同步失败时删掉临时文件，原文件字节不变，并抛出原来的异常。
+
+来源：[r08-4](../../dev/reviews/2026-11-07-sixteen-lane/r08-config-meta.md)。验收由 `ConfigReadSyncTest` 覆盖同步失败和写入顺序。掉电核对未做。
+
+### AS-63 加载分组时不锁住已发布的成员表
+
+状态：已实现。
+
+- AS-63.1 加载分组的整轮扫描用只给加载方的锁串行。列目录和读存档期间，读者仍能看到替换前的成员表。扫完后一次替换已发布的表。
+
+来源：[r09-2](../../dev/reviews/2026-11-07-sixteen-lane/r09-group.md)。验收由 `SnapGroupLoadTest` 覆盖。真机未做。
+
+### AS-64 宿主已结束时不弹出移动确认框
+
+状态：已实现。
+
+- AS-64.1 加入应用产生独占冲突时，宿主 Activity 已结束或已销毁则不 `show()` 移动确认框，仍给出冲突提示。找不到 Activity 时仍按宿主还在处理。
+
+来源：[r09-3](../../dev/reviews/2026-11-07-sixteen-lane/r09-group.md)。验收由 `AddAppsResultUiTest` 覆盖。真机未做。
+
+### AS-65 未登记的分组和分组集不能删到全局根
+
+状态：已实现。
+
+- AS-65.1 删除、刷新、改路径、排序和升级只使用已经登记、并且分组集存过根路径的对象。找不到就不新建对象，也不用调用方传来的列表兜底。递归删除不得以全局根、它的上级、尾斜杠或 `..` 为目标。
+
+来源：[r10-1](../../dev/reviews/2026-11-07-sixteen-lane/r10-repository-state.md)。验收由 `GroupRemovalTest`、`GroupSetDeletionTest` 覆盖。占用检查仍可能为了判断而构造缺省对象，那个对象不用作删除目标。
+
+### AS-66 排序只重排当前仍在的项
+
+状态：已实现。
+
+- AS-66.1 保存顶层或分组集顺序时，只重排锁内当前仍在的 id：请求里多出来的丢掉，当前有而请求里没有的留在原位置。重排前后 id 集合必须相同。未登记的分组集不写顺序。
+
+来源：[r10-4](../../dev/reviews/2026-11-07-sixteen-lane/r10-repository-state.md)。验收由 `ArchiveListProjectorTest` 覆盖。真机未做。
+
+### AS-67 挂起记录的读改写互不丢失
+
+状态：已实现。
+
+- AS-67.1 登记挂起、解除挂起和读取待解除名单都在同一进程锁内完成。集合没有变化时不写回。未登记的解除不写入。
+
+来源：[r11-1](../../dev/reviews/2026-11-07-sixteen-lane/r11-utils-widgets-res.md)。验收由 `AppSuspendTrackerConcurrencyTest` 覆盖。真机未做。
+
+### AS-68 本机 MMKV 不进入系统备份和换机
+
+状态：已实现。
+
+- AS-68.1 云备份、设备迁移和旧版全量备份都排除 `file/mmkv/` 与 `sharedpref/external_instance_access.xml`。
+
+来源：[r11-2](../../dev/reviews/2026-11-07-sixteen-lane/r11-utils-widgets-res.md)。验收由 `R11ResourceGuardTest` 覆盖规则文件。`bmgr` 未做。
+
+### AS-69 搜索高亮按原文下标
+
+状态：已实现。
+
+- AS-69.1 高亮区间在原文上按忽略大小写查找，长度等于查询串的长度，区间不越过原文末尾。
+
+来源：[r11-3](../../dev/reviews/2026-11-07-sixteen-lane/r11-utils-widgets-res.md)。验收由 `TextHighlightTest` 覆盖。
+
+### AS-70 应用详情只打开当前用户或同组资料
+
+状态：已实现。
+
+- AS-70.1 打开应用详情时，目标用户是当前用户则走系统详情页；是本进程 `LauncherApps` 资料里能对上的用户则打开该资料的详情。对不上时提示不可达，不打开当前用户的同名应用。
+
+来源：[r11-4](../../dev/reviews/2026-11-07-sixteen-lane/r11-utils-widgets-res.md)。验收由 `AppDetailsRouteTest` 覆盖路由。存档菜单在不可达时禁用信息按钮。多用户真机未做。
+
+### AS-71 热力图点中的日期能成为单日筛选
+
+状态：已实现。
+
+- AS-71.1 热力图在有日期格且回调非空时可点击。抬起落在某一格时，点击回调报告该日一次。拖出滑动阈值或没有形成点击时不报告。首格左侧和末格右侧不算命中。
+
+来源：[r12-1](../../dev/reviews/2026-11-07-sixteen-lane/r12-shell-timeline.md)。验收由 `TimelineHeatmapHitTest` 覆盖坐标换算。真机点击和滑动未做。
+
+### AS-72 时间线批量恢复按应用合并
+
+状态：已实现。
+
+- AS-72.1 同一应用在多个分组各占一行时，批量恢复按包名和 userId 合并。候选快照只来自这些行里解析成功的存档，每个应用只恢复一次。一个应用的全部行都解析失败时，该应用没有候选。
+
+来源：[r12-2](../../dev/reviews/2026-11-07-sixteen-lane/r12-shell-timeline.md)。验收由 `TimelineRepositoryTest` 覆盖合并和挑选。另一分组「自上次恢复以来」仍可能按所选快照所属分组的记录恢复，这一条未改。
+
+### AS-73 没有所有文件访问页时不因启动失败崩溃
+
+状态：已实现。
+
+- AS-73.1 未授予所有文件访问时，按应用授权页、全部文件访问列表、应用详情的顺序尝试打开。`ActivityNotFoundException` 和 `SecurityException` 换下一项。全部失败时在检查对话框里说明需要手动授权，不把异常抛出进程。
+
+来源：[r12-5](../../dev/reviews/2026-11-07-sixteen-lane/r12-shell-timeline.md)。验收由 `AllFilesAccessLaunchTest` 覆盖。真机未做。
+
+### AS-74 忽略列表写坏后可以看出来并重置
+
+状态：已实现。
+
+- AS-74.1 忽略列表经配置写入：写成功后才换内存缓存。临时文件或改名失败时，原文件和缓存保持旧值。读失败时忽略页显示失败和重置，不显示成空列表。重置只在读失败时把坏文件改名为带时间的备份，然后按没有文件进入空列表；备份改名失败则不动文件。
+
+来源：[r13-1](../../dev/reviews/2026-11-07-sixteen-lane/r13-apps-settings.md)。验收由 `IgnoreAppsConfigWriteTest` 覆盖。真机未做。
+
+### AS-75 已忽略但未安装的应用仍可移除
+
+状态：已实现。
+
+- AS-75.1 目录已加载时，忽略页列出已忽略的键。已安装的显示应用信息；未安装的显示包名、用户号和未安装，可长按移除。键为空才显示「暂无忽略的应用」。没有自动删掉未安装的键。
+
+来源：[r13-3](../../dev/reviews/2026-11-07-sixteen-lane/r13-apps-settings.md)。验收由 `IgnoredAppsPageTest` 覆盖。真机未做。
+
+### AS-76 解析文件系统失败不擦掉已有引用
+
+状态：已实现。
+
+- AS-76.1 应用页只在解析得到非空文件系统、且原先没有引用时写入 `AppsViewModel.fileSystem`。解析抛错、结果为空或这次解析已经过期时，不把已有引用写成 null。没选分组标签时不发起解析。
+
+来源：[r13-4](../../dev/reviews/2026-11-07-sixteen-lane/r13-apps-settings.md)。验收由 `AppsFileSystemResolveTest` 覆盖。真机未做。
+
+### AS-77 压缩等级滑块显示收敛值，未拖动时保留原值
+
+状态：已实现。
+
+- AS-77.1 动作页的压缩等级滑块显示 1 到 9 的最近奇数；等距时取较小者。标签仍显示原值，不在这五档时显示未知。用户没拖动时保存原值，拖动之后保存滑块值。
+
+来源：[r15-5](../../dev/reviews/2026-11-07-sixteen-lane/r15-launch-groups.md)。验收由 `CompressLevelTest` 覆盖。真机未做。
+
+### AS-78 发布包不用调试密钥签名
+
+状态：已实现。
+
+- AS-78.1 四个发布签名值缺任何一个时，release 构建不签名，也不改用调试密钥。（人工验证）
+  验收核对：AS-78.1，agent:main，2026-11-12。
+
+来源：[r16-1](../../dev/reviews/2026-11-07-sixteen-lane/r16-build-tooling.md)。核对是阅读 `app/build.gradle.kts`：release 只在 `SNAPSHOT_RELEASE_STORE_FILE`、`SNAPSHOT_RELEASE_STORE_PASSWORD`、`SNAPSHOT_RELEASE_KEY_ALIAS`、`SNAPSHOT_RELEASE_KEY_PASSWORD` 都有值时使用 `release` 签名配置。证书指纹仍是占位说明，正式发布在登记真实 SHA-256 之前会在证书核对处失败。Gradle 未跑。

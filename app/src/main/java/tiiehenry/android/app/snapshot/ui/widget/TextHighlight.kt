@@ -9,12 +9,10 @@ object TextHighlight {
 
     fun matchRanges(text: String, query: String): List<IntRange> {
         if (query.isBlank()) return emptyList()
-        val lowerText = text.lowercase()
-        val lowerQuery = query.lowercase()
         val ranges = ArrayList<IntRange>()
         var start = 0
-        while (true) {
-            val index = lowerText.indexOf(lowerQuery, start)
+        while (start < text.length) {
+            val index = text.indexOf(query, start, ignoreCase = true)
             if (index < 0) break
             val end = index + query.length
             ranges.add(index until end)

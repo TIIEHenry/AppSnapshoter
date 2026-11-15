@@ -5,14 +5,25 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.R as MaterialR
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.tabs.TabLayout
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
-import tiiehenry.android.snapshot.file.IFileSystem
+import tiiehenry.android.app.snapshot.SnapshotViewModel
+import tiiehenry.android.app.snapshot.config.ActionConfig
+import tiiehenry.android.app.snapshot.config.ConfigReadFailedException
 import tiiehenry.android.app.snapshot.config.GroupConfig
+import tiiehenry.android.app.snapshot.config.GroupConfigData
+import tiiehenry.android.app.snapshot.config.ShotConfig
+import tiiehenry.android.app.snapshot.config.VersionRetentionConfig
 import tiiehenry.android.app.snapshot.databinding.FragmentGroupConfigBinding
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.main.launch.config.ActionConfigManager
@@ -24,45 +35,39 @@ class GroupConfigFragment : BottomSheetDialogFragment() {
 
     private var _binding: FragmentGroupConfigBinding? = null
     private val binding get() = _binding!!
+    private val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
     private lateinit var groupId: String
-    private lateinit var groupConfig: GroupConfig
-    private val fileSystem: IFileSystem get() = SnapshotApp.getInstance().fileSystem
     private lateinit var shotOptionsManager: ShotOptionsManager
     private lateinit var versionRetentionManager: VersionRetentionManager
     private lateinit var excludePatternsManager: ExcludePatternsManager
     private lateinit var actionConfigManager: ActionConfigManager
-    private var onConfigSavedListener: (() -> Unit)? = null
 
     companion object {
+        /** 保存成功后按分组 id 回传。监听方要用打开弹窗的同一个 FragmentManager。 */
+        const val REQUEST_KEY = "group_config_saved"
+        const val RESULT_GROUP_ID = "group_id"
         private const val ARG_GROUP_ID = "group_id"
 
-        fun newInstance(
-            group: SnapGroup,
-            onConfigSaved: (() -> Unit)? = null
-        ): GroupConfigFragment {
+        fun newInstance(groupId: String): GroupConfigFragment {
             val fragment = GroupConfigFragment()
-            val args = Bundle()
-            args.putString(ARG_GROUP_ID, group.id)
-            fragment.arguments = args
-            fragment.groupConfig = group.config
-            fragment.onConfigSavedListener = onConfigSaved
+            fragment.arguments = Bundle().apply { putString(ARG_GROUP_ID, groupId) }
             return fragment
         }
-    }
 
-    fun setOnConfigSavedListener(listener: () -> Unit) {
-        onConfigSavedListener = listener
+        /**
+         * 只取 id。回调不进字段：重建后闭包会丢，刷新走 [REQUEST_KEY]。
+         */
+        @Suppress("UNUSED_PARAMETER")
+        fun newInstance(
+            group: SnapGroup,
+            onConfigSaved: (() -> Unit)? = null,
+        ): GroupConfigFragment = newInstance(group.id)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        arguments?.let {
-            groupId =
-                it.getString(ARG_GROUP_ID) ?: throw IllegalArgumentException("groupId is required")
-        }
-        if (!this::groupConfig.isInitialized) {
-            groupConfig = GroupConfig(groupId)
-        }
+        groupId = arguments?.getString(ARG_GROUP_ID)
+            ?: throw IllegalArgumentException("groupId is required")
     }
 
     override fun onCreateView(
@@ -76,8 +81,11 @@ class GroupConfigFragment : BottomSheetDialogFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        initViews()
-        loadConfig()
+        val config = resolveGroupConfig(reportMissing = true) ?: return
+        reloadQuietly(config)
+        initViews(config)
+        loadConfig(config)
+        loadCompressAlgorithms(config.actionConfig.compressAlgorithm ?: "")
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -94,54 +102,80 @@ class GroupConfigFragment : BottomSheetDialogFragment() {
         }
     }
 
-    private fun initViews() {
-        // 初始化 TabLayout
+    private fun initViews(config: GroupConfig) {
         setupTabLayout()
 
         binding.btnSave.setOnClickListener {
-            saveConfig()
-            onConfigSavedListener?.invoke()
-            dismiss()
+            try {
+                if (!saveConfig()) return@setOnClickListener
+                parentFragmentManager.setFragmentResult(
+                    REQUEST_KEY,
+                    Bundle().apply { putString(RESULT_GROUP_ID, groupId) },
+                )
+                dismiss()
+            } catch (_: ConfigReadFailedException) {
+                Toast.makeText(requireContext(), R.string.config_save_read_failed, Toast.LENGTH_SHORT)
+                    .show()
+            } catch (_: IOException) {
+                Toast.makeText(requireContext(), R.string.config_write_failed, Toast.LENGTH_SHORT)
+                    .show()
+            }
         }
         binding.btnSave.contentDescription = getString(R.string.save)
 
-        // 初始化截图选项管理器（分组配置不需要"启用单独控制"开关，始终启用）
         shotOptionsManager = ShotOptionsManager(
             binding.includeShotOptions,
             requireContext(),
-            groupConfig.shotConfig,
+            config.shotConfig,
             showEnabledSwitch = false
         )
 
-        // 初始化排除模式管理器（分组配置需要）
         excludePatternsManager = ExcludePatternsManager(
             binding.includeExcludePatterns,
             requireContext(),
-            "", // 分组配置不需要包名作为根路径
-            groupConfig.groupConfigData.userId,
-            groupConfig.excludeConfig,
+            "",
+            config.groupConfigData.userId,
+            config.excludeConfig,
             childFragmentManager
         )
 
-        // 初始化版本保留配置管理器（分组配置不需要"启用单独控制"开关，始终启用）
+        val retention = VersionRetentionConfig.fromJson(
+            config.shotConfig.versionRetentionConfig.toJson()
+        ) ?: VersionRetentionConfig()
         versionRetentionManager = VersionRetentionManager(
             binding.includeVersionRetention,
-            groupConfig.shotConfig.versionRetentionConfig,
+            retention,
             showEnabledSwitch = false
         )
 
-
-        // 初始化动作配置管理器（分组配置不需要"启用单独控制"开关，始终启用）
         actionConfigManager = ActionConfigManager(
             binding.includeActionConfig,
             requireContext(),
-            groupConfig.actionConfig,
+            config.actionConfig,
             showEnabledSwitch = false
         )
+    }
 
-        // 设置压缩算法选项
-        val algorithms = fileSystem.compressor.supportedAlgorithms()
-        actionConfigManager.setCompressAlgorithmOptions(algorithms.toTypedArray())
+    private fun loadCompressAlgorithms(currentAlgorithm: String) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val algorithms = withContext(Dispatchers.IO) {
+                runCatching {
+                    SnapshotApp.getInstance().fileSystem.compressor.supportedAlgorithms()
+                }.getOrNull()
+            }
+            if (_binding == null || !isAdded) return@launch
+            if (algorithms == null) {
+                Toast.makeText(
+                    requireContext(),
+                    R.string.config_algorithms_unavailable,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                actionConfigManager.setCompressAlgorithmsUnavailable()
+                return@launch
+            }
+            actionConfigManager.setCompressAlgorithmOptions(algorithms.toTypedArray())
+            actionConfigManager.setCompressAlgorithm(currentAlgorithm)
+        }
     }
 
     private fun setupTabLayout() {
@@ -180,30 +214,56 @@ class GroupConfigFragment : BottomSheetDialogFragment() {
         }
     }
 
-    private fun loadConfig() {
+    private fun loadConfig(config: GroupConfig) {
         shotOptionsManager.loadConfig()
-        // 加载排除模式列表（从 ExcludeConfig 加载按压缩项目分类的排除模式）
-        excludePatternsManager.loadFromExcludeConfig(groupConfig.excludeConfig)
-        // 使用版本保留管理器加载配置
+        excludePatternsManager.loadFromExcludeConfig(config.excludeConfig)
         versionRetentionManager.loadConfig()
-        // 加载动作配置
         actionConfigManager.loadConfig()
     }
 
-    private fun saveConfig() {
-        // 使用截图选项管理器保存配置
-        groupConfig.shotConfig.permission = shotOptionsManager.getPermission()
-        groupConfig.shotConfig.items = shotOptionsManager.getCompressItems()
-        // 保存排除模式列表（保存按压缩项目分类的排除模式）
-        excludePatternsManager.saveToExcludeConfig(groupConfig.excludeConfig)
+    private fun saveConfig(): Boolean {
+        val config = snapshotViewModel.resolveGroup(groupId)?.config
+        if (config == null) {
+            if (isAdded) {
+                Toast.makeText(requireContext(), R.string.group_config_missing, Toast.LENGTH_SHORT)
+                    .show()
+                dismiss()
+            }
+            return false
+        }
+        config.reloadIfChanged()
+        val groupData = GroupConfigData.fromJson(config.groupConfigData.toJson())
+        val shot = ShotConfig.fromJson(config.shotConfig.toJson())
+            ?: throw IOException("Failed to copy shot config")
+        shot.permission = shotOptionsManager.getPermission()
+        shot.items = shotOptionsManager.getCompressItems()
+        shot.versionRetentionConfig = versionRetentionManager.saveToConfig()
+        val exclude = config.excludeConfig.copy()
+        excludePatternsManager.saveToExcludeConfig(exclude)
+        val action = ActionConfig.fromJson(config.actionConfig.toJson())
+            ?: throw IOException("Failed to copy action config")
+        actionConfigManager.saveToActionConfig(action)
+        config.saveContents(groupData, shot, exclude, action)
+        return true
+    }
 
-        // 使用动作配置管理器保存配置
-        actionConfigManager.saveToActionConfig(groupConfig.actionConfig)
+    private fun resolveGroupConfig(reportMissing: Boolean): GroupConfig? {
+        val config = snapshotViewModel.resolveGroup(groupId)?.config
+        if (config != null) return config
+        if (reportMissing && isAdded) {
+            Toast.makeText(requireContext(), R.string.group_config_missing, Toast.LENGTH_SHORT)
+                .show()
+            dismiss()
+        }
+        return null
+    }
 
-        // 使用版本保留管理器保存配置
-        groupConfig.shotConfig.versionRetentionConfig = versionRetentionManager.saveToConfig()
-
-        groupConfig.saveShotOptions()
+    private fun reloadQuietly(config: GroupConfig) {
+        try {
+            config.reloadIfChanged()
+        } catch (_: ConfigReadFailedException) {
+        } catch (_: IOException) {
+        }
     }
 
     override fun onDestroyView() {

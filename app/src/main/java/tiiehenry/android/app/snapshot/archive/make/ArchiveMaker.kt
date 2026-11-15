@@ -6,6 +6,8 @@ import android.util.Log
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.config.AppConfig
 import tiiehenry.android.app.snapshot.config.CompressItems
+import tiiehenry.android.app.snapshot.config.ConfigReadFailedException
+import tiiehenry.android.app.snapshot.config.ConfigReadGate
 import tiiehenry.android.app.snapshot.config.GroupConfig
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.PackageDirLayout
@@ -27,6 +29,7 @@ import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPackageInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPermission
 import tiiehenry.android.app.snapshot.group.ArchivedApp
+import tiiehenry.android.app.snapshot.group.ExclusiveOwnerLookup
 import tiiehenry.android.app.snapshot.group.GroupMembershipResolver
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
 import tiiehenry.android.app.snapshot.utils.ApksUtil
@@ -59,6 +62,7 @@ object ArchiveMaker {
     ): SnapshotTasks {
         var pendingDir: String? = null
         try {
+            ConfigReadGate.rejectIfUnreadable(groupConfig, appConfig)
             val rootPath = groupConfig.rootPath
             val packageDir = snapshotWritePackageDir(archivedApp.packageDir)
             val group = archivedApp.group
@@ -71,13 +75,19 @@ object ArchiveMaker {
 
             if (fileSystem.fileType(packageDir) == IFileType.TYPE_NONE) {
                 if (group.isExclusive) {
-                    val owners = GroupMembershipResolver.findExclusiveOwners(
+                    val lookup = GroupMembershipResolver.queryExclusiveOwners(
                         AppDataRepository.getInstance().groupList.value.orEmpty(),
                         appInfo.packageName,
                         group.userId,
                     )
-                    val foreign = owners.any { it.id != group.id }
-                    if (foreign || owners.size > 1) {
+                    val conflict = when (lookup) {
+                        ExclusiveOwnerLookup.Unknown -> true
+                        is ExclusiveOwnerLookup.Known -> {
+                            val foreign = lookup.owners.any { it.id != group.id }
+                            foreign || lookup.owners.size > 1
+                        }
+                    }
+                    if (conflict) {
                         Log.w(
                             "ArchiveMaker",
                             "refuse mkdir for exclusive conflict: ${appInfo.packageName} in ${group.id}"
@@ -209,7 +219,6 @@ object ArchiveMaker {
                         if (apkDigest == null) throw IOException("APK digest unavailable: $apkPath")
                         val id = SharedApks.stem(size, apkDigest)
                         val fileName = "$id$extension"
-                        val filePath = Paths.get(apkDataItemDir, fileName).absolutePathString()
                         realCompressItems.add(item)
                         val savedApk = MetaInfoHelper.readSharedApkDataItem(
                             fileSystem,
@@ -221,12 +230,24 @@ object ArchiveMaker {
                                 }
                             }, archivedApp.packageDir
                         )
-                        if (SharedApks.payloadReusable(
+                        // Reuse the payload the descriptor names, whatever extension this algorithm would write.
+                        if (SharedApks.reusablePayloadName(
                                 savedApk,
-                                fileSystem.fileType(filePath) == IFileType.TYPE_FILE,
-                                { fileSystem.length(filePath) },
-                                { FileMd5.of(fileSystem, filePath) { checkCancelled(); false } },
-                            )) {
+                                apkDataItemDir,
+                                id,
+                                payloadIsFile = { name ->
+                                    fileSystem.fileType(Paths.get(apkDataItemDir, name).absolutePathString()) ==
+                                        IFileType.TYPE_FILE
+                                },
+                                payloadLength = { name ->
+                                    fileSystem.length(Paths.get(apkDataItemDir, name).absolutePathString())
+                                },
+                                payloadMd5 = { name ->
+                                    val path = Paths.get(apkDataItemDir, name).absolutePathString()
+                                    FileMd5.of(fileSystem, path) { checkCancelled(); false }
+                                },
+                            ) != null
+                        ) {
                             continue
                         }
                         // Packed inside the pending snapshot and moved into apks/ only when the
@@ -313,6 +334,11 @@ object ArchiveMaker {
             is ExtraItemNameException -> SnapshotPrepareException(
                 SnapshotPrepareReason.EXTRA_ITEM_NAME,
                 app.getString(R.string.snapshot_extra_item_name_invalid, e.names),
+                e,
+            )
+            is ConfigReadFailedException -> SnapshotPrepareException(
+                SnapshotPrepareReason.OTHER,
+                e.message ?: app.getString(R.string.snapshot_prepare_failed, e.javaClass.simpleName),
                 e,
             )
             else -> SnapshotPrepareException(

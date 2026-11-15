@@ -50,7 +50,7 @@ object TarJNI {
 
 ## 构建
 
-- NDK 25.2.9519653 + CMake 3.22.1
+- NDK 25.2.9519653 + CMake 3.22.1。链接加 `-Wl,-z,max-page-size=16384`，`libtar-cli.so` 的 LOAD 段按 16 KB 对齐。
 - CMakeLists.txt 位于 `src/main/jni/`
 
 ## 相关系统

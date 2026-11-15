@@ -28,7 +28,7 @@ SnapGroup (分组)
 | `ArchiveItem` | `archive/ArchiveItem.kt` | 单个快照实体 |
 | `GroupConfig` | `config/GroupConfig.kt` | 分组 JSON 配置 + group 级 MMKV |
 
-**当前缺失：** 无「上次恢复时间 / 上次恢复的快照」记录。本方案需新增 `RestoreRecord` 及 `RestoreRecordStore`。
+恢复记录已由 `RestoreRecordWriter` 写入分组 MMKV。2.4 之后的界面描述写的是批量恢复落地前的样子；手势和恢复顺序以 2.3 和 [快照系统](../INDEX.md) 为准。
 
 ## 2.2 数据加载链路
 
@@ -45,18 +45,18 @@ SnapshotApp.onCreate()
 
 | 能力 | 实现 | 说明 |
 |------|------|------|
-| 单应用恢复最新 | `ArchiveRestorer.restoreLatest()` | 点击应用行 → `LauncherViewModel.onGroupItemClicked()` |
-| 单应用恢复指定快照 | `ArchiveRestorer.restoreArchiveItem()` | 快照列表 / 弹窗菜单选具体 `ArchiveItem` |
+| 单应用恢复最新 | `ArchiveRestorer.restoreLatest()` | 未安装时单击应用图标走 `onGroupItemClicked()`；已安装单击是启动 |
+| 单应用恢复指定快照 | `ArchiveRestorer.restoreArchiveItem()` | 长按应用打开弹层，点其中一条存档 |
 | 高级恢复 | `ArchiveRestorer.restoreAdvanced()` | 选择 data/apk/obb 子集 |
 | 无 UI 挂起恢复 | `ArchiveRestorer.restoreArchiveSuspend()` | 批量场景使用 |
 | 时间线批量恢复 | `TimelineBatchOperator.batchRestore()` | 跨组 + 时间区域 + 多选 |
 
 单条恢复核心流程（`ArchiveRestorer.restoreArchive`）：
 
-1. 已安装 → `clearAppData`
-2. 按需安装 APK
-3. `DataRestorer` 解压数据项
-4. `PermissionRestorer` 恢复权限 / AppOps / SSAID
+1. 校验用户与包名，预检
+2. 已安装且本次包含数据项或额外项目时，`stopBeforeRestore` 调用 `forceStopPackage`；没有这两类项时不强停。不调用 `clearAppData`
+3. 按项替换：需要时安装 APK，再解压数据项和额外项目
+4. 数据项都替换后先写恢复记录，再由 `PermissionRestorer` 写权限 / AppOps / SSAID
 
 ## 2.4 现有批量归档能力
 

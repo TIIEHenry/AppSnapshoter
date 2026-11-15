@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.archive.restore
+// 验收：AS-03.9。
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,7 +20,7 @@ class PermissionRestoreTest {
         revoke: (String) -> Unit = {},
         isUnchangeable: ((Throwable) -> Boolean)? = null,
         opNone: Int = -1,
-    ): List<String> = writeArchivedPermissions(
+    ): PermissionWriteReport = writeArchivedPermissions(
         permissions = permissions,
         fixedNames = fixedNames,
         uid = uid,
@@ -33,6 +34,35 @@ class PermissionRestoreTest {
             isUnchangeablePermissionType(error is android.os.RemoteException, error.message)
         },
         opNone = opNone,
+    )
+
+    private fun finish(
+        permissions: List<ArchivedPermission>,
+        fixedNames: MutableList<String> = mutableListOf(),
+        uid: Int = 10086,
+        userPresent: Boolean = true,
+        resetAppOps: () -> Boolean = { true },
+        setOpsMode: (Int, Int) -> Boolean = { _, _ -> true },
+        grant: (String) -> Unit = {},
+        revoke: (String) -> Unit = {},
+        isUnchangeable: ((Throwable) -> Boolean)? = null,
+        opNone: Int = -1,
+        ssaid: () -> List<RestoreWarning> = { emptyList() },
+        saveFixed: (List<String>) -> Unit = {},
+        failureMessage: (List<String>, List<RestoreWarning>) -> String = { names, warnings ->
+            val listed = names.joinToString(", ")
+            if (warnings.isEmpty()) listed else listed + "\n" + warnings.joinToString("\n") { it.name }
+        },
+    ): List<RestoreWarning> = completePermissionRestore(
+        writePermissions = {
+            write(
+                permissions, fixedNames, uid, userPresent, resetAppOps, setOpsMode,
+                grant, revoke, isUnchangeable, opNone,
+            )
+        },
+        writeSsaid = ssaid,
+        saveFixed = saveFixed,
+        failureMessage = failureMessage,
     )
 
     @Test fun `fixed permission still sets ops mode after reset`() {
@@ -64,15 +94,27 @@ class PermissionRestoreTest {
     }
 
     @Test fun `set ops mode failure fails permission restore`() {
-        var granted = false
-        assertThrows(IllegalStateException::class.java) {
-            write(
-                permissions = listOf(ArchivedPermission("CAMERA", granted = true, op = 26, mode = 1)),
-                setOpsMode = { _, _ -> throw IllegalStateException("mode") },
-                grant = { granted = true },
+        val events = mutableListOf<String>()
+        val error = assertThrows(PermissionRestoreException::class.java) {
+            finish(
+                permissions = listOf(
+                    ArchivedPermission("CAMERA", granted = true, op = 26, mode = 1),
+                    ArchivedPermission("RECORD_AUDIO", granted = true, op = 27, mode = 2),
+                ),
+                setOpsMode = { op, mode ->
+                    events += "mode:$op:$mode"
+                    if (op == 26) throw IllegalStateException("mode")
+                    true
+                },
+                grant = { events += "grant:$it" },
             )
         }
-        assertFalse(granted)
+        assertEquals(
+            listOf("mode:26:1", "grant:CAMERA", "mode:27:2", "grant:RECORD_AUDIO"),
+            events,
+        )
+        assertTrue(error.message, "CAMERA" in error.message.orEmpty())
+        assertFalse(error.message.orEmpty().contains("RECORD_AUDIO"))
     }
 
     @Test fun `false reset app ops result fails permission restore`() {
@@ -89,45 +131,48 @@ class PermissionRestoreTest {
 
     @Test fun `false set ops mode result fails permission restore`() {
         var granted = false
-        assertThrows(IllegalStateException::class.java) {
-            write(
+        val error = assertThrows(PermissionRestoreException::class.java) {
+            finish(
                 permissions = listOf(ArchivedPermission("CAMERA", granted = true, op = 26, mode = 1)),
                 setOpsMode = { _, _ -> false },
                 grant = { granted = true },
             )
         }
-        assertFalse(granted)
+        assertTrue(granted)
+        assertTrue(error.message, "CAMERA" in error.message.orEmpty())
     }
 
     @Test fun `ordinary grant failure fails permission restore`() {
         val events = mutableListOf<String>()
-        assertThrows(IllegalStateException::class.java) {
-            write(
+        val error = assertThrows(PermissionRestoreException::class.java) {
+            finish(
                 permissions = listOf(ArchivedPermission("CAMERA", granted = true, op = 26, mode = 1)),
                 resetAppOps = { events += "reset"; true },
                 setOpsMode = { _, _ -> events += "mode"; true },
-                grant = { throw IllegalStateException("denied") },
+                grant = { events += "grant"; throw IllegalStateException("denied") },
             )
         }
-        assertEquals(listOf("reset", "mode"), events)
+        assertEquals(listOf("reset", "mode", "grant"), events)
+        assertTrue(error.message, "CAMERA" in error.message.orEmpty())
     }
 
     @Test fun `non remote grant failure is not recorded as an unchangeable type`() {
         val fixed = mutableListOf<String>()
-        assertThrows(IllegalStateException::class.java) {
-            write(
+        val error = assertThrows(PermissionRestoreException::class.java) {
+            finish(
                 permissions = listOf(ArchivedPermission("READ", granted = true, op = 4, mode = 0)),
                 fixedNames = fixed,
                 grant = { throw IllegalStateException("not a changeable permission type") },
             )
         }
         assertTrue(fixed.isEmpty())
+        assertTrue(error.message, "READ" in error.message.orEmpty())
     }
 
     @Test fun `unchangeable permission type is recorded after its mode is written`() {
         val events = mutableListOf<String>()
         val fixed = mutableListOf<String>()
-        val recorded = write(
+        val report = write(
             permissions = listOf(ArchivedPermission("READ_PHONE_STATE", granted = true, op = 51, mode = 0)),
             fixedNames = fixed,
             resetAppOps = { events += "reset"; true },
@@ -139,7 +184,8 @@ class PermissionRestoreTest {
             isUnchangeable = { isUnchangeablePermissionType(true, it.message) },
         )
         assertEquals(listOf("reset", "mode:51:0", "grant:READ_PHONE_STATE"), events)
-        assertEquals(listOf("READ_PHONE_STATE"), recorded)
+        assertEquals(listOf("READ_PHONE_STATE"), report.recordedFixed)
+        assertTrue(report.failedNames.isEmpty())
         assertEquals(listOf("READ_PHONE_STATE"), fixed)
         assertTrue(isUnchangeablePermissionType(true, "not a changeable permission type"))
         assertFalse(isUnchangeablePermissionType(true, "denied"))
@@ -149,13 +195,14 @@ class PermissionRestoreTest {
 
     @Test fun `empty permissions skip reset`() {
         var reset = false
-        val recorded = write(
+        val report = write(
             permissions = emptyList(),
             uid = -1,
             userPresent = false,
             resetAppOps = { reset = true; true },
         )
-        assertTrue(recorded.isEmpty())
+        assertTrue(report.recordedFixed.isEmpty())
+        assertTrue(report.failedNames.isEmpty())
         assertFalse(reset)
     }
 
@@ -182,5 +229,145 @@ class PermissionRestoreTest {
             write(permissions = permission, uid = 10, userPresent = false, resetAppOps = { reset = true; true })
         }
         assertFalse(reset)
+    }
+
+    /** 验收：r06-3。 */
+    @Test fun `first grant failure still writes later permissions`() {
+        val events = mutableListOf<String>()
+        val error = assertThrows(PermissionRestoreException::class.java) {
+            finish(
+                permissions = listOf(
+                    ArchivedPermission("CAMERA", granted = true, op = 26, mode = 1),
+                    ArchivedPermission("RECORD_AUDIO", granted = true, op = 27, mode = 2),
+                ),
+                setOpsMode = { op, mode -> events += "mode:$op:$mode"; true },
+                grant = {
+                    events += "grant:$it"
+                    if (it == "CAMERA") throw IllegalStateException("has not requested permission")
+                },
+            )
+        }
+        assertEquals(
+            listOf("mode:26:1", "grant:CAMERA", "mode:27:2", "grant:RECORD_AUDIO"),
+            events,
+        )
+        assertTrue(error.message, "CAMERA" in error.message.orEmpty())
+        assertFalse(error.message.orEmpty().contains("RECORD_AUDIO"))
+    }
+
+    /** 验收：r06-3。 */
+    @Test fun `failed ops mode still writes the following permissions`() {
+        val events = mutableListOf<String>()
+        val error = assertThrows(PermissionRestoreException::class.java) {
+            finish(
+                permissions = listOf(
+                    ArchivedPermission("CAMERA", granted = true, op = 26, mode = 1),
+                    ArchivedPermission("RECORD_AUDIO", granted = false, op = 27, mode = 2),
+                ),
+                setOpsMode = { op, mode ->
+                    events += "mode:$op:$mode"
+                    op != 26
+                },
+                grant = { events += "grant:$it" },
+                revoke = { events += "revoke:$it" },
+            )
+        }
+        assertEquals(
+            listOf("mode:26:1", "grant:CAMERA", "mode:27:2", "revoke:RECORD_AUDIO"),
+            events,
+        )
+        assertTrue(error.message, "CAMERA" in error.message.orEmpty())
+        assertFalse(error.message.orEmpty().contains("RECORD_AUDIO"))
+    }
+
+    /** 验收：r06-3。 */
+    @Test fun `permission write failure still restores SSAID and keeps the warning`() {
+        val order = mutableListOf<String>()
+        val error = assertThrows(PermissionRestoreException::class.java) {
+            finish(
+                permissions = listOf(
+                    ArchivedPermission("POST_NOTIFICATIONS", granted = true, op = 11, mode = 0),
+                ),
+                setOpsMode = { _, _ -> order += "mode"; true },
+                grant = {
+                    order += "grant:$it"
+                    throw IllegalStateException("Unknown permission")
+                },
+                ssaid = { order += "ssaid"; listOf(RestoreWarning.SSAID_RESTORE_FAILED) },
+                saveFixed = { order += "save" },
+            )
+        }
+        assertEquals(listOf("mode", "grant:POST_NOTIFICATIONS", "ssaid", "save"), order)
+        assertEquals(listOf(RestoreWarning.SSAID_RESTORE_FAILED), error.warnings)
+        assertTrue(error.message, "POST_NOTIFICATIONS" in error.message.orEmpty())
+        assertTrue(error.message, "SSAID_RESTORE_FAILED" in error.message.orEmpty())
+    }
+
+    /** 验收：r06-3。 */
+    @Test fun `reset failure stops before SSAID`() {
+        var granted = false
+        var ssaid = false
+        assertThrows(IllegalStateException::class.java) {
+            finish(
+                permissions = listOf(ArchivedPermission("CAMERA", granted = true, op = 26, mode = 1)),
+                resetAppOps = { false },
+                grant = { granted = true },
+                ssaid = { ssaid = true; emptyList() },
+            )
+        }
+        assertFalse(granted)
+        assertFalse(ssaid)
+    }
+
+    /** 验收：r06-3。 */
+    @Test fun `ssaid warning alone does not fail permission restore`() {
+        var saved = false
+        val warnings = finish(
+            permissions = listOf(ArchivedPermission("CAMERA", granted = true, op = 26, mode = 1)),
+            ssaid = { listOf(RestoreWarning.SSAID_RESTORE_FAILED) },
+            saveFixed = { saved = true },
+        )
+        assertEquals(listOf(RestoreWarning.SSAID_RESTORE_FAILED), warnings)
+        assertTrue(saved)
+    }
+
+    /** 验收：r06-3。 */
+    @Test fun `newly fixed permissions are saved before the failure is thrown`() {
+        val fixed = mutableListOf<String>()
+        var saved: List<String>? = null
+        val error = assertThrows(PermissionRestoreException::class.java) {
+            finish(
+                permissions = listOf(
+                    ArchivedPermission("READ_PHONE_STATE", granted = true, op = 51, mode = 0),
+                    ArchivedPermission("CAMERA", granted = true, op = 26, mode = 1),
+                ),
+                fixedNames = fixed,
+                grant = {
+                    if (it == "READ_PHONE_STATE") {
+                        throw IllegalStateException("not a changeable permission type")
+                    }
+                    throw IllegalStateException("Unknown permission")
+                },
+                isUnchangeable = { isUnchangeablePermissionType(true, it.message) },
+                saveFixed = { saved = it.toList() },
+            )
+        }
+        assertEquals(listOf("READ_PHONE_STATE"), saved)
+        assertEquals(listOf("READ_PHONE_STATE"), fixed)
+        assertTrue(error.message, "CAMERA" in error.message.orEmpty())
+        assertFalse(error.message.orEmpty().contains("READ_PHONE_STATE"))
+    }
+
+    /** 验收：r06-3。 */
+    @Test fun `empty permission list still writes SSAID`() {
+        var ssaid = false
+        val warnings = finish(
+            permissions = emptyList(),
+            uid = -1,
+            userPresent = false,
+            ssaid = { ssaid = true; emptyList() },
+        )
+        assertTrue(ssaid)
+        assertTrue(warnings.isEmpty())
     }
 }

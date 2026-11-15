@@ -23,6 +23,8 @@ import tiiehenry.android.app.snapshot.archive.restore.ArchiveRestorer
 import tiiehenry.android.app.snapshot.archive.restore.RestorePreflight
 import tiiehenry.android.app.snapshot.config.AppConfigManager
 import tiiehenry.android.app.snapshot.config.CompressItems
+import tiiehenry.android.app.snapshot.config.ConfigReadFailedException
+import tiiehenry.android.app.snapshot.config.ConfigReadGate
 import tiiehenry.android.app.snapshot.external.InstanceProtocol
 import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.appOpKey
@@ -185,6 +187,17 @@ class InstanceStore(
     /** 返回待提交清单里记下的读取告警（SSAID、权限）。 */
     private suspend fun backup(existing: AppInstance?, info: InstanceInfo): List<SnapshotWarning> {
         requireInstalled()
+        val groupConfig = archivedApp.group.config
+        val appConfig = AppConfigManager.getInstance().getConfig(packageName, userId)
+        groupConfig.reloadIfChanged()
+        appConfig.reloadIfChanged()
+        try {
+            ConfigReadGate.rejectIfUnreadable(groupConfig, appConfig)
+        } catch (e: ConfigReadFailedException) {
+            throw InstanceException(
+                e.message ?: context.getString(R.string.config_read_failed, ""),
+            )
+        }
         AppStatusHelper.preparePackageForSnapshot(packageName, userId)
         status(context.getString(R.string.instance_progress_save))
         val id = existing?.id ?: InstanceNames.newId()
@@ -205,7 +218,6 @@ class InstanceStore(
         val relative = InstancePaths.ROOT_DIR + "/" + id + InstancePaths.COMMITTING_SUFFIX
         val failed = AtomicBoolean(false)
         val error = AtomicReference<String?>(null)
-        val appConfig = AppConfigManager.getInstance().getConfig(packageName, userId)
         val tasks = try {
             ArchiveMaker.makeSnapshot(
                 fs,
@@ -213,7 +225,7 @@ class InstanceStore(
                 archivedApp,
                 archivedApp.appInfo,
                 compressCallback(failed, error),
-                archivedApp.group.config,
+                groupConfig,
                 appConfig,
                 archiveName = relative,
             )

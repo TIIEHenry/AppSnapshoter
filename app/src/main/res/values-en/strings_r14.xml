@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_sort_save_failed">Failed to save sort order</string>
+    <string name="snapshot_config_unreadable">Configuration could not be read, cancelled: %s</string>
+</resources>

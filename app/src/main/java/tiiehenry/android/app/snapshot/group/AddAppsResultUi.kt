@@ -1,7 +1,9 @@
 package tiiehenry.android.app.snapshot.group
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.ContextWrapper
 import android.widget.Toast
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotViewModel
@@ -14,18 +16,39 @@ object AddAppsResultUi {
         result: AddAppsResult,
         onMembershipChanged: () -> Unit,
     ) {
-        val plan = planHandle(result)
+        val plan = planHandle(result, hostAllowsDialog(context))
         if (plan.notice != null) showNotice(context, plan.notice)
         if (!plan.openMoveDialog) return
         showMoveDialog(context, snapshotViewModel, targetGroupId, result.conflicts, onMembershipChanged)
     }
 
-    internal fun planHandle(result: AddAppsResult): HandlePlan {
-        val openMoveDialog = result.conflicts.isNotEmpty()
+    /**
+     * [hostAlive] 为 false 时不开移动确认框。只有冲突、本来不会出提示时，改提示
+     * [R.string.group_move_conflict_title]，避免用户毫无反馈。
+     */
+    internal fun planHandle(result: AddAppsResult, hostAlive: Boolean = true): HandlePlan {
+        val wantsDialog = result.conflicts.isNotEmpty()
+        val openMoveDialog = wantsDialog && hostAlive
+        val notice = batchNotice(result, includeAlreadyHere = !openMoveDialog)
+            ?: if (wantsDialog && !hostAlive) Notice.Conflict else null
         return HandlePlan(
-            notice = batchNotice(result, includeAlreadyHere = !openMoveDialog),
+            notice = notice,
             openMoveDialog = openMoveDialog,
         )
+    }
+
+    internal fun hostAllowsDialog(context: Context): Boolean {
+        val activity = findActivity(context) ?: return true
+        return !activity.isFinishing && !activity.isDestroyed
+    }
+
+    private fun findActivity(context: Context): Activity? {
+        var current: Context? = context
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            current = current.baseContext
+        }
+        return null
     }
 
     internal fun driveMoves(
@@ -97,6 +120,9 @@ object AddAppsResultUi {
             ).show()
             Notice.AlreadyHere -> Toast.makeText(
                 context, R.string.apps_popup_already_here, Toast.LENGTH_SHORT
+            ).show()
+            Notice.Conflict -> Toast.makeText(
+                context, R.string.group_move_conflict_title, Toast.LENGTH_LONG
             ).show()
         }
     }
@@ -199,5 +225,7 @@ object AddAppsResultUi {
         data class Busy(val reason: BusyReason) : Notice()
         data class Failed(val message: String) : Notice()
         data object AlreadyHere : Notice()
+        /** 宿主已不在，不能弹移动确认框时给用户的冲突提示。 */
+        data object Conflict : Notice()
     }
 }

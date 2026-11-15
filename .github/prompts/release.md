@@ -57,6 +57,10 @@
 - 同一功能的多条 commit 合并为一条
 - 不要编造未实现的变更
 
+### 发布前自检
+
+- [ ] 核对发布证书：`.github/workflows/release.yml` 的 `EXPECTED_CERT_SHA256` 已换成固定发布密钥的 SHA-256，不再是占位说明；与 `apksigner verify --print-certs` 打印的证书 SHA-256 一致，并与 `docs/guides/getting-started/release.md` 的登记值相同
+
 ### 禁止事项
 
 - 不要 force push

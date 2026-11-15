@@ -1,5 +1,7 @@
 package tiiehenry.android.app.snapshot.main.apps
+// 验收：AS-10.3。
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -95,5 +97,80 @@ class AppsCatalogUiTest {
     fun `retry delay increases with completed attempts`() {
         assertTrue(AppsCatalogUi.retryDelayMs(0) < AppsCatalogUi.retryDelayMs(1))
         assertTrue(AppsCatalogUi.retryDelayMs(1) < AppsCatalogUi.retryDelayMs(3))
+    }
+
+    @Test
+    fun `unloaded idle catalog requests until the attempt cap then stops`() {
+        var attempts = 0
+        repeat(AppsCatalogUi.MAX_VISIBLE_ATTEMPTS) {
+            val (step, next) = AppsCatalogUi.nextCatalogEnsure(
+                catalogLoaded = false,
+                isAppsLoading = false,
+                attemptsUsed = attempts,
+            )
+            assertEquals(AppsCatalogUi.CatalogEnsureStep.REQUEST, step)
+            assertEquals(attempts + 1, next)
+            attempts = next
+        }
+        val (step, next) = AppsCatalogUi.nextCatalogEnsure(
+            catalogLoaded = false,
+            isAppsLoading = false,
+            attemptsUsed = attempts,
+        )
+        assertEquals(AppsCatalogUi.CatalogEnsureStep.STOP, step)
+        assertEquals(AppsCatalogUi.MAX_VISIBLE_ATTEMPTS, next)
+    }
+
+    @Test
+    fun `in flight catalog waits and does not consume an attempt`() {
+        val atStart = AppsCatalogUi.nextCatalogEnsure(
+            catalogLoaded = false,
+            isAppsLoading = true,
+            attemptsUsed = 0,
+        )
+        assertEquals(AppsCatalogUi.CatalogEnsureStep.WAIT, atStart.first)
+        assertEquals(0, atStart.second)
+        val atCap = AppsCatalogUi.nextCatalogEnsure(
+            catalogLoaded = false,
+            isAppsLoading = true,
+            attemptsUsed = AppsCatalogUi.MAX_VISIBLE_ATTEMPTS,
+        )
+        assertEquals(AppsCatalogUi.CatalogEnsureStep.WAIT, atCap.first)
+        assertEquals(AppsCatalogUi.MAX_VISIBLE_ATTEMPTS, atCap.second)
+    }
+
+    @Test
+    fun `loaded catalog stops without consuming an attempt`() {
+        val idle = AppsCatalogUi.nextCatalogEnsure(
+            catalogLoaded = true,
+            isAppsLoading = false,
+            attemptsUsed = 2,
+        )
+        assertEquals(AppsCatalogUi.CatalogEnsureStep.STOP, idle.first)
+        assertEquals(2, idle.second)
+        val loading = AppsCatalogUi.nextCatalogEnsure(
+            catalogLoaded = true,
+            isAppsLoading = true,
+            attemptsUsed = 2,
+        )
+        assertEquals(AppsCatalogUi.CatalogEnsureStep.STOP, loading.first)
+        assertEquals(2, loading.second)
+    }
+
+    @Test
+    fun `cleared attempts request again`() {
+        val stopped = AppsCatalogUi.nextCatalogEnsure(
+            catalogLoaded = false,
+            isAppsLoading = false,
+            attemptsUsed = AppsCatalogUi.MAX_VISIBLE_ATTEMPTS,
+        )
+        assertEquals(AppsCatalogUi.CatalogEnsureStep.STOP, stopped.first)
+        val restarted = AppsCatalogUi.nextCatalogEnsure(
+            catalogLoaded = false,
+            isAppsLoading = false,
+            attemptsUsed = 0,
+        )
+        assertEquals(AppsCatalogUi.CatalogEnsureStep.REQUEST, restarted.first)
+        assertEquals(1, restarted.second)
     }
 }

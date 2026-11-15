@@ -4,7 +4,6 @@ import android.os.Build
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
-import android.util.AtomicFile
 import android.util.XmlApi30
 import java.io.File
 import java.io.FileDescriptor
@@ -79,14 +78,27 @@ internal interface SsaidFile {
     val binaryWhenNew: Boolean
 }
 
+/**
+ * Bytes of the committed SSAID file. A regular sibling named with the main file name plus `.bak` is that copy;
+ * otherwise the main file is read. Neither being a regular file throws [FileNotFoundException].
+ * Nothing in the directory is deleted, renamed, or created, and a sibling `.new` is ignored.
+ */
+internal fun readCommittedSsaid(file: File): ByteArray {
+    val base = file.absoluteFile
+    val directory = base.parentFile ?: throw FileNotFoundException(base.path)
+    val backup = File(directory, base.name + ".bak")
+    val source = if (backup.isFile) backup else base
+    if (!source.isFile) throw FileNotFoundException(base.path)
+    return source.readBytes()
+}
+
 internal class SystemSsaidFile(private val file: File) : SsaidFile {
 
     override val binaryWhenNew: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && XmlApi30.ENABLE_BINARY_DEFAULT
 
-    /** AtomicFile also takes over a backup that an interrupted system write left behind. */
     override fun read(): ByteArray? = try {
-        AtomicFile(file).readFully()
+        readCommittedSsaid(file)
     } catch (_: FileNotFoundException) {
         null
     }

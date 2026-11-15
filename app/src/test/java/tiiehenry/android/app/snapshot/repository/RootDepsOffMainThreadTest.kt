@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.repository
+// 验收：AS-36.3。
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,6 +57,27 @@ class RootDepsOffMainThreadTest {
         assertTrue(reload.contains("withContext(Dispatchers.IO)"))
     }
 
+    /** 验收：AS-36。统计、重命名、高级恢复和两个配置弹窗的 fileSystem 都在 IO 的 try 里。 */
+    @Test fun `launch file system reads stay inside an io try`() {
+        for (path in listOf(
+            "main/launch/GroupBatchArchiver.kt",
+            "main/launch/popup/ArchiveItemAdapter.kt",
+            "main/launch/group/GroupConfigFragment.kt",
+            "main/launch/app/AppConfigFragment.kt",
+        )) {
+            assertFileSystemInsideIoGuard(source(path), path)
+        }
+    }
+
+    /** 验收：AS-36。收尾复用尝试开始时解析好的 fs，finally 不再解析。 */
+    @Test fun `snapshot finally does not resolve the file system`() {
+        val bodies = finallyBodies(source("main/launch/makearchive/SnapshotCreator.kt"))
+        assertTrue(bodies.isNotEmpty())
+        for (body in bodies) {
+            assertFalse(body, body.contains("SnapshotApp.getInstance().fileSystem"))
+        }
+    }
+
     @Test fun `timeline export resolves the file system inside the batch coroutine`() {
         val text = source("main/timeline/TimelineBatchOperator.kt")
         val export = section(text, "fun batchExport(", "private fun exportCopyFailure(")
@@ -79,6 +101,79 @@ class RootDepsOffMainThreadTest {
         return next?.range?.first ?: text.length
     }
 
+    private fun assertFileSystemInsideIoGuard(text: String, path: String) {
+        val marker = "SnapshotApp.getInstance().fileSystem"
+        val blocks = ioBlocks(text)
+        var from = 0
+        var hits = 0
+        while (true) {
+            val at = text.indexOf(marker, from)
+            if (at < 0) break
+            hits++
+            val block = blocks.firstOrNull { at in it }
+            assertTrue("$path:$at outside Dispatchers.IO", block != null)
+            val before = text.substring(block!!.start, at)
+            assertTrue(
+                "$path:$at outside try/runCatching",
+                before.contains("try") || before.contains("runCatching"),
+            )
+            from = at + marker.length
+        }
+        assertTrue("$path does not resolve fileSystem", hits > 0)
+    }
+
+    private fun ioBlocks(text: String): List<SourceSpan> {
+        val needles = listOf("withContext(Dispatchers.IO)", "launch(Dispatchers.IO)")
+        val spans = mutableListOf<SourceSpan>()
+        for (needle in needles) {
+            var from = 0
+            while (true) {
+                val at = text.indexOf(needle, from)
+                if (at < 0) break
+                val open = text.indexOf('{', at + needle.length)
+                check(open >= 0) { needle }
+                spans += SourceSpan(open, matchingBrace(text, open))
+                from = at + needle.length
+            }
+        }
+        return spans
+    }
+
+    private fun finallyBodies(text: String): List<String> {
+        val bodies = mutableListOf<String>()
+        var from = 0
+        while (true) {
+            val at = text.indexOf("finally", from)
+            if (at < 0) break
+            val prev = if (at == 0) ' ' else text[at - 1]
+            val next = text.getOrNull(at + "finally".length)
+            val word = !prev.isLetterOrDigit() && (next == null || !next.isLetterOrDigit())
+            if (word) {
+                val open = text.indexOf('{', at)
+                val end = matchingBrace(text, open)
+                bodies += text.substring(open, end + 1)
+                from = end + 1
+            } else {
+                from = at + "finally".length
+            }
+        }
+        return bodies
+    }
+
+    private fun matchingBrace(text: String, open: Int): Int {
+        var depth = 0
+        for (i in open until text.length) {
+            when (text[i]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return i
+                }
+            }
+        }
+        error("unbalanced brace at $open")
+    }
+
     private fun section(text: String, startMarker: String, endMarker: String): String {
         val start = text.indexOf(startMarker)
         val end = text.indexOf(endMarker, start + 1)
@@ -98,4 +193,8 @@ class RootDepsOffMainThreadTest {
         }
         error("$relativeToPackage not found from ${File(System.getProperty("user.dir")).absolutePath}")
     }
+}
+
+private data class SourceSpan(val start: Int, val endInclusive: Int) {
+    operator fun contains(index: Int) = index in start..endInclusive
 }

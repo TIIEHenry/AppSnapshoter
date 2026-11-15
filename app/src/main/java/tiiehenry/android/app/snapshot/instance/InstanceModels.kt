@@ -77,7 +77,7 @@ object InstanceNames {
             ?: return InstanceInfoCheck.AccountInvalid
         val note = normalize(noteRaw, max = 200, required = false)
             ?: return InstanceInfoCheck.NoteInvalid
-        val externalId = normalize(externalIdRaw, max = 80, required = false)
+        val externalId = normalizeExternalId(externalIdRaw)
             ?: return InstanceInfoCheck.ExternalInvalid
         val others = existing.filter { it.id != exceptId }
         if (others.any { it.name == name }) return InstanceInfoCheck.NameTaken
@@ -88,6 +88,18 @@ object InstanceNames {
             return InstanceInfoCheck.ExternalTaken
         }
         return InstanceInfoCheck.Ok(InstanceInfo(name, account, note, externalId))
+    }
+
+    /**
+     * 外部绑定编号不套用名称的字符规则。去首尾空白；空串表示未绑定；
+     * 超过 80 个字符或含 ISO 控制字符（含换行）则无效。允许 `/` 和反斜杠。
+     */
+    fun normalizeExternalId(raw: String): String? {
+        val text = raw.trim()
+        if (text.isEmpty()) return ""
+        if (text.length > 80) return null
+        if (text.any { it.isISOControl() }) return null
+        return text
     }
 
     private fun normalize(raw: String, max: Int, required: Boolean): String? {

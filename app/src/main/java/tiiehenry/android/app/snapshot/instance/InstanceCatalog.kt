@@ -29,15 +29,18 @@ class InstanceCatalog(
     }
 
     /**
-     * Whether `instances/` contains any slot, including one whose metadata is
-     * unreadable. Callers that delete shared APKs must treat an unreadable
-     * catalog as "still referenced" rather than deleting data they cannot see.
+     * Whether `instances/` contains any slot, including `.committing` / `.previous`
+     * and a slot whose metadata is unreadable. A missing directory is empty.
+     * A failed listing (`listDirOrNull` returns null or throws) counts as having
+     * slots, so callers do not delete a package directory or its shared APKs
+     * when they cannot see the catalog.
      */
     fun hasSlots(): Boolean {
         val root = rootPath()
         return try {
             if (!fs.exists(root)) return false
-            fs.listDir(root).any { InstanceNames.baseId(it) != null }
+            val names = fs.listDirOrNull(root) ?: return true
+            names.any { InstanceNames.baseId(it) != null }
         } catch (e: Exception) {
             true
         }

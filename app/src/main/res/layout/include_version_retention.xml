@@ -161,7 +161,7 @@
                     android:layout_width="96dp"
                     android:layout_height="wrap_content"
                     android:enabled="false"
-                    app:helperText="0 = 不过期"
+                    app:helperText="@string/retention_expiry_days_helper"
                     app:suffixText="天">
 
                     <com.google.android.material.textfield.TextInputEditText

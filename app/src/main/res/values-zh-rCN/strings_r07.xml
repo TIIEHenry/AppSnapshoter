@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="external_caller_pending_title">待同意</string>
+    <string name="external_caller_approved_title">已同意</string>
+    <string name="external_caller_approve">同意</string>
+    <string name="external_caller_reject">拒绝</string>
+    <string name="external_caller_revoke">撤销</string>
+    <string name="external_caller_label">%1$s\n%2$s</string>
+</resources>

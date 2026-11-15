@@ -23,8 +23,105 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Require release signing secrets
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -n "${RELEASE_KEYSTORE_BASE64}" ]] || missing+=("RELEASE_KEYSTORE_BASE64")
+          [[ -n "${RELEASE_STORE_PASSWORD}" ]] || missing+=("RELEASE_STORE_PASSWORD")
+          [[ -n "${RELEASE_KEY_ALIAS}" ]] || missing+=("RELEASE_KEY_ALIAS")
+          [[ -n "${RELEASE_KEY_PASSWORD}" ]] || missing+=("RELEASE_KEY_PASSWORD")
+          if ((${#missing[@]})); then
+            echo "::error::发布签名 Secrets 缺少：${missing[*]}。缺任何一个都不构建、不发布，也不回退到调试密钥。"
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          if [[ ! -s "$RUNNER_TEMP/release.keystore" ]]; then
+            echo "::error::解码后的 keystore 是空文件。"
+            exit 1
+          fi
+
       - name: Build release APK
+        env:
+          SNAPSHOT_RELEASE_STORE_FILE: ${{ runner.temp }}/release.keystore
+          SNAPSHOT_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          SNAPSHOT_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          SNAPSHOT_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: ./gradlew assembleRelease
+
+      - name: Check ELF page alignment
+        run: python3 scripts/check-elf-page-align.py app/build/outputs/apk/release/*.apk
+
+      - name: Verify release certificate
+        env:
+          # 占位说明，不是证书指纹。密钥还没有，不要编造成 64 位十六进制。
+          EXPECTED_CERT_SHA256: "未登记：固定发布密钥还没有生成，这里不是证书指纹。"
+        run: |
+          set -euo pipefail
+          expected=$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [[ -z "$sdk" && -f local.properties ]]; then
+            sdk=$(sed -n 's/^sdk\.dir=//p' local.properties | head -n 1)
+            sdk=${sdk//\\:/:}
+            sdk=${sdk//\\\\/\\}
+          fi
+          if [[ -z "$sdk" || ! -d "$sdk/build-tools" ]]; then
+            echo "::error::找不到 Android SDK build-tools，无法运行 apksigner。"
+            exit 1
+          fi
+          apksigner=$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          if [[ -z "${apksigner}" ]]; then
+            echo "::error::build-tools 里没有 apksigner。"
+            exit 1
+          fi
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          if ((${#apks[@]} == 0)); then
+            echo "::error::没有 release APK 可核对证书。"
+            exit 1
+          fi
+          registered=0
+          if [[ "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+            registered=1
+          else
+            echo "::error::发布证书 SHA-256 尚未登记。EXPECTED_CERT_SHA256 仍是占位说明，不是指纹。生成固定发布密钥后，把 apksigner 打印的 SHA-256 digest 写入本工作流和 docs/guides/getting-started/release.md。不要编造指纹。"
+          fi
+          fail=0
+          for apk in "${apks[@]}"; do
+            echo "=== ${apk} ==="
+            if ! output=$("$apksigner" verify --print-certs "$apk" 2>&1); then
+              echo "::error::apksigner 无法验证 ${apk}"
+              printf '%s\n' "$output"
+              fail=1
+              continue
+            fi
+            printf '%s\n' "$output"
+            mapfile -t digests < <(printf '%s\n' "$output" | sed -n 's/.*SHA-256 digest:[[:space:]]*//p' | tr -d '[:space:]:' | tr 'A-F' 'a-f')
+            if ((${#digests[@]} == 0)); then
+              echo "::error::${apk} 没有 SHA-256 证书指纹"
+              fail=1
+              continue
+            fi
+            unique=$(printf '%s\n' "${digests[@]}" | sort -u)
+            if [[ "$(printf '%s\n' "$unique" | wc -l)" -ne 1 ]]; then
+              echo "::error::${apk} 出现多个不同的证书 SHA-256，无法对应一把发布密钥。"
+              fail=1
+              continue
+            fi
+            if ((registered)) && [[ "$unique" != "$expected" ]]; then
+              echo "::error::${apk} 的证书 SHA-256 与登记值不一致。"
+              fail=1
+            fi
+          done
+          if ((registered == 0 || fail != 0)); then
+            exit 1
+          fi
 
       - name: Check APK output
         run: |

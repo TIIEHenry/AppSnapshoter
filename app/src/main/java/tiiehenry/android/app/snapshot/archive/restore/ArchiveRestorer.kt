@@ -31,6 +31,7 @@ import tiiehenry.android.app.snapshot.group.PackageOpGuard
 import tiiehenry.android.app.snapshot.group.appOpKey
 import tiiehenry.android.app.snapshot.group.busyMessageRes
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
+import tiiehenry.android.app.snapshot.main.launch.exception.MissingUidException
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.IItemProgressDialog
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.ItemProgressDialog
 import tiiehenry.android.app.snapshot.main.launch.batch.RestoreRecordWriter
@@ -362,8 +363,9 @@ object ArchiveRestorer {
         val needRestoreApk = selectedTypes.contains(CompressItems.COMPRESS_ITEM_APK)
         val installed = appManager.isInstalled(packageName, userId)
 
-        // Computed even when APK is not selected: a full restore would install it.
-        val installedApkMatches = installed && installedApkMatchesArchive(fs, appManager, archiveItem, packageName, userId)
+        // 只在勾选 APK 时比较已安装包。没勾选时恢复记录不看 APK 是否一致。
+        val installedApkMatches = needRestoreApk && installed &&
+            installedApkMatchesArchive(fs, appManager, archiveItem, packageName, userId)
         val selection = planRestoreSelection(selectedTypes, installed, installedApkMatches)
         val needInstallApk = selection.needInstallApk
         if (needRestoreApk && installedApkMatches) Log.i(TAG, "高级恢复: 跳过APK安装，版本相同")
@@ -405,7 +407,7 @@ object ArchiveRestorer {
             ) return@rewriteFromStart null
 
             completeRestore(
-                recordRestore = coversAllSnapshotItems(archiveItem.metaInfo, selectedTypes, apkRequired = !installedApkMatches),
+                recordRestore = coversAllSnapshotItems(archiveItem.metaInfo, selectedTypes),
                 writeRecord = { RestoreRecordWriter.onRestoreSuccess(archivedApp, archiveItem) },
             ) {
                 if (restorePermissions) {
@@ -507,11 +509,15 @@ object ArchiveRestorer {
         }
         val extraSteps = extraItems.map { (extraDataItem, extraPath) ->
             RestoreStep(extraDataItem.name) {
+                val uid = appManager.getPackageInfo(packageName, 0, userId)
+                    ?.applicationInfo?.uid
+                    ?: throw MissingUidException(extraDataItem, packageName)
                 DataRestorer.restoreExtraItem(
                     fs,
                     archiveItem,
                     extraDataItem,
                     extraPath,
+                    uid,
                     callback,
                     session,
                 )
@@ -664,18 +670,15 @@ internal suspend fun completeRestore(
 }
 
 /**
- * Whether an advanced restore of [selectedTypes] applied everything a full restore of this
- * snapshot would. Only then may it write the restore record; a partial extraction must not
- * take the app out of the "since last restore" scope. [apkRequired]: the installed APK
- * differs from the snapshot's, so a full restore would install it.
+ * 高级恢复是否覆盖了这份快照声明的全部数据项和额外项目。
+ * 只有这时才写恢复记录。APK 是否勾选、已安装包是否与快照一致，都不算进必需项。
  */
-internal fun coversAllSnapshotItems(metaInfo: MetaInfo, selectedTypes: Set<String>, apkRequired: Boolean): Boolean {
+internal fun coversAllSnapshotItems(metaInfo: MetaInfo, selectedTypes: Set<String>): Boolean {
     val suffix = MetaInfoHelper.DATA_ITEM_FILE_EXTENSION
     val required = metaInfo.dataItems.orEmpty()
         .filter { it != "${CompressItems.COMPRESS_ITEM_APK}$suffix" }
         .map { it.removeSuffix(suffix) } +
-        metaInfo.extraItems.orEmpty().keys.map { it.removeSuffix(suffix) } +
-        listOfNotNull(CompressItems.COMPRESS_ITEM_APK.takeIf { apkRequired })
+        metaInfo.extraItems.orEmpty().keys.map { it.removeSuffix(suffix) }
     return selectedTypes.containsAll(required)
 }
 

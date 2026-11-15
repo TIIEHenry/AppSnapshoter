@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.archive.make
+// 验收：AS-53.1。
 
 import com.alibaba.fastjson2.JSON
 import org.junit.After
@@ -9,11 +10,13 @@ import org.junit.Test
 import tiiehenry.android.app.snapshot.archive.MemoryArchiveFs
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.SharedApks
+import tiiehenry.android.app.snapshot.archive.bean.MetaDataItem
 import tiiehenry.android.app.snapshot.archive.bean.MetaInfo
 import tiiehenry.android.app.snapshot.archive.bean.MetaPackageInfo
 import tiiehenry.android.app.snapshot.archive.manage.ArchiveManager
 import tiiehenry.android.app.snapshot.instance.InstanceNames
 import tiiehenry.android.app.snapshot.instance.InstancePaths
+import tiiehenry.android.snapshot.fs.IFileType
 
 /** 验收：r03-6、AS-02.3。 */
 class SharedApkStagingTest {
@@ -104,5 +107,41 @@ class SharedApkStagingTest {
         fs.write("${staged.apkDir}/${staged.payloadName}", "payload")
         ArchiveManager.discardUnpublishedSharedApk(fs, packageDir, null)
         assertTrue(fs.exists("${staged.apkDir}/${staged.payloadName}"))
+    }
+
+    @Test fun `a valid payload of another algorithm is reused and does not stage a new apk`() {
+        val stem = "42-abc"
+        val apkDir = SharedApks.dir(packageDir, 7L)
+        val bytes = "payload-bytes"
+        fs.mkdirs(apkDir)
+        fs.write("$apkDir/$stem.tar.zst", bytes)
+        val descriptor = MetaDataItem("zstd", "apk", "$stem.tar.zst", 20, bytes.length.toLong(), "digest", 0, 0, 3)
+        fs.write("$apkDir/$stem.json", JSON.toJSONString(descriptor))
+        val saved = MetaInfoHelper.readDataItem(fs, "$stem.json", apkDir)
+        val reused = SharedApks.reusablePayloadName(
+            saved,
+            apkDir,
+            stem,
+            { fs.fileType("$apkDir/$it") == IFileType.TYPE_FILE },
+            { if (it == "$stem.tar.zst") bytes.length.toLong() else -1L },
+            { if (it == "$stem.tar.zst") "digest" else null },
+        )
+        assertEquals("$stem.tar.zst", reused)
+        assertFalse(fs.exists("$apkDir/$stem.tar"))
+    }
+
+    @Test fun `publishing a new payload removes other payloads of the same stem`() {
+        val replacement = staged.copy(payloadName = "42-abc.tar")
+        fs.mkdirs(replacement.apkDir)
+        fs.write("${replacement.apkDir}/42-abc.tar.zst", "stale")
+        fs.mkdirs(replacement.stagingDir)
+        fs.write("${replacement.stagingDir}/42-abc.tar", "fresh")
+        val descriptor = MetaDataItem("tar", "apk", "42-abc.tar", 5, 5, "abc", 0, 0, 3)
+        fs.write("${replacement.stagingDir}/42-abc.json", JSON.toJSONString(descriptor))
+        publishStagedSharedApk(fs, replacement)
+        assertEquals(listOf("42-abc.json", "42-abc.tar"), fs.listDirOrNull(replacement.apkDir))
+        assertEquals("fresh", fs.read("${replacement.apkDir}/42-abc.tar"))
+        assertFalse(fs.exists("${replacement.apkDir}/42-abc.tar.zst"))
+        assertFalse(fs.exists(replacement.stagingDir))
     }
 }

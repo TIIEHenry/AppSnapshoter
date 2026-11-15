@@ -8,6 +8,29 @@ import tiiehenry.android.app.snapshot.config.ActionConfig
 import tiiehenry.android.app.snapshot.databinding.IncludeActionConfigBinding
 
 /**
+ * 先限制在 1 到 9，再取最近的奇数。到两边距离相同则取较小的那个。
+ * 验收：AS-77。
+ */
+internal fun snapCompressLevel(level: Int): Int {
+    val clamped = level.coerceIn(1, 9)
+    return if (clamped % 2 == 0) clamped - 1 else clamped
+}
+
+/**
+ * 滑块只能表示 1、3、5、7、9。用户没拖动时保存仍写文件里的原值。
+ */
+internal class CompressLevelSelection(private val original: Int) {
+    val sliderLevel: Int = snapCompressLevel(original)
+    private var userAdjusted: Int? = null
+
+    fun onUserChanged(level: Int) {
+        userAdjusted = level
+    }
+
+    fun levelForSave(): Int = userAdjusted ?: original
+}
+
+/**
  * 动作配置管理器
  * 管理自动存档和打包算法的 UI 和配置
  *
@@ -20,6 +43,7 @@ class ActionConfigManager(
     private val showEnabledSwitch: Boolean = true
 ) {
     private var algorithmChips = mutableMapOf<String, Chip>()
+    private var compressLevel = CompressLevelSelection(actionConfig.getCompressLevel())
 
     init {
         setupEnabledSwitch()
@@ -38,7 +62,7 @@ class ActionConfigManager(
         setEnabled(actionConfig.enabled)
         setAutoSnapshot(actionConfig.isAutoSnapshot)
         setUninstallArchived(actionConfig.isUninstallArchived)
-        setCompressAlgorithm(actionConfig.compressAlgorithm)
+        setCompressAlgorithm(actionConfig.compressAlgorithm ?: "")
         setCompressLevel(actionConfig.getCompressLevel())
     }
 
@@ -49,6 +73,7 @@ class ActionConfigManager(
 
         binding.sliderCompressLevel.addOnChangeListener { _, value, fromUser ->
             if (fromUser) {
+                compressLevel.onUserChanged(value.toInt())
                 updateCompressLevelLabel(value.toInt())
             }
         }
@@ -103,13 +128,14 @@ class ActionConfigManager(
         config.enabled = getEnabled()
         config.isAutoSnapshot = getAutoSnapshot()
         config.isUninstallArchived = getUninstallArchived()
-        config.compressAlgorithm = getCompressAlgorithm()
+        val selected = algorithmChips.entries.find { it.value.isChecked }?.key
+        if (selected != null) {
+            config.compressAlgorithm = selected
+        }
         config.setCompressLevel(getCompressLevel())
     }
 
-    fun getCompressLevel(): Int {
-        return binding.sliderCompressLevel.value.toInt()
-    }
+    fun getCompressLevel(): Int = compressLevel.levelForSave()
 
     private fun updateCompressLevelLabel(level: Int) {
         val ctx = binding.tvCompressLevelLabel.context
@@ -125,15 +151,25 @@ class ActionConfigManager(
     }
 
     fun setCompressLevel(level: Int) {
-        binding.sliderCompressLevel.value = level.toFloat()
+        compressLevel = CompressLevelSelection(level)
+        binding.sliderCompressLevel.value = compressLevel.sliderLevel.toFloat()
         updateCompressLevelLabel(level)
     }
 
-    fun setCompressAlgorithmOptions(options: Array<String>) {
+    /** 取不到算法列表时清空并禁用，保存将保留原来的 compressAlgorithm。 */
+    fun setCompressAlgorithmsUnavailable() {
         binding.chipGroupCompressAlgorithm.removeAllViews()
         algorithmChips.clear()
-        
-        val context = binding.chipGroupCompressAlgorithm.context
+        binding.chipGroupCompressAlgorithm.isEnabled = false
+    }
+
+    fun setCompressAlgorithmOptions(options: Array<String>) {
+        val group = binding.chipGroupCompressAlgorithm
+        group.isEnabled = true
+        group.removeAllViews()
+        algorithmChips.clear()
+
+        val context = group.context
         for (option in options) {
             val chip = Chip(context).apply {
                 text = option.uppercase()
@@ -141,13 +177,13 @@ class ActionConfigManager(
                 isCheckedIconVisible = true
                 id = View.generateViewId()
             }
-            binding.chipGroupCompressAlgorithm.addView(chip)
+            group.addView(chip)
             algorithmChips[option] = chip
         }
-        
-        // 默认选中第一个
+
         if (options.isNotEmpty()) {
             algorithmChips[options.first()]?.isChecked = true
         }
+        updateViewsEnabled(getEnabled())
     }
 }

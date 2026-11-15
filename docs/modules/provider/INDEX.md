@@ -27,7 +27,7 @@ summary: "app 进程客户端与压缩器 + Root 进程的双 Root 服务实现"
 | `appmanager.ProvidersImpl` | `SnapshotApp` 构造它，是 root 操作的唯一入口 |
 | `filesystem.ExtraItemTargets` | 额外项目路径允许域的纯函数，不做 I/O；app 的恢复预检、编辑框与 root 侧解包入口共用同一张表，见 [决策](../../decisions/extra-item-restore-target.md) |
 | `filesystem.FileMd5` | 可取消的整文件 md5：经 `IFileSystem.openInputStream` 在调用进程按块读，块间看取消（AS-07.5、AS-25.6） |
-| `filesystem.ExtractScratchNames` | 解压暂存目录名的纯函数；app 清扫与 Root 侧删除入口共用（AS-38.3） |
+| `filesystem.ExtractScratchNames` | 解压暂存目录名的纯函数；app 清扫与 Root 侧删除入口共用（AS-38.3）。删除目录时一个子项失败不停下其余子项（AS-44） |
 | `service.SnapshotRootService`、`filesystem.root.fsm.FileSystemManagerRootService` | libsu `RootService` 子类，由 root 进程按类名启动，ProGuard 按名保留 |
 | `service.bean.StatFsResult`、`RemoteAppInfo`、`AppDetail`、`AppStorage`、`AppStorageDetail` | `ISnapShotRootService` AIDL 签名里的 Parcelable，生成代码引用它们，public 的 `Impl` 覆写也暴露它们 |
 | `nota.io.StreamParallelCopier`（Java） | `internal` 的 `FlowableStreamParallelCopier` 继承它，包私有会让 Kotlin 报父类暴露 |

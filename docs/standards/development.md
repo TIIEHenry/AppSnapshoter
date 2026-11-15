@@ -56,4 +56,4 @@ python3 scripts/wiki/wiki.py verify --root .
 git config core.hooksPath scripts/wiki/hooks
 ```
 
-`doctor` 能看出当前副本的钩子是否已启用。没有启用时，提交不会自动跑 `check --staged` 和 `remind --staged`。
+`doctor` 能看出当前副本的钩子是否已启用。没有启用时，提交不会自动跑 `check --staged` 和 `remind --staged`。设好 `core.hooksPath` 后运行一次 `python3 scripts/wiki/wiki.py doctor --root .`，确认两个钩子都是 `installed`。

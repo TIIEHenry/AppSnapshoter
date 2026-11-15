@@ -225,6 +225,15 @@ namespace NativeNS {
                         missingRoot = true;
                         break;
                     }
+                    // Listed by the parent, then removed: FTS_NS before lstat,
+                    // FTS_DNR before opendir. Not a failed walk. Clear errno so
+                    // the end-of-walk check does not drop the sum. An FTS_DNR
+                    // directory was already counted when it was FTS_D.
+                    if ((p->fts_info == FTS_NS || p->fts_info == FTS_DNR) &&
+                        p->fts_level > 0 && p->fts_errno == ENOENT) {
+                        errno = 0;
+                        break;
+                    }
                     if (p->fts_errno != 0) {
                         errno = p->fts_errno;
                     }

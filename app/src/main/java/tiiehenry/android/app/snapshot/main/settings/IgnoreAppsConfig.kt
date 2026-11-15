@@ -4,7 +4,9 @@ import android.util.Log
 import com.alibaba.fastjson2.JSON
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.app.AppInfo
+import tiiehenry.android.app.snapshot.config.ConfigFileStore
 import java.io.File
+import java.io.IOException
 
 /**
  * 忽略应用配置管理类
@@ -100,13 +102,40 @@ object IgnoreAppsConfig {
             val normalized = keys.map { normalizeKey(it) }.distinct()
             val jsonString = JSON.toJSONString(normalized)
             val file = ignoredAppsFile()
-            file.parentFile?.mkdirs()
-            file.writeText(jsonString)
+            ConfigFileStore.write(file, jsonString)
             cachedIgnoredKeys = normalized
             logDebug("Saved ${normalized.size} ignored apps to file: ${file.absolutePath}")
         } catch (e: Exception) {
+            // 写入在临时文件阶段失败时，原文件和缓存都保持调用前的值。
             logError("Failed to save ignored apps to file", e)
         }
+    }
+
+    /**
+     * 只在读失败时生效：把坏文件改名为 `ignored_apps.json.<毫秒>.bak`，再按文件不存在进入空列表。
+     * 没有处于失败状态、或备份改名失败时，不改文件、不清缓存。
+     *
+     * @return 是否已经进入成功的空列表。
+     */
+    fun resetFailedIgnoredApps(backupMillis: Long = System.currentTimeMillis()): Boolean {
+        reloadUnlessLoaded()
+        if (loadState != LoadState.FAILED) return false
+        val file = ignoredAppsFile()
+        if (file.exists()) {
+            val parent = file.parentFile
+            if (parent == null) {
+                logError("Ignored apps file has no parent", IOException(file.path))
+                return false
+            }
+            val backup = File(parent, "${file.name}.$backupMillis.bak")
+            if (backup.exists() || !file.renameTo(backup)) {
+                logError("Failed to backup ignored apps file", IOException(backup.path))
+                return false
+            }
+        }
+        clearCache()
+        reloadUnlessLoaded()
+        return hasLoadedList()
     }
 
     fun clearCache() {

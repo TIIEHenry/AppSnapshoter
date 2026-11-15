@@ -47,4 +47,14 @@ class ArchiveMutationUiTest {
         )
         assertEquals(false, ArchiveMutation.Locked.succeeded)
     }
+
+    /** 验收：AS-51.1。有实例时不刷新网格，只提示先删实例。 */
+    @Test
+    fun `instances block complete deletion without refreshing the grid`() {
+        assertEquals(
+            ArchiveMutationUi(refreshGrid = false, messageRes = R.string.archive_delete_all_has_instances),
+            archiveMutationUi(ArchiveMutation.HasInstances, success, busy),
+        )
+        assertEquals(false, ArchiveMutation.HasInstances.succeeded)
+    }
 }

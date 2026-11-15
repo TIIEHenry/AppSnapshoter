@@ -11,6 +11,8 @@ import tiiehenry.android.snapshot.app.IAppManager
 import tiiehenry.android.snapshot.file.ICompressCallback
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.CompressErrorCode
+import tiiehenry.android.snapshot.provider.filesystem.ExtraItemTargets
+import tiiehenry.android.snapshot.provider.filesystem.ExtraItemTargets.Rejection
 import java.nio.file.Paths
 import java.util.UUID
 import tiiehenry.android.snapshot.fs.IFileType
@@ -126,6 +128,7 @@ object DataRestorer {
         archiveItem: ArchiveItem,
         dataItem: MetaDataItem,
         targetPath: String,
+        uid: Int,
         callback: DataItemCallback,
         session: TaskSession,
     ) {
@@ -136,9 +139,25 @@ object DataRestorer {
             throw MissingDataFileException(dataItem, dataFile)
         }
 
-        val pathContext = fs.getFileSecurityContext(targetPath).orEmpty()
-
-        Log.i(TAG, "额外项目原始 SELinux context: $pathContext.")
+        // Read before mkdirs: new parents do not exist yet, and extraction replaces the target.
+        val ownership = resolveExtraItemOwnership(
+            target = targetPath,
+            userId = archiveItem.metaInfo.userId,
+            packageName = archiveItem.appInfo.packageName,
+            uid = uid,
+            exists = { fs.fileType(it) != IFileType.TYPE_NONE },
+            contextOf = { fs.getFileSecurityContext(it).orEmpty() },
+        )
+        val sharedContext = if (ownership == null) {
+            fs.getFileSecurityContext(targetPath).orEmpty()
+        } else {
+            ""
+        }
+        if (ownership != null) {
+            Log.i(TAG, "额外项目私有目录 uid=${ownership.uid}, SELinux context: ${ownership.context}.")
+        } else {
+            Log.i(TAG, "额外项目原始 SELinux context: $sharedContext.")
+        }
 
         val parentDir = fs.getParent(targetPath) ?: ""
         if (parentDir.isNotEmpty()) {
@@ -196,14 +215,25 @@ object DataRestorer {
 
         if (!isSuccess) {
             throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, errorMsg)
-        } else {
-            val error = if (pathContext.isNotEmpty()) {
-                fs.setFileSecurityContext(targetPath, pathContext, true).orEmpty()
-            } else ""
-            Log.i(TAG, "恢复额外项目 SELinux context: ${error.ifEmpty { "ok" }}")
-            if (error.isNotEmpty()) {
-                throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(dataItem, error)
+        }
+        val errors = mutableListOf<String>()
+        if (ownership != null) {
+            fs.chownRecursive(ownership.chownPath, ownership.uid, ownership.uid).orEmpty()
+                .takeIf { it.isNotEmpty() }?.let(errors::add)
+            if (ownership.context.isNotEmpty()) {
+                fs.setFileSecurityContext(ownership.chownPath, ownership.context, true).orEmpty()
+                    .takeIf { it.isNotEmpty() }?.let(errors::add)
             }
+        } else if (sharedContext.isNotEmpty()) {
+            fs.setFileSecurityContext(targetPath, sharedContext, true).orEmpty()
+                .takeIf { it.isNotEmpty() }?.let(errors::add)
+        }
+        Log.i(TAG, "恢复额外项目属主和 SELinux context: ${errors.joinToString(", ").ifEmpty { "ok" }}")
+        if (errors.isNotEmpty()) {
+            throw tiiehenry.android.app.snapshot.main.launch.exception.RestoreFailedException(
+                dataItem,
+                errors.joinToString(", "),
+            )
         }
     }
 }
@@ -234,6 +264,112 @@ internal fun resolveRestoreOwnership(
     !externalItem -> RestoreOwnership(uid, if (targetExists) targetContext() else "")
     targetExists -> RestoreOwnership(targetGid(), targetContext())
     else -> RestoreOwnership(parentGid(), parentContext())
+}
+
+internal data class ExtraItemOwnership(
+    val chownPath: String,
+    val uid: Int,
+    val context: String,
+)
+
+/**
+ * Owner and label for an extra item inside this app's private directory.
+ * Returns null for shared storage and for the package directory itself; the caller then
+ * keeps the previous chcon-only behavior.
+ *
+ * [ExtraItemOwnership.chownPath] is the highest component this restore creates, or [target]
+ * when it already exists. The label is the target's when it exists. Otherwise it is the
+ * nearest existing ancestor that is the package directory or lies inside it. The walk stops
+ * at that directory, so the per-user directory above it is left alone.
+ *
+ * Private-directory membership comes from [ExtraItemTargets], including `/data/data` as the
+ * user-0 alias of `/data/user`.
+ */
+internal fun resolveExtraItemOwnership(
+    target: String,
+    userId: Int,
+    packageName: String,
+    uid: Int,
+    exists: (String) -> Boolean,
+    contextOf: (String) -> String,
+): ExtraItemOwnership? {
+    if (!isAppPrivateExtraTarget(target, userId, packageName)) return null
+    val labelPath = if (exists(target)) {
+        target
+    } else {
+        nearestExistingInPackage(target, userId, packageName, exists)
+    }
+    return ExtraItemOwnership(
+        chownPath = highestNewPath(target, userId, packageName, exists),
+        uid = uid,
+        context = labelPath?.let(contextOf).orEmpty(),
+    )
+}
+
+/** Lexical parent, using the same slash rules as [ExtraItemTargets]. */
+private fun parentPath(path: String): String? {
+    val trimmed = path.trimEnd('/')
+    val slash = trimmed.lastIndexOf('/')
+    if (slash <= 0) return null
+    return trimmed.substring(0, slash)
+}
+
+/**
+ * [ExtraItemTargets] reports both the per-user directory and the package directory as
+ * [Rejection.PACKAGE_DIR]. The package directory is the one whose parent is also that rejection.
+ */
+private fun isPackageDirectory(path: String, userId: Int, packageName: String): Boolean {
+    if (ExtraItemTargets.check(path, userId, packageName) != Rejection.PACKAGE_DIR) return false
+    val parent = parentPath(path) ?: return false
+    return ExtraItemTargets.check(parent, userId, packageName) == Rejection.PACKAGE_DIR
+}
+
+private fun isInsidePackageTree(path: String, userId: Int, packageName: String): Boolean {
+    val rejection = ExtraItemTargets.check(path, userId, packageName)
+    return rejection == null || isPackageDirectory(path, userId, packageName)
+}
+
+private fun isAppPrivateExtraTarget(path: String, userId: Int, packageName: String): Boolean {
+    if (ExtraItemTargets.check(path, userId, packageName) != null) return false
+    var current = parentPath(path)
+    while (current != null) {
+        when (ExtraItemTargets.check(current, userId, packageName)) {
+            null -> current = parentPath(current)
+            Rejection.PACKAGE_DIR -> return isPackageDirectory(current, userId, packageName)
+            else -> return false
+        }
+    }
+    return false
+}
+
+private fun nearestExistingInPackage(
+    target: String,
+    userId: Int,
+    packageName: String,
+    exists: (String) -> Boolean,
+): String? {
+    var current = parentPath(target)
+    while (current != null && isInsidePackageTree(current, userId, packageName)) {
+        if (exists(current)) return current
+        current = parentPath(current)
+    }
+    return null
+}
+
+private fun highestNewPath(
+    target: String,
+    userId: Int,
+    packageName: String,
+    exists: (String) -> Boolean,
+): String {
+    if (exists(target)) return target
+    var child = target
+    var parent = parentPath(target)
+    while (parent != null && !exists(parent) && isInsidePackageTree(parent, userId, packageName)) {
+        child = parent
+        parent = parentPath(parent)
+    }
+    return child
 }
 
 private const val PER_USER_RANGE = 100_000

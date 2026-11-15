@@ -1,0 +1,4 @@
+<resources>
+    <string name="timeline_export_reselect">Please select again</string>
+    <string name="provider_check_all_files_access_manual">This system has no page for all-files access. Grant it manually in system settings.</string>
+</resources>

@@ -36,4 +36,26 @@ object AppsCatalogUi {
         completedAttempts == 3 -> 1_600L
         else -> 3_200L
     }
+
+    enum class CatalogEnsureStep { REQUEST, WAIT, STOP }
+
+    /**
+     * 目录重试的一步。已加载或次数用尽且不在加载时停止；正在加载时等待且不增加 [attemptsUsed]；
+     * 未加载且空闲时请求，并把次数加一。已加载优先于「正在加载」。
+     */
+    fun nextCatalogEnsure(
+        catalogLoaded: Boolean,
+        isAppsLoading: Boolean,
+        attemptsUsed: Int,
+        maxAttempts: Int = MAX_VISIBLE_ATTEMPTS,
+    ): Pair<CatalogEnsureStep, Int> {
+        val step = when {
+            catalogLoaded -> CatalogEnsureStep.STOP
+            isAppsLoading -> CatalogEnsureStep.WAIT
+            attemptsUsed < maxAttempts -> CatalogEnsureStep.REQUEST
+            else -> CatalogEnsureStep.STOP
+        }
+        val nextAttempts = if (step == CatalogEnsureStep.REQUEST) attemptsUsed + 1 else attemptsUsed
+        return step to nextAttempts
+    }
 }

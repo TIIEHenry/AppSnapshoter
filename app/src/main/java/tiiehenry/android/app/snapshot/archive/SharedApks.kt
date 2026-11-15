@@ -111,6 +111,51 @@ object SharedApks {
         return payloadLength() == descriptor.targetSize &&
             payloadMd5().equals(descriptor.md5, ignoreCase = true)
     }
+
+    /**
+     * Payload file name to reuse, or null when a new one must be packed.
+     * [descriptor.file] must stay inside [apkDir] the way `RestorePreflight.childPath`
+     * requires, be a direct child, and [belongsTo] [stem]. The extension a new pack
+     * would use is not consulted.
+     */
+    fun reusablePayloadName(
+        descriptor: MetaDataItem?,
+        apkDir: String,
+        stem: String,
+        payloadIsFile: (fileName: String) -> Boolean,
+        payloadLength: (fileName: String) -> Long,
+        payloadMd5: (fileName: String) -> String?,
+    ): String? {
+        val name = descriptor?.file?.let { directPayloadName(apkDir, it, stem) } ?: return null
+        if (!payloadReusable(descriptor, payloadIsFile(name), { payloadLength(name) }, { payloadMd5(name) })) {
+            return null
+        }
+        return name
+    }
+
+    /**
+     * Direct child of [apkDir] that [belongsTo] [stem], or null when [child] is blank,
+     * absolute, contains a `.` or `..` segment, or leaves the directory.
+     */
+    fun directPayloadName(apkDir: String, child: String, stem: String): String? {
+        if (child.isBlank()) return null
+        val path = Paths.get(child)
+        if (path.isAbsolute || path.any { it.toString() == "." || it.toString() == ".." }) return null
+        val root = Paths.get(apkDir).toAbsolutePath().normalize()
+        val resolved = root.resolve(path).normalize()
+        if (resolved.parent != root || !resolved.startsWith(root)) return null
+        val name = resolved.fileName.toString()
+        if (!belongsTo(child, stem) || !belongsTo(name, stem)) return null
+        return name
+    }
+
+    /** File the new descriptor keeps; falls back to the payload just published. */
+    fun keptPayloadName(apkDir: String, descriptorFile: String?, stem: String, publishedPayload: String): String =
+        descriptorFile?.let { directPayloadName(apkDir, it, stem) } ?: publishedPayload
+
+    /** Same-stem names that are neither the descriptor nor the payload it points at. */
+    fun unpointedStemFiles(names: List<String>, stem: String, descriptorName: String, keepPayload: String): List<String> =
+        names.filter { name -> name != descriptorName && name != keepPayload && belongsTo(name, stem) }
 }
 
 internal sealed interface SnapshotManifest {

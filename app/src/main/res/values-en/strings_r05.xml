@@ -1,0 +1,4 @@
+<resources>
+    <string name="archive_delete_all_has_instances">This app still has fixed instances in this group. Delete them in the instance list first.</string>
+    <string name="extra_item_name_reserved">This name would overwrite a snapshot file. Choose another.</string>
+</resources>

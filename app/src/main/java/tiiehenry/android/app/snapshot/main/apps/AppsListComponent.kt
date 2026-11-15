@@ -15,14 +15,13 @@ import com.google.android.material.tabs.TabLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.app.AppFilterHelper
+import tiiehenry.android.app.snapshot.app.AppFilterType
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.app.tag.AppTagHelper
 import tiiehenry.android.app.snapshot.databinding.LayoutSearchFieldBinding
@@ -57,8 +56,8 @@ class AppsListComponent<VB : ViewBinding>(
     private var isLocalProcessing = false
     private var bindJob: Job? = null
     private var bindGeneration = 0
-    private var ensureJob: Job? = null
-    private var ensureAttempts = 0
+    private var catalogEnsure: AppsCatalogEnsureLoop? = null
+    private var runtimeDepsJob: Job? = null
     private var ignoredKeysBound = false
     private var boundIgnoredKeys: Set<String>? = null
     private var shownTagsKey: List<Pair<String, String>>? = null
@@ -91,6 +90,16 @@ class AppsListComponent<VB : ViewBinding>(
     }
 
     fun onViewCreated(viewLifecycleOwner: LifecycleOwner) {
+        viewModel.resolveFileSystem = {
+            withContext(Dispatchers.IO) {
+                SnapshotApp.getInstance().fileSystem
+            }
+        }
+        val catalogEnsure = AppsCatalogEnsureLoop(
+            viewLifecycleOwner.lifecycleScope,
+            snapshotViewModel,
+        )
+        this.catalogEnsure = catalogEnsure
         viewModel.groupsProvider = { snapshotViewModel.groupList.value ?: emptyList() }
 
         snapshotViewModel.groupList.observe(viewLifecycleOwner) {
@@ -122,7 +131,7 @@ class AppsListComponent<VB : ViewBinding>(
         snapshotViewModel.isAppsCatalogLoaded.observe(viewLifecycleOwner) { loaded ->
             updateLoadingUi()
             if (loaded == true) {
-                ensureAttempts = 0
+                catalogEnsure.clearAttempts()
             }
         }
 
@@ -132,7 +141,7 @@ class AppsListComponent<VB : ViewBinding>(
         }
 
         resolveRuntimeDeps(viewLifecycleOwner)
-        startCatalogEnsureLoop(resetAttempts = false)
+        catalogEnsure.start(resetAttempts = false)
 
         // 观察过滤后的列表
         viewModel.filteredAppList.observe(viewLifecycleOwner) { apps ->
@@ -151,8 +160,11 @@ class AppsListComponent<VB : ViewBinding>(
     }
 
     fun onResume() {
-        startCatalogEnsureLoop(resetAttempts = true)
+        catalogEnsure?.start(resetAttempts = true)
         rebindIfIgnoredAppsChanged()
+        if (viewModel.fileSystem == null) {
+            resolveRuntimeDeps(fragment.viewLifecycleOwner)
+        }
     }
 
     /** 忽略列表在设置页改动后，`appsList` 不会重新发射。 */
@@ -163,40 +175,18 @@ class AppsListComponent<VB : ViewBinding>(
     }
 
     private fun resolveRuntimeDeps(viewLifecycleOwner: LifecycleOwner) {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val (fs, users) = withContext(Dispatchers.IO) {
-                val fs = runCatching { SnapshotApp.getInstance().fileSystem }.getOrNull()
-                val users = runCatching { appManager.users.orEmpty() }.getOrElse { emptyList() }
-                fs to users
+        if (runtimeDepsJob?.isActive == true) return
+        runtimeDepsJob = viewLifecycleOwner.lifecycleScope.launch {
+            val users = withContext(Dispatchers.IO) {
+                runCatching { appManager.users.orEmpty() }.getOrElse { emptyList() }
             }
-            viewModel.fileSystem = fs
+            val before = viewModel.fileSystem
+            val resolved = viewModel.ensureFileSystem()
+            if (resolved != null && before == null) {
+                viewModel.fileSystem = resolved
+                viewModel.refreshMembershipFilter()
+            }
             applyUserTabs(users)
-        }
-    }
-
-    private fun startCatalogEnsureLoop(resetAttempts: Boolean) {
-        if (resetAttempts) {
-            ensureAttempts = 0
-        }
-        if (ensureJob?.isActive == true && !resetAttempts) return
-        ensureJob?.cancel()
-        ensureJob = fragment.viewLifecycleOwner.lifecycleScope.launch {
-            while (isActive) {
-                if (snapshotViewModel.isAppsCatalogLoaded.value == true) return@launch
-                val loading = snapshotViewModel.isAppsLoading.value == true
-                if (AppsCatalogUi.shouldRequestCatalog(
-                        catalogLoaded = false,
-                        isAppsLoading = loading,
-                        attemptsUsed = ensureAttempts,
-                    )
-                ) {
-                    snapshotViewModel.loadApps()
-                    ensureAttempts++
-                } else if (ensureAttempts >= AppsCatalogUi.MAX_VISIBLE_ATTEMPTS && !loading) {
-                    return@launch
-                }
-                delay(AppsCatalogUi.retryDelayMs(ensureAttempts))
-            }
         }
     }
 
@@ -419,6 +409,77 @@ internal fun <T> visibleAfterIgnore(
         if (ignoredKeys == null) apps else apps.filter { keyOf(it) !in ignoredKeys }
     AppsListComponent.IgnoredAppsMode.PICK_FOR_IGNORE ->
         if (ignoredKeys == null) emptyList() else apps.filter { keyOf(it) !in ignoredKeys }
+}
+
+/** 忽略页的一行。未安装行只有包名和用户号，不带会触发 IPC 的 [AppInfo]。 */
+internal sealed class IgnoredAppRow {
+    abstract val packageName: String
+    abstract val userId: Int
+
+    data class Installed(val app: AppInfo) : IgnoredAppRow() {
+        override val packageName: String get() = app.packageName
+        override val userId: Int get() = app.userId
+    }
+
+    data class Missing(
+        override val packageName: String,
+        override val userId: Int,
+    ) : IgnoredAppRow()
+}
+
+internal data class IgnoredAppsPage(
+    val rows: List<IgnoredAppRow>,
+    /** 忽略键为空。被搜索或芯片筛空时仍为 false。 */
+    val noIgnoredKeys: Boolean,
+)
+
+internal fun splitIgnoredAppKey(key: String): Pair<String, Int> {
+    val at = key.lastIndexOf('@')
+    if (at <= 0) return key to 0
+    val userId = key.substring(at + 1).toIntOrNull() ?: return key to 0
+    return key.substring(0, at) to userId
+}
+
+/**
+ * 以忽略键为主列表，和已安装目录对齐。
+ * 读失败返回 null。目录未加载时不把对不上的键当成未安装。
+ * 系统/用户芯片只过滤已安装行；未安装行只按包名参与搜索。
+ */
+internal fun ignoredAppsPage(
+    ignoredKeys: Collection<String>?,
+    catalogLoaded: Boolean,
+    installed: List<AppInfo>,
+    query: String,
+    filterTypes: Set<AppFilterType>,
+): IgnoredAppsPage? {
+    if (ignoredKeys == null) return null
+    if (ignoredKeys.isEmpty()) {
+        return IgnoredAppsPage(emptyList(), noIgnoredKeys = true)
+    }
+    val installedByKey = HashMap<String, AppInfo>(installed.size)
+    for (app in installed) {
+        installedByKey.putIfAbsent(IgnoreAppsConfig.appKey(app.packageName, app.userId), app)
+    }
+    val installedHits = ArrayList<AppInfo>()
+    val missing = ArrayList<IgnoredAppRow>()
+    for (key in ignoredKeys.sorted()) {
+        val app = installedByKey[key]
+        if (app != null) {
+            installedHits += app
+        } else if (catalogLoaded) {
+            val (packageName, userId) = splitIgnoredAppKey(key)
+            if (query.isEmpty() || packageName.contains(query, ignoreCase = true)) {
+                missing += IgnoredAppRow.Missing(packageName, userId)
+            }
+        }
+    }
+    val visibleInstalled = AppFilterHelper.filterApps(installedHits, query, filterTypes)
+    val rows = ArrayList<IgnoredAppRow>(visibleInstalled.size + missing.size)
+    for (app in visibleInstalled) {
+        rows += IgnoredAppRow.Installed(app)
+    }
+    rows.addAll(missing)
+    return IgnoredAppsPage(rows, noIgnoredKeys = false)
 }
 
 internal fun sameUserIdSequence(currentIds: List<Int>, nextIds: List<Int>): Boolean {

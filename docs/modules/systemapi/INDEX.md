@@ -16,7 +16,7 @@ summary: "Android 框架内部类桩，21 个文件，XML/系统属性实现"
 
 提供 Android Framework 内部类的完整实现桩（非空壳），使 `provider` 在编译时可以引用这些类。21 个源文件。本模块不引用 app 的包名或 `BuildConfig`。同名类在设备的启动类路径上存在时，运行时用的是系统那份，所以调用方只能用系统版本也有的方法（例如 `XmlUtils.makeTyped` 在 Android 12 以前的系统里没有）。
 
-原来的 `SettingsState`、`SettingsStateApi26`、`SettingsStateApi31` 已删除（2026-11-07，agent:ssaid-fixer）：它们整份重写 `settings_ssaid.xml`，把版本 -1 抬成 121、去掉 `tag="null"`，root 进程新建的文件还是 `root:root 0644`。SSAID 现在由 `provider` 的 `SsaidXml` 逐条编辑，见 [provider 模块](../provider/INDEX.md) 与 AS-03.7、AS-03.8。
+原来的 `SettingsState`、`SettingsStateApi26`、`SettingsStateApi31` 已删除（2026-11-07，agent:ssaid-fixer）：它们整份重写 `settings_ssaid.xml`，把版本 -1 抬成 121、去掉 `tag="null"`，root 进程新建的文件还是 `root:root 0644`。SSAID 现在由 `provider` 的 `SsaidXml` 逐条编辑，见 [provider 模块](../provider/INDEX.md) 与 AS-03.7、AS-03.8。读取时同目录的 `.bak` 是普通文件就只读它，否则只读主文件，不打开 `.new`（AS-45）。
 
 ## 关键类
 
@@ -40,7 +40,7 @@ summary: "Android 框架内部类桩，21 个文件，XML/系统属性实现"
 ### 其他
 | 类 | 职责 |
 |---|------|
-| `KXmlParser` / `KXMLSerializer` | KXML 解析器。标签未闭合就遇到文件尾时抛错，不把它当成正常结束 |
+| `KXmlParser` / `KXMLSerializer` | KXML 解析器。副本在深度大于 0 时遇到文件尾会抛 `XmlPullParserException`。SSAID 文本是否完整由读取方检查：见到 `<settings>` 且该元素已经闭合才算读完；缺 `<settings>`，或还在元素内部就遇到文件尾，都拒绝 |
 | `libcore.internal.StringPool` | 字符串池 |
 | `libcore.io.IoUtils` | I/O 工具 |
 | `libcore.util.HexEncoding`、`XmlObjectFactory` | 编码和工厂 |

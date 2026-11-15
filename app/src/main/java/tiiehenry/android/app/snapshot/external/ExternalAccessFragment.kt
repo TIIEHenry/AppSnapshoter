@@ -6,15 +6,18 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.color.MaterialColors
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.databinding.FragmentExternalAccessBinding
+import tiiehenry.android.app.snapshot.databinding.ItemExternalCallerBinding
 
 class ExternalAccessFragment : BottomSheetDialogFragment() {
     private var _binding: FragmentExternalAccessBinding? = null
@@ -43,13 +46,6 @@ class ExternalAccessFragment : BottomSheetDialogFragment() {
         binding.whitelist.setOnFocusChangeListener { _, hasFocus ->
             if (!hasFocus) saveWhitelist()
         }
-        binding.btnApprove.setOnClickListener {
-            access.update { state ->
-                state.copy(approved = state.approved + state.pending, pending = emptySet())
-            }
-            ExternalRuntime.refresh(requireContext())
-            render()
-        }
         binding.btnRevoke.setOnClickListener {
             access.update { it.copy(approved = emptySet(), pending = emptySet(), mcpEnabled = false, mcpTokenHash = "") }
             binding.mcpToken.text = ""
@@ -61,8 +57,11 @@ class ExternalAccessFragment : BottomSheetDialogFragment() {
 
     override fun onResume() {
         super.onResume()
-        // The user may come back from system notification settings.
-        if (_binding != null) renderNotifyHint()
+        // The user may come back from system notification settings, or from an app that just called in.
+        if (_binding != null) {
+            renderNotifyHint()
+            renderCallers()
+        }
     }
 
     private fun saveWhitelist() {
@@ -85,9 +84,7 @@ class ExternalAccessFragment : BottomSheetDialogFragment() {
         if (!binding.whitelist.hasFocus()) {
             binding.whitelist.setText(state.targetPackages.joinToString("\n"))
         }
-        val approved = state.approved.joinToString("\n") { "${it.packageName} ${it.certSha256.take(12)}" }
-        val pending = state.pending.joinToString("\n") { "${it.packageName} ${it.certSha256.take(12)}" }
-        binding.callers.text = getString(R.string.external_callers, approved, pending)
+        renderCallers()
         renderNotifyHint()
         renderMcpStatus()
         binding.switchEnabled.setOnCheckedChangeListener { _, checked ->
@@ -114,6 +111,50 @@ class ExternalAccessFragment : BottomSheetDialogFragment() {
             ExternalRuntime.refresh(requireContext())
             renderMcpStatus()
         }
+    }
+
+    /** 待同意行可同意或拒绝，已同意行可撤销。`local.mcp` 由 MCP 开关管理，不画在这里。 */
+    private fun renderCallers() {
+        val state = access.read()
+        binding.callers.removeAllViews()
+        addCallerRows(getString(R.string.external_caller_pending_title), state.pending, pending = true)
+        addCallerRows(getString(R.string.external_caller_approved_title), state.approved, pending = false)
+    }
+
+    private fun addCallerRows(title: String, callers: Set<CallerId>, pending: Boolean) {
+        val visible = callers
+            .filter { it != ExternalAccess.mcpCaller }
+            .sortedWith(compareBy(CallerId::packageName, CallerId::certSha256))
+        if (visible.isEmpty()) return
+        binding.callers.addView(TextView(requireContext()).apply {
+            text = title
+            setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            val pad = (8 * resources.displayMetrics.density).toInt()
+            setPadding(0, pad, 0, pad / 2)
+        })
+        visible.forEach { caller ->
+            val row = ItemExternalCallerBinding.inflate(layoutInflater, binding.callers, true)
+            row.callerLabel.text = getString(
+                R.string.external_caller_label,
+                caller.packageName,
+                caller.certSha256.take(12),
+            )
+            row.btnApprove.visibility = if (pending) View.VISIBLE else View.GONE
+            row.btnReject.visibility = if (pending) View.VISIBLE else View.GONE
+            row.btnRevoke.visibility = if (pending) View.GONE else View.VISIBLE
+            if (pending) {
+                row.btnApprove.setOnClickListener { changeCaller { ExternalAccess.approve(it, caller) } }
+                row.btnReject.setOnClickListener { changeCaller { ExternalAccess.reject(it, caller) } }
+            } else {
+                row.btnRevoke.setOnClickListener { changeCaller { ExternalAccess.revoke(it, caller) } }
+            }
+        }
+    }
+
+    private fun changeCaller(block: (ExternalAccessState) -> ExternalAccessState) {
+        access.update(block)
+        if (_binding != null) renderCallers()
     }
 
     /** Without notifications a background switch request has no way to reach the confirm page. */

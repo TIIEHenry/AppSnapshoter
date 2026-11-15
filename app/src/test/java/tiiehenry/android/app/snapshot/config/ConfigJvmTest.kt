@@ -46,12 +46,14 @@ open class ConfigJvmTest {
             format = { color -> String.format("#%08X", color) },
         )
         ConfigFileStore.resetHooks()
+        ConfigReadGate.resetForTest()
         AppConfigManager.getInstance().clearAllConfigs()
     }
 
     @After
     fun tearDownConfigEnvironment() {
         ConfigFileStore.resetHooks()
+        ConfigReadGate.resetForTest()
         ConfigEnvironment.resetForTest()
         AppConfigManager.getInstance().clearAllConfigs()
     }

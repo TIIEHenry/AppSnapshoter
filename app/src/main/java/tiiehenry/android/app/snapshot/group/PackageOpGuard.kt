@@ -17,13 +17,15 @@ class PackageOpGuard {
     private val globalBatch = AtomicBoolean(false)
     private val packageOps = mutableSetOf<String>()
     private val appOps = mutableSetOf<String>()
+    /** 带文件删除分组或分组集时占住的目录。与包级锁、全局批互斥。 */
+    private val treeOps = mutableSetOf<String>()
     private val lock = Any()
 
     fun tryBeginGlobalBatch(): Boolean {
         synchronized(lock) {
             if (globalBatch.get()) return false
-            // 允许在无 package 占用时开批；若已有单应用占用则拒绝
-            if (packageOps.isNotEmpty()) return false
+            // 允许在无 package 占用时开批；若已有单应用占用或子树删除则拒绝
+            if (packageOps.isNotEmpty() || treeOps.isNotEmpty()) return false
             globalBatch.set(true)
             return true
         }
@@ -36,7 +38,7 @@ class PackageOpGuard {
     fun tryBeginPackageOp(packageDir: String, appKey: String? = null): Boolean {
         val key = normalize(packageDir)
         synchronized(lock) {
-            if (globalBatch.get() || !canTake(key, appKey)) return false
+            if (globalBatch.get() || treeBlocks(key) || !canTake(key, appKey)) return false
             take(key, appKey)
             return true
         }
@@ -50,9 +52,40 @@ class PackageOpGuard {
     fun tryBeginPackageOpWhileBatch(packageDir: String, appKey: String? = null): Boolean {
         val key = normalize(packageDir)
         synchronized(lock) {
-            if (!globalBatch.get() || !canTake(key, appKey)) return false
+            if (!globalBatch.get() || treeBlocks(key) || !canTake(key, appKey)) return false
             take(key, appKey)
             return true
+        }
+    }
+
+    /**
+     * 占住 [rootDir] 整棵目录，供带文件删除分组或分组集。
+     * 全局批进行中、已有目录键落在其下（含根自己）、或已有子树与之重叠时返回 false，不残留登记。
+     * 前缀按规范化路径加分隔符比较，`/a/b` 不挡住 `/a/bc`。
+     */
+    fun tryBeginTree(rootDir: String): Boolean {
+        val root = normalize(rootDir)
+        synchronized(lock) {
+            if (globalBatch.get()) return false
+            if (packageOps.any { covers(root, it) }) return false
+            if (treeOps.any { covers(it, root) || covers(root, it) }) return false
+            treeOps.add(root)
+            return true
+        }
+    }
+
+    fun endTree(rootDir: String) {
+        val root = normalize(rootDir)
+        synchronized(lock) {
+            treeOps.remove(root)
+        }
+    }
+
+    /** [path] 落在已登记的删除子树里（含子树根）。 */
+    fun isBlockedByTree(path: String): Boolean {
+        val key = normalize(path)
+        synchronized(lock) {
+            return treeBlocks(key)
         }
     }
 
@@ -108,6 +141,12 @@ class PackageOpGuard {
             return globalBatch.get() || appKey in appOps
         }
     }
+
+    private fun treeBlocks(path: String): Boolean = treeOps.any { covers(it, path) }
+
+    /** [path] 等于 [root] 或在其下。兄弟目录（`/a/b` 与 `/a/bc`）不算。 */
+    private fun covers(root: String, path: String): Boolean =
+        path == root || path.startsWith(root + "/")
 
     private fun normalize(path: String): String =
         path.trimEnd('/').lowercase()

@@ -1,0 +1,4 @@
+<resources>
+    <string name="timeline_export_reselect">请重新选择</string>
+    <string name="provider_check_all_files_access_manual">系统没有可用的授权页，请到系统设置里手动授予所有文件访问权限</string>
+</resources>

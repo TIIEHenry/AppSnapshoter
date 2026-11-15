@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -18,6 +19,9 @@ import tiiehenry.android.app.snapshot.SnapshotViewModel
 import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.resolveSnapshotConfig
 import tiiehenry.android.app.snapshot.config.AppConfigManager
+import tiiehenry.android.app.snapshot.config.ConfigReadFailedException
+import tiiehenry.android.app.snapshot.config.ConfigReadGate
+import tiiehenry.android.app.snapshot.config.ConfigReadState
 import tiiehenry.android.app.snapshot.main.launch.exception.ArchiveFailedException
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
 import tiiehenry.android.app.snapshot.databinding.ItemErrorAppBinding
@@ -39,6 +43,7 @@ import tiiehenry.android.app.snapshot.main.launch.makearchive.SuccessSnapshotInf
 import tiiehenry.android.app.snapshot.main.launch.makearchive.progress.GroupItemsProgressDialog
 import tiiehenry.android.app.snapshot.utils.AppStatusHelper
 import tiiehenry.android.app.snapshot.utils.InstallState
+import tiiehenry.android.snapshot.file.IFileSystem
 
 class GroupBatchArchiver(
     private val context: Context,
@@ -50,19 +55,46 @@ class GroupBatchArchiver(
     fun archiveAllApps(group: SnapGroup) {
         coroutineScope.launch {
             val members = group.apps
-            withContext(Dispatchers.IO) { AppStatusHelper.refreshRuntimes(members) }
-            val installedApps = members.filter { it.runtime.installState == InstallState.INSTALLED }.filter {
-                val appConfig = AppConfigManager.getInstance().getConfig(
-                    it.appInfo.packageName,
-                    it.appInfo.userId
-                )
-                resolveSnapshotConfig(group.config, appConfig).action.isAutoSnapshot
+            val installedApps = try {
+                withContext(Dispatchers.IO) { appsReadyToArchive(group, members) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ConfigReadFailedException) {
+                withContext(Dispatchers.Main) {
+                    if (!launchUiContextUsable(context)) return@withContext
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.snapshot_config_unreadable, e.message.orEmpty()),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+                return@launch
             }
+            if (!launchUiContextUsable(context)) return@launch
             if (installedApps.isEmpty()) {
                 Toast.makeText(context, R.string.group_batch_no_installed_apps, Toast.LENGTH_SHORT).show()
                 return@launch
             }
             confirmArchive(group, members, installedApps)
+        }
+    }
+
+    /** 确认框之前重读配置；任一份读失败就拒绝，不挂起、不卸载。 */
+    private fun appsReadyToArchive(group: SnapGroup, members: List<ArchivedApp>): List<ArchivedApp> {
+        group.config.reloadIfChanged()
+        AppStatusHelper.refreshRuntimes(members)
+        val installed = members.filter { it.runtime.installState == InstallState.INSTALLED }
+        val configs = installed.map { app ->
+            AppConfigManager.getInstance()
+                .getConfig(app.appInfo.packageName, app.appInfo.userId)
+                .also { it.reloadIfChanged() }
+        }
+        val sources = Array<ConfigReadState>(configs.size + 1) { index ->
+            if (index == 0) group.config else configs[index - 1]
+        }
+        ConfigReadGate.rejectIfUnreadable(*sources)
+        return installed.filterIndexed { index, _ ->
+            resolveSnapshotConfig(group.config, configs[index]).action.isAutoSnapshot
         }
     }
 
@@ -312,20 +344,44 @@ class GroupBatchArchiver(
     fun showGroupStatistics(group: SnapGroup) {
         coroutineScope.launch {
             val apps = group.apps
-            val totalSize = try {
-                withContext(Dispatchers.IO) { AppStatusHelper.refreshRuntimes(apps); groupStoredSize(apps) }
-            } catch (e: Exception) {
-                Toast.makeText(context, e.message ?: e.javaClass.simpleName, Toast.LENGTH_SHORT).show()
-                return@launch
+            val outcome = withContext(Dispatchers.IO) {
+                try {
+                    val fs = SnapshotApp.getInstance().fileSystem
+                    AppStatusHelper.refreshRuntimes(apps)
+                    val installed = apps.count { it.runtime.installState == InstallState.INSTALLED }
+                    Result.success(installed to groupStoredSize(fs, apps))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
             }
-            val installedApps = apps.count { it.runtime.installState == InstallState.INSTALLED }
-            showGroupStatistics(group, apps, installedApps, totalSize)
+            outcome.fold(
+                onSuccess = { (installed, totalSize) ->
+                    withContext(Dispatchers.Main) {
+                        if (!launchUiContextUsable(context)) return@withContext
+                        showGroupStatistics(group, apps, installed, totalSize)
+                    }
+                },
+                onFailure = { error ->
+                    withContext(Dispatchers.Main) {
+                        if (!launchUiContextUsable(context)) return@withContext
+                        Toast.makeText(
+                            context,
+                            context.getString(
+                                R.string.provider_check_service_connect_failed,
+                                error.message ?: error.javaClass.simpleName,
+                            ),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+            )
         }
     }
 
     /** 共享 APK 的描述文件经 Root 服务读取，只在 IO 线程调用。 */
-    private fun groupStoredSize(apps: List<ArchivedApp>): Long {
-        val fs = SnapshotApp.getInstance().fileSystem
+    private fun groupStoredSize(fs: IFileSystem, apps: List<ArchivedApp>): Long {
         return apps.sumOf { app ->
             MetaInfoHelper.storedSize(app.archives.values.toList()) {
                 MetaInfoHelper.readSharedApkDataItem(fs, it.metaInfo, app.packageDir)

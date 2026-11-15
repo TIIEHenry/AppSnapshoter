@@ -9,6 +9,8 @@ internal data class GroupConfigState(
     val action: ActionConfig,
     val group: GroupConfigData,
     val readFailed: Boolean = false,
+    val readFailedFiles: List<String> = emptyList(),
+    val versions: Map<String, String?> = emptyMap(),
 ) {
     companion object {
         fun load(rootPath: String): GroupConfigState {
@@ -23,12 +25,25 @@ internal data class GroupConfigState(
             val group = ConfigFileStore.read(File(root, ConfigFiles.GROUP_CONFIG_FILE)) {
                 GroupConfigData.fromJson(it)
             }
+            val failedFiles = buildList {
+                if (shot.failed) add(ConfigFiles.SHOT_CONFIG_FILE)
+                if (exclude.failed) add(ConfigFiles.EXCLUDE_CONFIG_FILE)
+                if (action.failed) add(ConfigFiles.ACTION_CONFIG_FILE)
+                if (group.failed) add(ConfigFiles.GROUP_CONFIG_FILE)
+            }
             return GroupConfigState(
                 shot.value ?: ShotConfig(),
                 exclude.value ?: ExcludeConfig(),
                 action.value ?: ActionConfig(),
                 group.value ?: GroupConfigData(),
-                readFailed = shot.failed || exclude.failed || action.failed || group.failed,
+                readFailed = failedFiles.isNotEmpty(),
+                readFailedFiles = failedFiles,
+                versions = mapOf(
+                    ConfigFiles.SHOT_CONFIG_FILE to shot.version,
+                    ConfigFiles.EXCLUDE_CONFIG_FILE to exclude.version,
+                    ConfigFiles.ACTION_CONFIG_FILE to action.version,
+                    ConfigFiles.GROUP_CONFIG_FILE to group.version,
+                ),
             )
         }
 

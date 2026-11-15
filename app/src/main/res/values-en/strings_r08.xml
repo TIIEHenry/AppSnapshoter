@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="config_read_failed">Could not read the configuration file, so this operation was stopped: %1$s</string>
+</resources>

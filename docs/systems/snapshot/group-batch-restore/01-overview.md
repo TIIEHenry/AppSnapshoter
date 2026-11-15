@@ -60,7 +60,7 @@ summary: "需求背景、目标、非目标与已定设计决策"
 | 范围过滤 | 仅纳入 **有 ≥1 快照** 的应用 | 无快照则无可恢复内容 |
 | 「自上次恢复以来」 | 从未恢复过 **或** 最新快照 `makeTime` > 上次恢复的 `archiveMakeTime` | 语义为增量恢复，非按日历筛 archive |
 | 恢复记录粒度 | 按 `(groupId, packageName, userId)` 存储 | 与 `TimelineEntryKey` 对齐，支持多用户 |
-| 恢复记录写入 | 单应用恢复成功 **和** 批量恢复每项成功均写入；高级恢复只勾部分项时不写 | 避免单条/批量混用时范围判断不一致 |
+| 恢复记录写入 | 单应用恢复成功和批量恢复每项成功均写入。高级恢复覆盖全部数据项和额外项目时写入，没勾选 APK 也写入；只勾部分数据项或额外项目时不写 | 记录表示这份快照的数据已经应用到设备。见 [恢复记录的范围](../../../decisions/restore-record-scope.md) |
 | 组头入口 | **批量操作菜单**（归档 + 恢复），不新增独立恢复按钮 | 避免 6 个独立大按钮挤占标题区；单行 + 36dp 折中 |
 | 执行 API | `ArchiveRestorer.restoreArchiveSuspend` | 已有无 UI 挂起版本，适合批量 |
 | 进度 UI | `GroupItemsProgressDialog`，不逐条弹 `ItemProgressDialog` | 与 `GroupBatchArchiver` / `TimelineBatchOperator` 一致 |

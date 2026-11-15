@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.external
+// 验收：AS-20.5、AS-54.1、AS-55.1。
 
 import org.junit.Assert.assertEquals
 import org.json.JSONObject
@@ -83,6 +84,52 @@ class ExternalAccessTest {
     fun approved_caller_does_not_need_pending_entry() {
         val state = ExternalAccessState(enabled = true, approved = setOf(caller))
         assertEquals(state, ExternalAccess.addPending(state, caller))
+    }
+
+    @Test
+    fun approve_moves_only_the_chosen_caller() {
+        val a = CallerId("com.a", "aa")
+        val b = CallerId("com.b", "bb")
+        val state = ExternalAccessState(enabled = true, pending = setOf(a, b))
+        val next = ExternalAccess.approve(state, a)
+        assertTrue(a in next.approved)
+        assertFalse(b in next.approved)
+        assertEquals(setOf(b), next.pending)
+    }
+
+    @Test
+    fun approve_ignores_caller_no_longer_pending() {
+        val a = CallerId("com.a", "aa")
+        val state = ExternalAccessState(enabled = true, approved = setOf(caller))
+        assertEquals(state, ExternalAccess.approve(state, a))
+    }
+
+    @Test
+    fun reject_removes_only_that_caller() {
+        val a = CallerId("com.a", "aa")
+        val b = CallerId("com.b", "bb")
+        val state = ExternalAccessState(enabled = true, approved = setOf(caller), pending = setOf(a, b))
+        val next = ExternalAccess.reject(state, a)
+        assertEquals(setOf(b), next.pending)
+        assertEquals(setOf(caller), next.approved)
+    }
+
+    @Test
+    fun revoke_keeps_other_callers_and_mcp() {
+        val a = CallerId("com.a", "aa")
+        val b = CallerId("com.b", "bb")
+        val state = ExternalAccessState(
+            enabled = true,
+            approved = setOf(a, b, ExternalAccess.mcpCaller),
+            mcpEnabled = true,
+            mcpTokenHash = "hash",
+        )
+        val next = ExternalAccess.revoke(state, a)
+        assertFalse(a in next.approved)
+        assertTrue(b in next.approved)
+        assertTrue(ExternalAccess.mcpCaller in next.approved)
+        assertEquals(true, next.mcpEnabled)
+        assertEquals("hash", next.mcpTokenHash)
     }
 
     @Test
@@ -228,6 +275,13 @@ class ExternalAccessTest {
     }
 
     @Test
+    fun request_trims_external_id() {
+        val request = InstanceProtocol.request("""{"method":"listInstances","externalId":" xai/acct-1 "}""")
+        assertNotNull(request)
+        assertEquals("xai/acct-1", request!!.externalId)
+    }
+
+    @Test
     fun bound_instance_only_accepts_its_external_id() {
         assertTrue(InstanceProtocol.ownsInstance("", "xai/acct-1"))
         assertTrue(InstanceProtocol.ownsInstance("xai/acct-1", "xai/acct-1"))
@@ -319,6 +373,12 @@ class ExternalAccessTest {
         val done = JSONObject(InstanceGateway.poll(id, caller))
         assertEquals("done", done.getString("state"))
         assertTrue(done.getBoolean("ok"))
+    }
+
+    @Test
+    fun confirm_data_differs_by_id() {
+        assertEquals(InstanceConfirmations.confirmData("id-a"), InstanceConfirmations.confirmData("id-a"))
+        assertTrue(InstanceConfirmations.confirmData("id-a") != InstanceConfirmations.confirmData("id-b"))
     }
 
     @Test

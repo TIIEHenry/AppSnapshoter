@@ -1,0 +1,4 @@
+<resources>
+    <string name="retention_expiry_days_helper">0 = never expires</string>
+    <string name="app_details_user_unreachable">Cannot open app details for this user</string>
+</resources>

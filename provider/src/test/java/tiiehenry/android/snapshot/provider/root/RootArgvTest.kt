@@ -1,4 +1,5 @@
 package tiiehenry.android.snapshot.provider.root
+// 验收：AS-49.1、AS-50.1。
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -109,12 +110,15 @@ class RootArgvTest {
         assertEquals(listOf("/system/bin/cmd", "package", "unsuspend", "--user", "0", pkg), RootArgv.pmUnsuspend(0, pkg))
         assertEquals(listOf("/system/bin/cmd", "package", "uninstall", "--user", "0", pkg), RootArgv.pmUninstall(0, pkg))
         assertEquals(listOf("/system/bin/cmd", "appops", "reset", "--user", "0", pkg), RootArgv.appopsReset(0, pkg))
+        val component = "com.example.app/com.example.app.Main"
         assertEquals(
-            listOf(
-                "/system/bin/cmd", "activity", "start", "--user", "0",
-                "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", pkg
-            ),
-            RootArgv.amStartLauncher(0, pkg)
+            listOf("/system/bin/cmd", "activity", "start", "--user", "0", "-n", component),
+            RootArgv.amStartLauncher(0, pkg, "com.example.app.Main")
+        )
+        val nested = "com.example.app.Main${'$'}Inner"
+        assertEquals(
+            listOf("/system/bin/cmd", "activity", "start", "--user", "0", "-n", "$pkg/$nested"),
+            RootArgv.amStartLauncher(0, pkg, nested)
         )
     }
 
@@ -134,7 +138,7 @@ class RootArgvTest {
             ),
             "activity" to listOf(
                 RootArgv.amForceStop(0, pkg),
-                RootArgv.amStartLauncher(0, pkg),
+                RootArgv.amStartLauncher(0, pkg, "com.example.app.Main"),
             ),
             "appops" to listOf(RootArgv.appopsReset(0, pkg)),
         )
@@ -151,11 +155,16 @@ class RootArgvTest {
             { RootArgv.pmUnsuspend(0, it) },
             { RootArgv.pmUninstall(0, it) },
             { RootArgv.appopsReset(0, it) },
-            { RootArgv.amStartLauncher(0, it) },
+            { RootArgv.amStartLauncher(0, it, "com.example.app.Main") },
         )
         hostile.forEach { name ->
             builders.forEach { build ->
                 assertThrows(name, IllegalArgumentException::class.java) { build(name) }
+            }
+        }
+        (hostile + listOf(".MainActivity", "com.example..Main", "1Main", "")).forEach { className ->
+            assertThrows(className, IllegalArgumentException::class.java) {
+                RootArgv.amStartLauncher(0, "com.example.app", className)
             }
         }
     }
@@ -246,6 +255,78 @@ class RootArgvTest {
         assertThrows(IllegalArgumentException::class.java) { RootArgv.chown(1000, 1000, "relative") }
         assertThrows(IllegalArgumentException::class.java) { RootArgv.chown(1000, 1000, "-R") }
         assertThrows(IllegalArgumentException::class.java) { RootArgv.chown(1000, 1000, "/data/a\nb") }
+    }
+
+    @Test fun `am start output with an Error line is rejected`() {
+        assertFalse(
+            RootArgv.amStartAccepted(
+                "Error: Activity not started, unable to resolve Intent { act=android.intent.action.MAIN }"
+            )
+        )
+        assertFalse(
+            RootArgv.amStartAccepted(
+                "Error type 3\nError: Activity class {com.example/com.example.Main} does not exist."
+            )
+        )
+        assertFalse(
+            RootArgv.amStartAccepted(
+                "Starting: Intent { act=android.intent.action.MAIN }\n" +
+                    "Error: Activity not started, unable to resolve Intent { act=android.intent.action.MAIN }"
+            )
+        )
+        assertFalse(
+            RootArgv.amStartAccepted(
+                "Warning: Activity not started, its current task has been brought to the front\n" +
+                    "Error: Activity not started, unable to resolve Intent { }"
+            )
+        )
+    }
+
+    @Test fun `am start Warning and Starting lines are accepted`() {
+        assertTrue(
+            RootArgv.amStartAccepted(
+                "Warning: Activity not started, its current task has been brought to the front"
+            )
+        )
+        assertTrue(RootArgv.amStartAccepted("Starting: Intent { act=android.intent.action.MAIN }"))
+        assertTrue(RootArgv.amStartAccepted("Starting: Intent { cmp=com.example/.ErrorActivity }"))
+        assertTrue(RootArgv.amStartAccepted(""))
+    }
+
+    @Test fun `suspend output confirms only the target package`() {
+        val pkg = "com.example.app"
+        assertTrue(RootArgv.suspendConfirmed("Package $pkg new suspended state: true", pkg))
+        assertTrue(RootArgv.suspendConfirmed("  Package $pkg new suspended state: true\n", pkg))
+        assertFalse(RootArgv.suspendConfirmed("Package $pkg new suspended state: false", pkg))
+        assertFalse(RootArgv.suspendConfirmed("", pkg))
+        assertFalse(RootArgv.suspendConfirmed("Success", pkg))
+        assertFalse(
+            RootArgv.suspendConfirmed("Package com.other.app new suspended state: true", pkg)
+        )
+        assertFalse(
+            RootArgv.suspendConfirmed("Package com.example.app.extra new suspended state: true", pkg)
+        )
+        assertFalse(
+            RootArgv.suspendConfirmed("Package com.example.app2 new suspended state: true", pkg)
+        )
+        assertFalse(
+            RootArgv.suspendConfirmed("Package com.example new suspended state: true", pkg)
+        )
+        assertFalse(
+            RootArgv.suspendConfirmed("Package $pkg new suspended state: true", "com.example")
+        )
+        assertFalse(
+            RootArgv.suspendConfirmed(
+                "Package $pkg new suspended state: true\nPackage $pkg new suspended state: false",
+                pkg
+            )
+        )
+        assertTrue(
+            RootArgv.suspendConfirmed(
+                "Package com.other.app new suspended state: false\nPackage $pkg new suspended state: true",
+                pkg
+            )
+        )
     }
 
     @Test fun `ls -Zd output yields the context column`() {

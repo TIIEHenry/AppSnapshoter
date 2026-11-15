@@ -16,6 +16,7 @@
 
 package android.content.pm;
 
+import android.content.Intent;
 import android.os.UserHandle;
 
 import java.util.List;
@@ -39,6 +40,11 @@ public class PackageManagerHidden {
     }
 
     public ApplicationInfo getApplicationInfoAsUser(String packageName, int flags, int userId) {
+        throw new RuntimeException("Stub!");
+    }
+
+    /** API 28 and 36: `queryIntentActivitiesAsUser(Intent, int, int)`. */
+    public List<ResolveInfo> queryIntentActivitiesAsUser(Intent intent, int flags, int userId) {
         throw new RuntimeException("Stub!");
     }
 

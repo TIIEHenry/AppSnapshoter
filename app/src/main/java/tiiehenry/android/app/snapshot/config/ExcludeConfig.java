@@ -44,10 +44,7 @@ public class ExcludeConfig {
      * @return Map<压缩项目类型，排除模式列表>
      */
     public Map<String, List<String>> getItemExcludePatternsMap() {
-        if (itemExcludePatterns == null) {
-            return new HashMap<>();
-        }
-        return new HashMap<>(itemExcludePatterns);
+        return withoutNulls(itemExcludePatterns);
     }
 
     /**
@@ -55,11 +52,35 @@ public class ExcludeConfig {
      * @param patterns Map<压缩项目类型，排除模式列表>
      */
     public void setItemExcludePatternsMap(Map<String, List<String>> patterns) {
+        this.itemExcludePatterns = withoutNulls(patterns);
+    }
+
+    /** null 键丢掉；null 值表示这项没有排除规则；列表里的 null 元素丢掉。 */
+    private static Map<String, List<String>> withoutNulls(Map<String, List<String>> patterns) {
+        Map<String, List<String>> cleaned = new HashMap<>();
         if (patterns == null || patterns.isEmpty()) {
-            this.itemExcludePatterns = new HashMap<>();
-        } else {
-            this.itemExcludePatterns = new HashMap<>(patterns);
+            return cleaned;
         }
+        for (Map.Entry<String, List<String>> entry : patterns.entrySet()) {
+            String key = entry.getKey();
+            if (key == null) {
+                continue;
+            }
+            List<String> value = entry.getValue();
+            if (value == null) {
+                continue;
+            }
+            List<String> items = new ArrayList<>();
+            for (String pattern : value) {
+                if (pattern != null) {
+                    items.add(pattern);
+                }
+            }
+            if (!items.isEmpty()) {
+                cleaned.put(key, items);
+            }
+        }
+        return cleaned;
     }
 
     /**
@@ -68,8 +89,11 @@ public class ExcludeConfig {
      * @return 该压缩项目的排除模式列表
      */
     public List<String> getExcludePatternsForItem(String compressItem) {
-        Map<String, List<String>> map = getItemExcludePatternsMap();
-        return map.getOrDefault(compressItem, new ArrayList<>());
+        List<String> patterns = getItemExcludePatternsMap().get(compressItem);
+        if (patterns == null) {
+            return new ArrayList<>();
+        }
+        return new ArrayList<>(patterns);
     }
 
     /**
@@ -105,7 +129,9 @@ public class ExcludeConfig {
         Map<String, List<String>> map = getItemExcludePatternsMap();
         List<String> allPatterns = new ArrayList<>();
         for (List<String> patterns : map.values()) {
-            allPatterns.addAll(patterns);
+            if (patterns != null) {
+                allPatterns.addAll(patterns);
+            }
         }
         return allPatterns;
     }

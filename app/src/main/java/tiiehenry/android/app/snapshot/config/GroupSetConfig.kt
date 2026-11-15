@@ -9,7 +9,7 @@ import java.io.File
 class GroupSetConfig internal constructor(
     val setId: String,
     private val prefs: ConfigPrefs,
-) {
+) : ConfigReadState {
     constructor(setId: String) : this(
         setId,
         MmkvConfigPrefs(MMKV.mmkvWithID("groupset:$setId")),
@@ -43,6 +43,10 @@ class GroupSetConfig internal constructor(
             }
         }
 
+    /** 本机记过的根路径不是空白。没记或只有空白时为 false，不把全局根当成已保存的路径。 */
+    val hasStoredRootPath: Boolean
+        get() = !prefs.decodeString(KEY_ROOT_PATH).isNullOrBlank()
+
     /** 新建默认折叠 */
     var isCollapsed: Boolean
         get() = prefs.decodeBool(KEY_IS_COLLAPSED, true)
@@ -71,41 +75,67 @@ class GroupSetConfig internal constructor(
 
     var data: GroupSetConfigData = GroupSetConfigData()
 
-    private var readFailed = false
+    override var readFailed: Boolean = false
+        private set
+
+    override var readFailedFiles: List<String> = emptyList()
+        private set
+
     private var cleared = false
     private var loadedPath: String? = null
+    private var fileVersion: String? = null
+    private var versionReady = false
 
     init {
         load()
     }
 
     fun load() {
-        cleared = false
-        val path = rootPath
-        val result = ConfigFileStore.read(configFile) { GroupSetConfigData.fromJson(it) }
-        readFailed = result.failed
-        data = result.value ?: GroupSetConfigData()
-        loadedPath = path
-        if (readFailed || result.value == null) return
-        val parsed = ConfigEnvironment.parseAccentColor(data.accentColor)
-        if (parsed != null) {
-            prefs.encode(KEY_ACCENT_COLOR, parsed)
-        } else {
-            prefs.removeValueForKey(KEY_ACCENT_COLOR)
-        }
+        applyRead(ConfigFileStore.read(configFile) { GroupSetConfigData.fromJson(it) })
     }
 
-    fun save() {
+    /** 文件内容摘要变了，或路径变了，才重读。返回是否换过内存。 */
+    fun reloadIfChanged(): Boolean {
+        if (!versionReady || rootPath != loadedPath) {
+            load()
+            return true
+        }
+        val result = ConfigFileStore.read(configFile) { GroupSetConfigData.fromJson(it) }
+        if (result.version == fileVersion) return false
+        applyRead(result)
+        return true
+    }
+
+    /**
+     * 先按需重读，再改 [data]。写盘成功后才换内存。
+     * 已 clearLocal 且还没重读时拒绝，避免把空内存写回去。
+     */
+    fun update(edit: (GroupSetConfigData) -> Unit) {
         if (cleared) {
             throw IllegalStateException("Refusing to save cleared group set $setId before reload")
         }
-        if (rootPath != loadedPath) {
-            load()
+        reloadIfChanged()
+        if (cleared) {
+            throw IllegalStateException("Refusing to save cleared group set $setId before reload")
         }
-        if (cleared || readFailed) {
-            throw IllegalStateException("Refusing to save group set $setId after a read failure")
+        ConfigReadGate.rejectIfUnreadable(this)
+        val previous = data
+        val working = GroupSetConfigData.fromJson(previous.toJson())
+        edit(working)
+        try {
+            val json = working.toJson()
+            ConfigFileStore.write(configFile, json)
+            fileVersion = ConfigFileStore.digest(json)
+            versionReady = true
+        } catch (error: Exception) {
+            data = previous
+            throw error
         }
-        ConfigFileStore.write(configFile, data.toJson())
+        data = working
+    }
+
+    fun save() {
+        update { }
     }
 
     fun clearLocal() {
@@ -113,6 +143,26 @@ class GroupSetConfig internal constructor(
         data = GroupSetConfigData()
         cleared = true
         readFailed = false
+        readFailedFiles = emptyList()
         loadedPath = null
+        fileVersion = null
+        versionReady = false
+    }
+
+    private fun applyRead(result: ConfigRead<GroupSetConfigData>) {
+        cleared = false
+        readFailed = result.failed
+        readFailedFiles = if (result.failed) listOf(ConfigFiles.GROUP_SET_CONFIG_FILE) else emptyList()
+        data = result.value ?: GroupSetConfigData()
+        loadedPath = rootPath
+        fileVersion = result.version
+        versionReady = true
+        if (readFailed || result.value == null) return
+        val parsed = ConfigEnvironment.parseAccentColor(data.accentColor)
+        if (parsed != null) {
+            prefs.encode(KEY_ACCENT_COLOR, parsed)
+        } else {
+            prefs.removeValueForKey(KEY_ACCENT_COLOR)
+        }
     }
 }

@@ -46,6 +46,34 @@ internal fun requireTarSucceeded(resultCode: Int) {
     throw failure
 }
 
+/**
+ * Delete every child, then the directory itself, and combine the results.
+ * One child returning false or throwing must not skip its siblings or the final delete.
+ * A null child list means the directory could not be listed.
+ */
+internal fun deleteChildrenThenSelf(
+    childNames: List<String>?,
+    deleteChild: (String) -> Boolean,
+    deleteSelf: () -> Boolean,
+): Boolean {
+    if (childNames == null) return false
+    var childrenDeleted = true
+    for (name in childNames) {
+        val deleted = try {
+            deleteChild(name)
+        } catch (_: Exception) {
+            false
+        }
+        if (!deleted) childrenDeleted = false
+    }
+    val selfDeleted = try {
+        deleteSelf()
+    } catch (_: Exception) {
+        false
+    }
+    return childrenDeleted && selfDeleted
+}
+
 internal class FileSystemImpl(
     private val rootService: () -> ISnapShotRootService,
     private val manager: () -> FileSystemManager,
@@ -122,8 +150,11 @@ internal class FileSystemImpl(
         // remote child objects and remove links without traversing their target,
         // including links nested below the first level.
         if (file.isSymlink || !file.isDirectory) return file.delete()
-        val children = file.list() ?: return false
-        return children.all { deleteEntry(file.getChildFile(it)) } && file.delete()
+        return deleteChildrenThenSelf(
+            file.list()?.asList(),
+            deleteChild = { name -> deleteEntry(file.getChildFile(name)) },
+            deleteSelf = { file.delete() },
+        )
     }
 
     override fun cleanDir(path: String): Boolean {

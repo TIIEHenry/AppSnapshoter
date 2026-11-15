@@ -139,6 +139,52 @@ class ArchiveListProjectorTest {
             reconciled,
         )
     }
+
+    /** 验收：AS-66.1。requested 少掉的当前项留在原相对位置。 */
+    @Test
+    fun `applyRootOrder keeps a current set the request dropped`() {
+        val current = listOf(
+            ArchiveRoot.Set("s1"),
+            ArchiveRoot.Group("g1"),
+            ArchiveRoot.Set("s2"),
+        )
+        val requested = listOf(ArchiveRoot.Group("g1"), ArchiveRoot.Set("s1"))
+        assertEquals(
+            listOf(ArchiveRoot.Group("g1"), ArchiveRoot.Set("s1"), ArchiveRoot.Set("s2")),
+            ArchiveListProjector.applyRootOrder(current, requested),
+        )
+    }
+
+    /** 验收：AS-66.1。requested 多出来的项不插入。 */
+    @Test
+    fun `applyRootOrder drops a requested set that is no longer current`() {
+        val current = listOf(ArchiveRoot.Set("s1"), ArchiveRoot.Group("g1"))
+        val requested = listOf(
+            ArchiveRoot.Set("s9"),
+            ArchiveRoot.Group("g1"),
+            ArchiveRoot.Set("s1"),
+        )
+        assertEquals(
+            listOf(ArchiveRoot.Group("g1"), ArchiveRoot.Set("s1")),
+            ArchiveListProjector.applyRootOrder(current, requested),
+        )
+    }
+
+    /** 验收：AS-66.1。两边 ID 集合一致时结果等于 requested。 */
+    @Test
+    fun `applyRootOrder matches requested when the id sets are the same`() {
+        val current = listOf(
+            ArchiveRoot.Set("s1"),
+            ArchiveRoot.Group("g1"),
+            ArchiveRoot.Set("s2"),
+        )
+        val requested = listOf(
+            ArchiveRoot.Set("s2"),
+            ArchiveRoot.Group("g1"),
+            ArchiveRoot.Set("s1"),
+        )
+        assertEquals(requested, ArchiveListProjector.applyRootOrder(current, requested))
+    }
 }
 
 class GroupSetMembershipTest {

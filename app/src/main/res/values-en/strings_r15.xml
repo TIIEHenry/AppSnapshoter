@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_config_missing">This group is no longer available</string>
+    <string name="group_user_not_on_device">User %1$d (not on this device)</string>
+    <string name="config_save_read_failed">Could not read the configuration. Nothing was saved.</string>
+    <string name="config_write_failed">Could not write the configuration. Nothing was saved.</string>
+    <string name="config_algorithms_unavailable">Could not load compression algorithms</string>
+    <string name="group_membership_conflict_title">Conflicts with another exclusive group</string>
+    <string name="group_delete_success">Deleted</string>
+    <string name="group_delete_in_use">In use. Try again later.</string>
+</resources>

@@ -1,11 +1,11 @@
 package tiiehenry.android.app.snapshot.main.settings
 
-import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
@@ -19,8 +19,13 @@ import tiiehenry.android.app.snapshot.app.AppFilterType
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.databinding.FragmentIgnoreAppsBinding
 import tiiehenry.android.app.snapshot.databinding.ItemIgnoreAppBinding
+import tiiehenry.android.app.snapshot.main.apps.AppsCatalogEnsureLoop
 import tiiehenry.android.app.snapshot.main.apps.AppsCatalogUi
+import tiiehenry.android.app.snapshot.main.apps.IgnoredAppRow
+import tiiehenry.android.app.snapshot.main.apps.IgnoredAppsPage
+import tiiehenry.android.app.snapshot.main.apps.ignoredAppsPage
 import tiiehenry.android.app.snapshot.main.selectapp.SelectAppFragment
+import tiiehenry.android.app.snapshot.ui.clearAppIcon
 import tiiehenry.android.app.snapshot.ui.loadAppIcon
 import tiiehenry.android.app.snapshot.ui.widget.CollapsibleSearchController
 
@@ -34,9 +39,9 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
     private val binding get() = _binding!!
     private val snapshotViewModel: SnapshotViewModel get() = SnapshotApp.getViewModel()
     private lateinit var adapter: IgnoredAppsAdapter
+    private var catalogEnsure: AppsCatalogEnsureLoop? = null
 
     private var allApps: List<AppInfo> = emptyList()
-    private var filteredApps: List<AppInfo> = emptyList()
     private var currentFilterType: Set<AppFilterType> = setOf(AppFilterType.SYSTEM, AppFilterType.USER)
     private lateinit var searchController: CollapsibleSearchController
 
@@ -57,17 +62,24 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
         setupFilterChips()
         setupFab()
 
+        val loop = AppsCatalogEnsureLoop(viewLifecycleOwner.lifecycleScope, snapshotViewModel)
+        catalogEnsure = loop
+
         snapshotViewModel.appsList.observe(viewLifecycleOwner) { appsMap ->
             allApps = appsMap.orEmpty().values.flatten()
             loadIgnoredApps()
         }
         snapshotViewModel.isAppsLoading.observe(viewLifecycleOwner) { loadIgnoredApps() }
-        snapshotViewModel.isAppsCatalogLoaded.observe(viewLifecycleOwner) { loadIgnoredApps() }
-        if (snapshotViewModel.isAppsCatalogLoaded.value != true &&
-            snapshotViewModel.isAppsLoading.value != true
-        ) {
-            snapshotViewModel.loadApps()
+        snapshotViewModel.isAppsCatalogLoaded.observe(viewLifecycleOwner) { loaded ->
+            if (loaded == true) loop.clearAttempts()
+            loadIgnoredApps()
         }
+        loop.start(resetAttempts = false)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        catalogEnsure?.start(resetAttempts = true)
     }
 
     private fun isCatalogLoading(): Boolean = AppsCatalogUi.shouldShowLoading(
@@ -79,11 +91,8 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
     private fun setupRecyclerView() {
         binding.appsRecyclerView.layoutManager = LinearLayoutManager(requireContext())
         adapter = IgnoredAppsAdapter(
-            onItemClick = { appInfo ->
-                // 点击不处理，或者可以显示应用详情
-            },
-            onItemLongClick = { appInfo ->
-                showRemoveConfirmDialog(appInfo)
+            onItemLongClick = { packageName, userId, label ->
+                showRemoveConfirmDialog(packageName, userId, label)
                 true
             }
         )
@@ -108,63 +117,88 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
     }
 
     private fun setupFab() {
+        binding.btnResetIgnored.setOnClickListener { confirmResetIgnoredApps() }
         binding.fabAdd.setOnClickListener {
-            showSelectAppDialog()
+            if (IgnoreAppsConfig.ignoredKeySetOrNull() == null) {
+                confirmResetIgnoredApps()
+            } else {
+                showSelectAppDialog()
+            }
         }
     }
 
     private fun loadIgnoredApps() {
-        val ignoredKeys = IgnoreAppsConfig.getIgnoredAppKeys()
-
-        if (ignoredKeys.isEmpty()) {
-            binding.progressBar.visibility = View.GONE
-            binding.tvEmpty.visibility = View.VISIBLE
-            adapter.submitList(emptyList())
-        } else {
-            filterApps(searchController.currentQuery())
-        }
+        val query = if (::searchController.isInitialized) searchController.currentQuery() else ""
+        renderIgnoredApps(query)
     }
 
-    @SuppressLint("NotifyDataSetChanged")
     private fun filterApps(query: String) {
-        val ignoredSet = IgnoreAppsConfig.getIgnoredAppKeys().toSet()
+        renderIgnoredApps(query)
+    }
 
-        val appsToShow = allApps.filter {
-            IgnoreAppsConfig.appKey(it.packageName, it.userId) in ignoredSet
+    private fun renderIgnoredApps(query: String) {
+        val page = ignoredAppsPage(
+            ignoredKeys = IgnoreAppsConfig.ignoredKeySetOrNull(),
+            catalogLoaded = snapshotViewModel.isAppsCatalogLoaded.value == true,
+            installed = allApps,
+            query = query,
+            filterTypes = currentFilterType,
+        )
+        if (page == null) {
+            showReadFailure()
+            return
         }
+        showPage(page)
+    }
 
-        // 应用筛选器和搜索
-        filteredApps = AppFilterHelper.filterApps(appsToShow, query, currentFilterType)
-        adapter.submitList(filteredApps)
+    private fun showReadFailure() {
+        adapter.submitList(emptyList())
+        binding.appsRecyclerView.visibility = View.GONE
+        binding.tvEmpty.visibility = View.GONE
+        binding.progressBar.visibility = View.GONE
+        binding.readFailureGroup.visibility = View.VISIBLE
+    }
 
-        // 目录未加载完时没有可显示的已安装应用，不能当成「暂无忽略的应用」
-        val loading = isCatalogLoading() && filteredApps.isEmpty()
+    private fun showPage(page: IgnoredAppsPage) {
+        binding.readFailureGroup.visibility = View.GONE
+        adapter.submitList(page.rows)
+        val loading = !page.noIgnoredKeys && page.rows.isEmpty() && isCatalogLoading()
         binding.progressBar.visibility = if (loading) View.VISIBLE else View.GONE
-        binding.tvEmpty.visibility = if (!loading && filteredApps.isEmpty()) View.VISIBLE else View.GONE
+        binding.tvEmpty.visibility = if (page.noIgnoredKeys) View.VISIBLE else View.GONE
+        binding.appsRecyclerView.visibility = if (loading || page.noIgnoredKeys) View.GONE else View.VISIBLE
     }
 
     private fun showSelectAppDialog() {
-        // 显示 SelectAppFragment 作为 BottomSheet，过滤掉已忽略的应用
         val selectAppFragment = SelectAppFragment.newInstanceForIgnoreApps(
             groupId = "ignore_apps"
         ) { selectedApps ->
-            // 添加选中的应用到忽略列表
             for (app in selectedApps) {
                 IgnoreAppsConfig.addIgnoredApp(app)
             }
-            // 刷新列表
             loadIgnoredApps()
         }
 
         selectAppFragment.show(parentFragmentManager, selectAppFragment.tag)
     }
 
-    private fun showRemoveConfirmDialog(appInfo: AppInfo) {
+    private fun confirmResetIgnoredApps() {
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.ignore_apps_reset_title)
+            .setMessage(R.string.ignore_apps_reset_message)
+            .setPositiveButton(R.string.ignore_apps_reset) { _, _ ->
+                IgnoreAppsConfig.resetFailedIgnoredApps()
+                loadIgnoredApps()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showRemoveConfirmDialog(packageName: String, userId: Int, label: String) {
         AlertDialog.Builder(requireContext())
             .setTitle(R.string.remove_ignore_app)
-            .setMessage(getString(R.string.remove_ignore_app_confirm, appInfo.label))
+            .setMessage(getString(R.string.remove_ignore_app_confirm, label))
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                IgnoreAppsConfig.removeIgnoredApp(appInfo.packageName, appInfo.userId)
+                IgnoreAppsConfig.removeIgnoredApp(packageName, userId)
                 loadIgnoredApps()
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -173,16 +207,16 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        catalogEnsure = null
         _binding = null
     }
 
     /**
      * 已忽略应用列表的 Adapter
      */
-    class IgnoredAppsAdapter(
-        private val onItemClick: (AppInfo) -> Unit,
-        private val onItemLongClick: (AppInfo) -> Boolean
-    ) : ListAdapter<AppInfo, IgnoredAppsAdapter.ViewHolder>(AppDiffCallback()) {
+    private class IgnoredAppsAdapter(
+        private val onItemLongClick: (packageName: String, userId: Int, label: String) -> Boolean
+    ) : ListAdapter<IgnoredAppRow, IgnoredAppsAdapter.ViewHolder>(RowDiffCallback()) {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
             val binding = ItemIgnoreAppBinding.inflate(
@@ -190,7 +224,7 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
                 parent,
                 false
             )
-            return ViewHolder(binding, onItemClick, onItemLongClick)
+            return ViewHolder(binding, onItemLongClick)
         }
 
         override fun onBindViewHolder(holder: ViewHolder, position: Int) {
@@ -199,34 +233,47 @@ class IgnoreAppsFragment : BottomSheetDialogFragment() {
 
         class ViewHolder(
             private val binding: ItemIgnoreAppBinding,
-            private val onItemClick: (AppInfo) -> Unit,
-            private val onItemLongClick: (AppInfo) -> Boolean
+            private val onItemLongClick: (packageName: String, userId: Int, label: String) -> Boolean
         ) : RecyclerView.ViewHolder(binding.root) {
 
-            fun bind(appInfo: AppInfo) {
-                // 如果未安装，label 会返回 packageName
-                binding.appName.text = appInfo.label
-                binding.appPackage.text = appInfo.packageName
-
-                binding.appIcon.loadAppIcon(appInfo)
-
-                binding.root.setOnClickListener {
-                    onItemClick(appInfo)
-                }
-
-                binding.root.setOnLongClickListener {
-                    onItemLongClick(appInfo)
+            fun bind(row: IgnoredAppRow) {
+                when (row) {
+                    is IgnoredAppRow.Installed -> {
+                        val appInfo = row.app
+                        binding.appName.text = appInfo.label
+                        binding.appPackage.text = appInfo.packageName
+                        binding.appIcon.loadAppIcon(appInfo)
+                        binding.root.setOnLongClickListener {
+                            onItemLongClick(appInfo.packageName, appInfo.userId, appInfo.label)
+                        }
+                    }
+                    is IgnoredAppRow.Missing -> {
+                        binding.appName.text = row.packageName
+                        binding.appPackage.text = binding.root.context.getString(
+                            R.string.ignore_apps_not_installed_detail,
+                            row.userId,
+                        )
+                        binding.appIcon.clearAppIcon()
+                        binding.root.setOnLongClickListener {
+                            onItemLongClick(row.packageName, row.userId, row.packageName)
+                        }
+                    }
                 }
             }
         }
 
-        private class AppDiffCallback : DiffUtil.ItemCallback<AppInfo>() {
-            override fun areItemsTheSame(oldItem: AppInfo, newItem: AppInfo): Boolean {
+        private class RowDiffCallback : DiffUtil.ItemCallback<IgnoredAppRow>() {
+            override fun areItemsTheSame(oldItem: IgnoredAppRow, newItem: IgnoredAppRow): Boolean {
                 return oldItem.packageName == newItem.packageName && oldItem.userId == newItem.userId
             }
 
-            override fun areContentsTheSame(oldItem: AppInfo, newItem: AppInfo): Boolean {
-                return oldItem == newItem
+            override fun areContentsTheSame(oldItem: IgnoredAppRow, newItem: IgnoredAppRow): Boolean {
+                return when {
+                    oldItem is IgnoredAppRow.Installed && newItem is IgnoredAppRow.Installed ->
+                        oldItem.app == newItem.app
+                    oldItem is IgnoredAppRow.Missing && newItem is IgnoredAppRow.Missing -> true
+                    else -> false
+                }
             }
         }
     }

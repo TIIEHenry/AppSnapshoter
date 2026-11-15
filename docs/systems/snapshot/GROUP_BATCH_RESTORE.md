@@ -2,15 +2,15 @@
 title: "Group 批量恢复功能设计"
 type: system
 status: draft
-updated: 2026-06-18
+updated: 2026-11-13
 summary: "存档 Tab 分组级批量恢复：可配置恢复范围与快照策略，并重构组头工具栏布局"
 ---
 
 # Group 批量恢复功能设计文档
 
-> 版本：v1.1 · 更新日期：2026-10-30 · 状态：核心路径已落地。
+> 版本：v1.1 · 更新日期：2026-11-13 · 状态：核心路径已落地。
 >
-> `GroupBatchRestorePlanner`、`GroupBatchRestoreDialog`、`GroupBatchRestorer`、`RestoreRecordWriter` 和 `SnapshotViewModel.tryBeginBatchOperation()` 已在存档 Tab 使用。还没做的是：恢复前 `forceStopPackage`，以及记住上次对话框选项。下面各章里未勾选的项以这一段为准。
+> `GroupBatchRestorePlanner`、`GroupBatchRestoreDialog`、`GroupBatchRestorer`、`RestoreRecordWriter` 和 `SnapshotViewModel.tryBeginBatchOperation()` 已在存档 Tab 使用。已安装且本次要替换数据项或额外项目时，`ArchiveRestorer.stopBeforeRestore` 在替换前调用 `forceStopPackage`；没有这两类项时不强停，也不调用 `clearAppData`。还没做的是记住上次对话框选项。下面各章里未勾选的项以这一段为准。
 
 ---
 

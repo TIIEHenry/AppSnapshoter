@@ -12,4 +12,9 @@ fun PathRegistrationResult.userMessage(context: Context): String? = when (this) 
         context.getString(R.string.error_path_occupied_by_set)
     is PathRegistrationResult.Error ->
         context.getString(R.string.error_path_registration_failed, message)
+    is PathRegistrationResult.MembershipConflict ->
+        context.getString(
+            R.string.group_membership_switch_blocked_message,
+            packageNames.joinToString(", "),
+        )
 }

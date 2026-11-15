@@ -39,6 +39,10 @@ DEFAULT_DECISION_PATTERNS = ["docs/decisions/*", "*/docs/decisions/*"]
 REVIEW_TRAILER = "Docs-Reviewed"
 HISTORY_SCAN_LIMIT = 2000
 HOOK_MARKERS = {"pre-commit": "check --staged", "commit-msg": "remind --staged"}
+HOOK_INDEX_PATHS = {
+    "pre-commit": "scripts/wiki/hooks/pre-commit",
+    "commit-msg": "scripts/wiki/hooks/commit-msg",
+}
 CONFIG_FIELDS = frozenset({
     "version", "project_name", "roots", "archive_root", "modules", "entrypoints", "pages",
     "exclude", "orphan_ignore", "status_values", "requirements", "verification", "reconcile",
@@ -805,6 +809,35 @@ def target_part(raw: str) -> str:
     return re.sub(r"\\([()\[\] ])", r"\1", match.group(1)) if match else ""
 
 
+def _link_label_end(clean: str, start: int) -> int | None:
+    """Index just past the matching ']', or None if this '[' never closes in its paragraph.
+
+    A blank line or the end of the text ends the scan. The caller treats that '[' as
+    ordinary text and resumes at the next character, so later paragraphs are still parsed.
+    """
+    end = start + 1
+    depth = 1
+    length = len(clean)
+    while end < length and depth:
+        char = clean[end]
+        if char == "\\":
+            end += 2
+            continue
+        if char == "\n":
+            nxt = end + 1
+            while nxt < length and clean[nxt] in " \t\r":
+                nxt += 1
+            if nxt >= length or clean[nxt] == "\n":
+                return None
+            end += 1
+            continue
+        depth += (char == "[") - (char == "]")
+        end += 1
+    if depth:
+        return None
+    return end
+
+
 def markdown_links(text: str, path: str) -> list[Link]:
     clean = without_code(text)
     definitions: dict[str, str] = {}
@@ -827,15 +860,10 @@ def markdown_links(text: str, path: str) -> list[Link]:
         if start and clean[start - 1] == "\\":
             i = start + 1
             continue
-        end, depth = start + 1, 1
-        while end < len(clean) and depth:
-            if clean[end] == "\\":
-                end += 2
-                continue
-            depth += (clean[end] == "[") - (clean[end] == "]")
-            end += 1
-        if depth:
-            break
+        end = _link_label_end(clean, start)
+        if end is None:
+            i = start + 1
+            continue
         label = clean[start + 1:end - 1]
         line = clean.count("\n", 0, start) + 1
         if end < len(clean) and clean[end] == "(":
@@ -851,12 +879,14 @@ def markdown_links(text: str, path: str) -> list[Link]:
                 i = cursor
                 continue
         elif end < len(clean) and clean[end] == "[":
-            ref_end = clean.find("]", end + 1)
-            if ref_end >= 0:
-                key = def_key(clean[end + 1:ref_end] or label)
-                found.append(Link(definitions.get(key, key), line, "markdown" if key in definitions else "missing-reference", defined_at.get(key)))
-                i = ref_end + 1
+            ref_end = _link_label_end(clean, end)
+            if ref_end is None:
+                i = end
                 continue
+            key = def_key(clean[end + 1:ref_end - 1] or label)
+            found.append(Link(definitions.get(key, key), line, "markdown" if key in definitions else "missing-reference", defined_at.get(key)))
+            i = ref_end
+            continue
         elif def_key(label) in definitions:
             found.append(Link(definitions[def_key(label)], line, "markdown", defined_at[def_key(label)]))
         i = end
@@ -2073,12 +2103,51 @@ def review_marks(values: list[str]) -> tuple[set[str], list[str]]:
     return reviewed, incomplete
 
 
+SCISSOR_MARK = "------------------------ >8 ------------------------"
+
+
+def _commit_comment_prefix(root: Path) -> str | None:
+    """Comment prefix for commit messages, or None when Git picks it per message (`auto`).
+
+    `core.commentString` (Git 2.45+) wins over `core.commentChar`. Comment lines themselves
+    are left in the text so `git interpret-trailers` can apply the same rule.
+    """
+    for key in ("core.commentString", "core.commentChar"):
+        result = subprocess.run(
+            ["git", "-C", str(root), "config", "--get", key],
+            capture_output=True, check=False,
+        )
+        if result.returncode != 0:
+            continue
+        value = result.stdout.decode("utf-8", "replace").strip()
+        if not value:
+            continue
+        if value == "auto":
+            return None
+        return value
+    return "#"
+
+
+def _strip_verbose_diff(text: str, comment_prefix: str | None) -> str:
+    """Drop a verbose commit diff at Git's scissors line. Do not drop other '#' lines."""
+    lines = text.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        body = line.rstrip("\r\n")
+        if comment_prefix is None:
+            matched = len(body) == len(SCISSOR_MARK) + 2 and body[1:] == " " + SCISSOR_MARK
+        else:
+            matched = body == f"{comment_prefix} {SCISSOR_MARK}"
+        if matched:
+            return "".join(lines[:index])
+    return text
+
+
 def message_trailers(root: Path, message_file: str) -> list[str]:
     try:
         text = Path(message_file).read_text(encoding="utf-8")
     except OSError as exc:
         raise WikiError(f"Cannot read commit message file: {exc.strerror}") from exc
-    text = "".join(line for line in text.splitlines(keepends=True) if not line.startswith("#"))
+    text = _strip_verbose_diff(text, _commit_comment_prefix(root))
     result = subprocess.run(["git", "-C", str(root), "interpret-trailers", "--parse"], input=text.encode("utf-8"),
                             capture_output=True, check=False)
     if result.returncode:
@@ -2342,6 +2411,41 @@ def hook_status(wiki: Wiki) -> dict[str, str] | str:
     return states
 
 
+def hook_index_mode_findings(root: Path) -> list[Finding]:
+    """Warn when the committed hook mode is not executable.
+
+    `core.fileMode=false` keeps a working-tree chmod out of the index, so a fresh
+    clone checks the hook out as 100644 and Git skips it.
+    """
+    result = subprocess.run(
+        ["git", "-C", str(root), "-c", "core.quotePath=false", "ls-files", "-s", "--", *HOOK_INDEX_PATHS.values()],
+        capture_output=True, check=False,
+    )
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", "replace").strip() or "git ls-files failed"
+        return [Finding("hook-index-mode", "warning", "scripts/wiki/hooks",
+                        f"Cannot read hook file modes from the Git index: {detail}")]
+    modes: dict[str, str] = {}
+    for raw in result.stdout.decode("utf-8", "surrogateescape").splitlines():
+        meta, sep, path = raw.partition("\t")
+        if not sep:
+            continue
+        modes[path] = meta.split(" ", 1)[0]
+    findings: list[Finding] = []
+    for name, path in HOOK_INDEX_PATHS.items():
+        mode = modes.get(path)
+        if mode == "100755":
+            continue
+        shown = mode or "absent from the index"
+        findings.append(Finding(
+            "hook-index-mode", "warning", path,
+            f"Git index mode for the {name} hook is {shown}; expected 100755. "
+            "A clone with core.fileMode=false keeps a non-executable checkout, and Git then skips the hook. "
+            "Record the bit with git update-index --chmod=+x.",
+        ))
+    return findings
+
+
 def doctor_report(wiki: Wiki) -> dict:
     findings = [Finding("hook-coverage", "warning", wiki.config_path,
                         "Other hook managers and build tasks are unknown: only the active Git hooks directory is inspected for ProjectWiki hooks")]
@@ -2357,6 +2461,7 @@ def doctor_report(wiki: Wiki) -> dict:
                 findings.append(Finding("hook-not-installed", "warning", name, f"Git {name} hook: {state}. See scripts/wiki/README.md for installation."))
         if wiki.remind is None:
             findings.append(Finding("remind-not-configured", "warning", wiki.config_path, "No remind section; commit-time documentation reminders are disabled"))
+        findings.extend(hook_index_mode_findings(wiki.snapshot.root))
     return report(wiki, findings, "doctor", hooks="unknown: other hook managers and build tasks are not inspected",
                   git_hooks=hooks,
                   archive_ignore="exact configured rules found" if not missing else "incomplete",

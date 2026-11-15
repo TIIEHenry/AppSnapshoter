@@ -3,6 +3,7 @@ package tiiehenry.android.app.snapshot.main.launch
 import android.view.View
 import android.widget.PopupMenu
 import android.widget.Toast
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -125,12 +126,13 @@ class GroupActionsController(
             clear = { binding.btnMove.setOnLongClickListener(null) },
         )
 
-        // 配置按钮
+        // 配置按钮。只传 groupId，不把 GroupConfig 或保存回调注进 Fragment 字段。
         binding.btnTune.setOnClickListener {
             if (groupsAdapter.isBatchRunning) return@setOnClickListener
-            GroupConfigFragment.newInstance(resolveGroup(group)) {
-                notifyRefreshed(resolveGroup(group))
-            }.show(fragmentManager, "GroupShotConfigFragment")
+            val targetId = group.id
+            listenForGroupConfigSaved(targetId) { notifyRefreshed(resolveGroup(group)) }
+            GroupConfigFragment.newInstance(targetId)
+                .show(fragmentManager, "GroupShotConfigFragment")
         }
 
         // 批量操作菜单
@@ -187,9 +189,17 @@ class GroupActionsController(
         popup.setOnMenuItemClickListener { menuItem ->
             val newSortType = menuItem.itemId
             val current = resolveGroup(group)
-            current.config.sortConfig.sortType = newSortType
-            current.config.saveGroupData()
-            if (current !== group) group.config.sortConfig.sortType = newSortType
+            val saved = try {
+                current.config.updateGroupData { data ->
+                    data.sortConfig.sortType = newSortType
+                }
+                if (current !== group) group.config.sortConfig.sortType = newSortType
+                true
+            } catch (e: Exception) {
+                Toast.makeText(anchor.context, R.string.group_sort_save_failed, Toast.LENGTH_SHORT).show()
+                false
+            }
+            if (!saved) return@setOnMenuItemClickListener true
             if (newSortType == SortConfig.SORT_TYPE_CUSTOM) {
                 binding.btnMove.setOnLongClickListener {
                     val adapter = binding.groupRecyclerView.adapter as GroupItemAdapter
@@ -235,7 +245,26 @@ class GroupActionsController(
         binding.root.alpha = if (running) 0.7f else 1f
     }
 
+    /**
+     * 保存结果走 Fragment Result，不把回调写进 [GroupConfigFragment] 的字段。
+     * 同一 FragmentManager 上只有一个监听，各卡片的刷新放在 [groupConfigRefreshers]。
+     */
+    private fun listenForGroupConfigSaved(groupId: String, refresh: () -> Unit) {
+        val owner = binding.root.findViewTreeLifecycleOwner() ?: return
+        groupConfigRefreshers[groupId] = refresh
+        fragmentManager.setFragmentResultListener(
+            GroupConfigFragment.REQUEST_KEY,
+            owner,
+        ) { _, result ->
+            val savedId = result.getString(GroupConfigFragment.RESULT_GROUP_ID)
+                ?: return@setFragmentResultListener
+            groupConfigRefreshers[savedId]?.invoke()
+        }
+    }
+
 }
+
+private val groupConfigRefreshers = mutableMapOf<String, () -> Unit>()
 
 /** 自定义排序绑定本次分组；其它排序类型必须清空长按，避免复用卡片写到上一组。 */
 internal fun bindSortLongPress(

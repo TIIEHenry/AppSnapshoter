@@ -1,6 +1,8 @@
 package tiiehenry.android.app.snapshot.external
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import java.security.SecureRandom
 
@@ -46,6 +48,8 @@ object ExternalRuntime {
         if (System.currentTimeMillis() < retryAt) return
         val server = McpInstanceServer(
             port = McpInstanceServer.PORT,
+            serverName = appContext.applicationInfo.loadLabel(appContext.packageManager).toString(),
+            serverVersion = packageVersionName(appContext),
             tokenHash = { ExternalAccessStore(appContext).read().mcpTokenHash },
             callTool = { name, args ->
                 val request = McpInstanceServer.toolToRequest(name, args)
@@ -73,6 +77,21 @@ object ExternalRuntime {
         !state.enabled -> McpStatus.ServiceDisabled
         wantsMcp(state) && listening -> McpStatus.Listening
         else -> McpStatus.Failed(error.orEmpty())
+    }
+
+    private fun packageVersionName(context: Context): String = try {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        info.versionName.orEmpty()
+    } catch (e: Exception) {
+        ""
     }
 
     private fun wantsMcp(state: ExternalAccessState): Boolean =

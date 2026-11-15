@@ -21,7 +21,7 @@ summary: "边界情况、性能与测试范围、Phase 划分与验收标准"
 | 「自上次恢复以来」全部已恢复且无新快照 | 预览 0 |
 | `LAST_RESTORED` 但无历史记录 | 回退最新；预览脚注说明 |
 | 记录中的 `archiveName` 已被删除 | 回退最新；若恢复仍失败则进 failed 列表 |
-| 应用正在运行 | v1 建议恢复前 `forceStopPackage`（当前 `restoreArchive` 仅 `clearAppData`） |
+| 应用正在运行 | 已安装且本次包含数据项或额外项目时，替换前 `forceStopPackage`，失败则该项失败。不调用 `clearAppData` |
 | 磁盘空间不足 | 该项失败，继续下一项 |
 | 批量进行中用户触发单应用恢复 | `SnapshotViewModel.isBatchRunning` 阻止 |
 | 批量归档与批量恢复 / 时间线批量同时触发 | `tryBeginBatchOperation()` 互斥，后触发 Toast |
@@ -106,7 +106,7 @@ summary: "边界情况、性能与测试范围、Phase 划分与验收标准"
 
 - [x] `GroupBatchRestorer`（对照 [附录 §A.1](07-appendix.md#a1-与-timelinebatchoperator-的对照)）
 - [x] `LauncherFragment` 观察 `isBatchRunning`
-- [ ] 恢复前 `forceStopPackage`（尚未做；`restoreArchive` 仍只 `clearAppData`）
+- [x] 恢复前 `forceStopPackage`（已安装且本次包含数据项或额外项目时，`stopBeforeRestore` 调用；没有这两类项时不强停，不调用 `clearAppData`）
 
 ### Phase 4：v2 增强（可选）
 

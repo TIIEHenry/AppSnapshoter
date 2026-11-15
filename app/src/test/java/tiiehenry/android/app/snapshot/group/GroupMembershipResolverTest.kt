@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.group
+// 验收：AS-09.5、AS-19.3。
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -73,5 +74,71 @@ class GroupMembershipResolverTest {
         assertEquals(2, rows.size)
         assertTrue(rows[0].exclusive && rows[0].group === ex)
         assertTrue(!rows[1].exclusive && rows[1].group === sh)
+    }
+
+    /** 验收：AS-09。同用户独占分组还没扫成功时，查询是未知，不当成没有 owner。 */
+    @Test
+    fun queryExclusiveOwners_failedScanIsUnknownEvenWhenMemoryHasThePackage() {
+        val failed = scannedGroup("failed", "com.foo", scanned = false)
+        val lookup = GroupMembershipResolver.queryExclusiveOwners(listOf(failed), "com.foo", 0)
+        assertTrue(lookup is ExclusiveOwnerLookup.Unknown)
+    }
+
+    /** 验收：AS-09。扫描成功的空独占组是已知的空名单。 */
+    @Test
+    fun queryExclusiveOwners_successfulEmptyGroupIsKnownEmpty() {
+        val empty = scannedGroup("empty", scanned = true)
+        val lookup = GroupMembershipResolver.queryExclusiveOwners(listOf(empty), "com.foo", 0)
+        val known = lookup as ExclusiveOwnerLookup.Known
+        assertTrue(known.owners.isEmpty())
+    }
+
+    /** 验收：AS-09。别的用户没扫成功，不影响当前用户。 */
+    @Test
+    fun queryExclusiveOwners_otherUserFailureDoesNotHideThisUser() {
+        val otherUser = scannedGroup("other", "com.foo", userId = 10, scanned = false)
+        val mine = scannedGroup("mine", "com.foo", scanned = true)
+        val lookup = GroupMembershipResolver.queryExclusiveOwners(
+            listOf(otherUser, mine), "com.foo", 0
+        )
+        val known = lookup as ExclusiveOwnerLookup.Known
+        assertEquals(listOf(mine), known.owners)
+    }
+
+    /** 验收：AS-19。另一独占组已有同包时返回该包；共享、跨用户和自身都不算。 */
+    @Test
+    fun exclusiveConflicts_onlyAnotherExclusiveOwnerOnTheSameUser() {
+        val self = scannedGroup("self", "com.foo", "com.bar", scanned = true)
+        val other = scannedGroup("other", "com.foo", scanned = true)
+        val shared = SnapGroup("shared").detach(exclusive = false)
+        shared.replaceApps(listOf(ArchivedApp(shared, "/data/com.bar", "/icons/com.bar.png")))
+        val otherUser = scannedGroup("user10", "com.bar", userId = 10, scanned = true)
+        val groups = listOf(self, other, shared, otherUser)
+        assertEquals(
+            listOf("com.foo"),
+            GroupMembershipResolver.exclusiveConflicts(groups, "self", listOf("com.foo", "com.bar"), 0),
+        )
+        assertTrue(
+            GroupMembershipResolver.exclusiveConflicts(
+                listOf(self, shared), "self", listOf("com.bar"), 0
+            ).isEmpty()
+        )
+        assertTrue(
+            GroupMembershipResolver.exclusiveConflicts(listOf(self), "self", listOf("com.foo"), 0).isEmpty()
+        )
+    }
+
+    private fun scannedGroup(
+        id: String,
+        vararg pkgs: String,
+        userId: Int = 0,
+        scanned: Boolean = true,
+    ): SnapGroup {
+        val group = SnapGroup(id).detach(userId = userId, exclusive = true)
+        group.appsScanSucceeded = scanned
+        if (pkgs.isNotEmpty()) {
+            group.replaceApps(pkgs.map { pkg -> ArchivedApp(group, "/data/$pkg", "/icons/$pkg.png") })
+        }
+        return group
     }
 }

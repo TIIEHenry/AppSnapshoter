@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ignore_apps_read_failed">Could not read the ignore list, so apps cannot be added or removed.</string>
+    <string name="ignore_apps_reset">Reset ignore list</string>
+    <string name="ignore_apps_reset_title">Reset ignore list</string>
+    <string name="ignore_apps_reset_message">The ignore list could not be read. The damaged file is renamed to a backup, and the ignore list is cleared. Ignored apps show in the app list again.</string>
+    <string name="ignore_apps_not_installed_detail">Not installed · user %1$d</string>
+</resources>

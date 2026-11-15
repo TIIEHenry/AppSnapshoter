@@ -189,10 +189,10 @@ object ArchiveManager {
             ) {
                 deleted += fs.delete(apksPath)
             }
-            clearedArchivesSucceeded(deleted)
+            ArchiveMutation.Done(clearedArchivesSucceeded(deleted))
         } catch (e: Exception) {
             e.printStackTrace()
-            false
+            ArchiveMutation.Done(false)
         }
     }
 
@@ -200,7 +200,8 @@ object ArchiveManager {
      * 完全删除应用及其所有数据
      * @param item 应用快照项
      * @param group 所属组
-     * @return 包目录被占用时 [ArchiveMutation.Busy]，否则是否删除成功
+     * @return 包目录被占用时 [ArchiveMutation.Busy]；仍有实例槽时 [ArchiveMutation.HasInstances]，
+     *   目录和图标都不变；否则是否删除成功
      */
     suspend fun deleteAppCompletely(
         item: ArchivedApp,
@@ -208,14 +209,14 @@ object ArchiveManager {
         packageOpHeld: Boolean = false,
     ): ArchiveMutation = mutate(item.packageDir, packageOpHeld) {
         try {
-            val fs = SnapshotApp.getInstance().fileSystem
-            val packageDeleted = fs.delete(item.packageDir)
-            val iconInside = iconResidesInPackageDir(item.packageDir, item.iconFile)
-            val iconDeleted = if (packageDeleted && !iconInside) fs.delete(item.iconFile) else true
-            completeAppDeletionSucceeded(packageDeleted, iconInside, iconDeleted)
+            deleteAppIfNoInstances(
+                SnapshotApp.getInstance().fileSystem,
+                item.packageDir,
+                item.iconFile,
+            )
         } catch (e: Exception) {
             e.printStackTrace()
-            false
+            ArchiveMutation.Done(false)
         }
     }
 
@@ -252,12 +253,12 @@ object ArchiveManager {
     private suspend fun mutate(
         packageDir: String,
         alreadyHeld: Boolean,
-        block: suspend () -> Boolean,
+        block: suspend () -> ArchiveMutation,
     ): ArchiveMutation = AppDataRepository.getInstance().packageOpGuard.withPackageOp(
         packageDir,
         busy = ArchiveMutation.Busy,
         alreadyHeld = alreadyHeld,
-        block = { ArchiveMutation.Done(withContext(Dispatchers.IO) { block() }) },
+        block = { withContext(Dispatchers.IO) { block() } },
     )
 }
 
@@ -276,6 +277,8 @@ sealed interface ArchiveMutation {
     data object Busy : ArchiveMutation
     /** 磁盘上的清单写着已锁定，没有删除。 */
     data object Locked : ArchiveMutation
+    /** 包目录里还有实例槽，或列不出 `instances/`。没有删除任何东西。 */
+    data object HasInstances : ArchiveMutation
     data class Done(val success: Boolean) : ArchiveMutation
 }
 
@@ -354,6 +357,23 @@ internal fun completeAppDeletionSucceeded(
     if (!packageDirDeleted) return false
     if (iconInsidePackageDir) return true
     return iconDeleted
+}
+
+/**
+ * Deletes [packageDir] only when it has no instance slot. A slot, or a failed
+ * listing of `instances/`, returns [ArchiveMutation.HasInstances] and deletes nothing.
+ * With no slots, the directory and an icon outside it follow [completeAppDeletionSucceeded].
+ */
+internal fun deleteAppIfNoInstances(
+    fs: IFileSystem,
+    packageDir: String,
+    iconFile: String,
+): ArchiveMutation {
+    if (InstanceCatalog(fs, packageDir).hasSlots()) return ArchiveMutation.HasInstances
+    val packageDeleted = fs.delete(packageDir)
+    val iconInside = iconResidesInPackageDir(packageDir, iconFile)
+    val iconDeleted = if (packageDeleted && !iconInside) fs.delete(iconFile) else true
+    return ArchiveMutation.Done(completeAppDeletionSucceeded(packageDeleted, iconInside, iconDeleted))
 }
 
 internal fun iconResidesInPackageDir(packageDir: String, iconFile: String): Boolean {

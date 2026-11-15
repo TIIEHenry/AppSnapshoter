@@ -13,6 +13,7 @@ import tiiehenry.android.app.snapshot.group.SnapGroupSet
 import tiiehenry.android.app.snapshot.group.busyMessageRes
 import tiiehenry.android.app.snapshot.main.launch.ArchiveListItem
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
+import tiiehenry.android.app.snapshot.repository.DeleteOutcome
 import tiiehenry.android.app.snapshot.repository.PathRegistrationResult
 import tiiehenry.android.app.snapshot.repository.RootDeps
 import tiiehenry.android.snapshot.app.UserInfoHide
@@ -146,7 +147,7 @@ class SnapshotViewModel {
     fun deleteGroupSet(
         setId: String,
         mode: AppDataRepository.DeleteGroupSetMode = AppDataRepository.DeleteGroupSetMode.SET_ONLY,
-        onComplete: ((Boolean) -> Unit)? = null,
+        onComplete: ((DeleteOutcome) -> Unit)? = null,
     ) {
         repository.deleteGroupSet(rootDeps(), setId, mode, onComplete)
     }
@@ -199,7 +200,6 @@ class SnapshotViewModel {
         repository.addAppsToGroup(
             deps = rootDeps(),
             groupId = groupId,
-            currentGroups = groupList.value ?: emptyList(),
             appInfos = appInfos,
             onComplete = callback,
         )
@@ -222,12 +222,16 @@ class SnapshotViewModel {
         repository.setMembershipMode(rootDeps(), groupId, mode, callback)
     }
 
-    fun deleteGroup(groupId: String, deleteFiles: Boolean = false) {
+    fun deleteGroup(
+        groupId: String,
+        deleteFiles: Boolean = false,
+        onComplete: ((DeleteOutcome) -> Unit)? = null,
+    ) {
         repository.deleteGroup(
             deps = rootDeps(),
             groupId = groupId,
-            currentGroups = groupList.value ?: emptyList(),
             deleteFiles = deleteFiles,
+            onComplete = onComplete,
         )
     }
 

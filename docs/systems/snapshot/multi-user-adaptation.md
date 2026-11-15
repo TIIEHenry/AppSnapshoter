@@ -193,7 +193,7 @@ Root 服务通过 `UserManagerHidden.getUsers()` 获取系统全部用户，并�
     → ArchivedApp.loadArchives() 构造 archiveItem.appInfo（userId = group.userId）
     → ArchiveRestorer.restoreArchive() 取 archiveItem.appInfo.userId
     → validateRestoreUserId：metaInfo.userId 须与 appInfo.userId 一致
-    → isInstalled / clearAppData / installApk / 解压目标路径 / PermissionRestorer
+    → isInstalled / forceStopPackage / installApk / 解压目标路径 / PermissionRestorer
 ```
 
 **结论：在分组 userId 未修改、且存档在本分组内备份的前提下，恢复目标与压缩时一致，均指向该用户。若元数据用户与分组用户不一致，恢复会被阻止。**
@@ -204,7 +204,7 @@ Root 服务通过 `UserManagerHidden.getUsers()` 获取系统全部用户，并�
 |------|------|
 | 用户一致性校验 | `validateRestoreUserId`，不一致抛 `IllegalStateException` |
 | 检查是否已安装 | `isInstalled(packageName, userId)` |
-| 清数据 | `pm clear --user {userId}` |
+| 强停 | 已安装且本次包含数据项或额外项目时，`forceStopPackage(packageName, userId)`；不调用 `pm clear` |
 | 安装 APK | `pm install --user {userId}` |
 | 解压 DATA/USER/USER_DE/OBB/MEDIA | `appInfo.getPackageDataDir()` 等 |
 | 权限 / AppOps / SSAID | `PermissionRestorer` 传入同一 `userId` |

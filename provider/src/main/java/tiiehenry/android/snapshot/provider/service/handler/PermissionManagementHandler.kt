@@ -40,15 +40,8 @@ internal class PermissionManagementHandler(
                 packageInfo.requestedPermissionsFlags?.toList() ?: listOf()
             val ops: Map<Int, Int>? = try {
                 val reflection = ReflectionCache.build()
-                val getOpsForPackageMethod = reflection.getMethod(
-                    mAppOpsManager.javaClass,
-                    "getOpsForPackage",
-                    Int::class.java,
-                    String::class.java,
-                    Array<String>::class.java
-                )
-                val opsResult =
-                    getOpsForPackageMethod.invoke(mAppOpsManager, uid, packageName, null)
+                val opsForPackage = getOpsForPackageMethod(mAppOpsManager.javaClass)
+                val opsResult = opsForPackage.invoke(mAppOpsManager, uid, packageName, null)
                 val opsList = opsResult as? List<*>
                 val resultMap = mutableMapOf<Int, Int>()
                 opsList?.firstOrNull()?.let { pkgOps ->

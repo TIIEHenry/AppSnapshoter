@@ -20,9 +20,20 @@ internal fun planGroupSetDeletion(
     memberIds: List<String>,
     groups: List<String>,
     archiveRoots: List<ArchiveRoot>,
+    setPath: String,
+    globalRoot: String,
     deleteSetDirectory: () -> Boolean,
 ): GroupSetRemovalPlan {
     if (mode == AppDataRepository.DeleteGroupSetMode.DELETE_FILES) {
+        if (!isSafeDeletionTarget(setPath, globalRoot)) {
+            return GroupSetRemovalPlan(
+                success = false,
+                groups = groups,
+                archiveRoots = archiveRoots,
+                clearMemberIds = emptyList(),
+                clearSetLocal = false,
+            )
+        }
         if (!deleteSetDirectory()) {
             return GroupSetRemovalPlan(
                 success = false,

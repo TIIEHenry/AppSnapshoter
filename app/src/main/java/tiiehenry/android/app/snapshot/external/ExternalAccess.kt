@@ -87,4 +87,22 @@ object ExternalAccess {
         if (state.pending.size >= MAX_PENDING) return state
         return state.copy(pending = state.pending + caller)
     }
+
+    /** 只把仍在待同意里的这一行移入已同意。存储里新增、界面上没有的项不会被带上。 */
+    fun approve(state: ExternalAccessState, caller: CallerId): ExternalAccessState {
+        if (caller !in state.pending) return state
+        return state.copy(approved = state.approved + caller, pending = state.pending - caller)
+    }
+
+    /** 只从待同意去掉这一行，不写入屏蔽名单，也不动已同意。 */
+    fun reject(state: ExternalAccessState, caller: CallerId): ExternalAccessState {
+        if (caller !in state.pending) return state
+        return state.copy(pending = state.pending - caller)
+    }
+
+    /** 只从已同意去掉这一行。[mcpCaller] 由 MCP 开关管理，这里不动它。 */
+    fun revoke(state: ExternalAccessState, caller: CallerId): ExternalAccessState {
+        if (caller == mcpCaller || caller !in state.approved) return state
+        return state.copy(approved = state.approved - caller)
+    }
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- r06-3: summary when some archived permissions were not written back. -->
+    <string name="archive_permission_restore_incomplete">以下权限未能写回: %1$s</string>
+    <string name="archive_permission_restore_incomplete_with_warning">以下权限未能写回: %1$s\n%2$s</string>
+</resources>

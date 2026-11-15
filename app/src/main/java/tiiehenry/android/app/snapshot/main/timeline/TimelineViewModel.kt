@@ -12,6 +12,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.config.GlobalConfig
 import tiiehenry.android.app.snapshot.group.SnapGroup
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 class TimelineViewModel : ViewModel() {
 
@@ -56,6 +59,8 @@ class TimelineViewModel : ViewModel() {
     private var timeRangeObserver: androidx.lifecycle.Observer<TimeRange>? = null
     private var isBound = false
     private var activeQueryRange: TimeRange? = null
+    private var lastQueryDate: LocalDate? = null
+    private val exportRequests = TimelineExportRequests()
     private val queries = LatestQueryRunner<List<TimelineEntry>>(viewModelScope, Dispatchers.Default)
 
     /** `timeRange` 恒有值，注册观察者时就会触发首次查询。 */
@@ -86,25 +91,46 @@ class TimelineViewModel : ViewModel() {
 
     /**
      * 列表、热力图和批量恢复、删除、导出共用最近一次查询的有效区间。
-     * 最近 7/30 天的右端在 [requery] 里重算，不写回 [timeRange]。
+     * 今天、昨天和最近 7/30 天在 [requery] 里按查询时刻重算，不写回 [timeRange]。
      */
-    fun effectiveTimeRange(): TimeRange = activeQueryRange ?: computeEffectiveQueryRange()
+    fun effectiveTimeRange(): TimeRange =
+        activeQueryRange ?: queryRangeAt(Instant.now(), ZoneId.systemDefault())
 
-    private fun computeEffectiveQueryRange(): TimeRange {
-        val stored = timeRange.value ?: return TimelineRepository.defaultLast7Days()
-        return effectiveQueryRange(stored)
+    private fun queryRangeAt(now: Instant, zone: ZoneId): TimeRange {
+        val stored = timeRange.value ?: return TimelineRepository.defaultLast7Days(now.toEpochMilli())
+        return effectiveQueryRange(stored, now, zone)
     }
 
-    private fun requery(groupList: LiveData<List<SnapGroup>>) {
+    private fun requery(
+        groupList: LiveData<List<SnapGroup>>,
+        now: Instant = Instant.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ) {
         val groups = groupList.value ?: emptyList()
-        val range = computeEffectiveQueryRange()
+        val range = queryRangeAt(now, zone)
         activeQueryRange = range
+        lastQueryDate = now.atZone(zone).toLocalDate()
         isQuerying.value = true
         queries.run(query = { TimelineRepository.query(groups, range) }) { result ->
             entries.value = result
             isQuerying.value = false
         }
     }
+
+    /** 回到前台时调用。本地日期与上次查询不同才重查，同一天内不额外查询。 */
+    fun requeryIfLocalDateChanged() {
+        val groups = boundGroupList ?: return
+        val now = Instant.now()
+        val zone = ZoneId.systemDefault()
+        if (!timelineQueryDateChanged(lastQueryDate, now.atZone(zone).toLocalDate())) return
+        requery(groups, now, zone)
+    }
+
+    fun stageExport(entries: List<TimelineEntry>, timeRange: TimeRange) {
+        exportRequests.stage(entries, timeRange)
+    }
+
+    internal fun takeExportRequest(): TimelineExportRequest? = exportRequests.take()
 
     fun setTimeRange(range: TimeRange) {
         timeRange.value = range
@@ -189,10 +215,48 @@ internal class LatestQueryRunner<T>(
     }
 }
 
-internal fun effectiveQueryRange(stored: TimeRange): TimeRange {
+/** 今天、昨天、最近 7/30 天按 [now] 重算；自定义区间原样返回，不改保存的端点。 */
+internal fun effectiveQueryRange(
+    stored: TimeRange,
+    now: Instant = Instant.now(),
+    zone: ZoneId = ZoneId.systemDefault(),
+): TimeRange {
     return when (stored.preset) {
-        TimePreset.LAST_7_DAYS, TimePreset.LAST_30_DAYS ->
-            TimelineRepository.resolveTimeRange(stored.preset)
-        TimePreset.TODAY, TimePreset.YESTERDAY, TimePreset.CUSTOM -> stored
+        TimePreset.LAST_7_DAYS, TimePreset.LAST_30_DAYS, TimePreset.TODAY, TimePreset.YESTERDAY ->
+            TimelineRepository.resolveTimeRange(stored.preset, now, zone)
+        TimePreset.CUSTOM -> stored
     }
+}
+
+/** 还没有过查询，或仍是同一本地日期时，不因回到前台再查一次。 */
+internal fun timelineQueryDateChanged(lastQueryDate: LocalDate?, today: LocalDate): Boolean =
+    lastQueryDate != null && lastQueryDate != today
+
+internal data class TimelineExportRequest(
+    val entries: List<TimelineEntry>,
+    val timeRange: TimeRange,
+)
+
+internal class TimelineExportRequests {
+    private var pending: TimelineExportRequest? = null
+
+    fun stage(entries: List<TimelineEntry>, timeRange: TimeRange) {
+        pending = TimelineExportRequest(entries, timeRange)
+    }
+
+    /** 取出后清空，第二次返回 null。 */
+    fun take(): TimelineExportRequest? {
+        val current = pending
+        pending = null
+        return current
+    }
+}
+
+internal fun startTimelineExport(
+    request: TimelineExportRequest?,
+    onExport: (TimelineExportRequest) -> Unit,
+): Boolean {
+    if (request == null || request.entries.isEmpty()) return false
+    onExport(request)
+    return true
 }

@@ -16,6 +16,7 @@ import tiiehenry.android.snapshot.provider.filesystem.FsKind
 import tiiehenry.android.snapshot.provider.filesystem.FsStatus
 import tiiehenry.android.snapshot.provider.filesystem.LinkOps
 import tiiehenry.android.snapshot.provider.filesystem.LinkSafeFiles
+import tiiehenry.android.snapshot.provider.filesystem.rootTreeSize
 import tiiehenry.android.snapshot.provider.root.RootArgv
 import tiiehenry.android.snapshot.provider.root.RootCommand
 import tiiehenry.android.snapshot.provider.root.SecurityContexts
@@ -109,9 +110,8 @@ internal class FileSystemHandler(private val context: Context) {
         }
     }
 
-    fun calculateTreeSize(path: String): Long {
-        return NativeFileSystem.calculateTreeSize(path)
-    }
+    fun calculateTreeSize(path: String): Long =
+        rootTreeSize(path, NativeFileSystem::calculateTreeSize)
 
     /**
      * @return tar's exit code, -1 when tar could not run, [TAR_REJECTED] when the arguments are

@@ -1,0 +1,4 @@
+<resources>
+    <string name="retention_expiry_days_helper">0 = 不过期</string>
+    <string name="app_details_user_unreachable">无法打开该用户的应用详情</string>
+</resources>

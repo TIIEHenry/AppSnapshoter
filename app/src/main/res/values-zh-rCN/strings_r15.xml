@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_config_missing">找不到这个分组</string>
+    <string name="group_user_not_on_device">用户 %1$d（本机不存在）</string>
+    <string name="config_save_read_failed">配置文件读失败，未保存</string>
+    <string name="config_write_failed">配置写入失败，未保存</string>
+    <string name="config_algorithms_unavailable">无法取得压缩算法</string>
+    <string name="group_membership_conflict_title">与其它独占分组冲突</string>
+    <string name="group_delete_success">已删除</string>
+    <string name="group_delete_in_use">正在使用，请稍后再试</string>
+</resources>

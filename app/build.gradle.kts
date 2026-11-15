@@ -7,6 +7,37 @@ plugins {
     alias(libs.plugins.navigation.safe.args)
 }
 
+fun signingSetting(name: String): String? {
+    System.getenv(name)?.takeIf { it.isNotEmpty() }?.let { return it }
+    return (findProperty(name) as? String)?.takeIf { it.isNotEmpty() }
+}
+
+val snapshotReleaseStoreFile = signingSetting("SNAPSHOT_RELEASE_STORE_FILE")
+val snapshotReleaseStorePassword = signingSetting("SNAPSHOT_RELEASE_STORE_PASSWORD")
+val snapshotReleaseKeyAlias = signingSetting("SNAPSHOT_RELEASE_KEY_ALIAS")
+val snapshotReleaseKeyPassword = signingSetting("SNAPSHOT_RELEASE_KEY_PASSWORD")
+val snapshotReleaseSigningReady = listOf(
+    snapshotReleaseStoreFile,
+    snapshotReleaseStorePassword,
+    snapshotReleaseKeyAlias,
+    snapshotReleaseKeyPassword,
+).all { it != null }
+
+if (!snapshotReleaseSigningReady) {
+    val missing = listOf(
+        "SNAPSHOT_RELEASE_STORE_FILE" to snapshotReleaseStoreFile,
+        "SNAPSHOT_RELEASE_STORE_PASSWORD" to snapshotReleaseStorePassword,
+        "SNAPSHOT_RELEASE_KEY_ALIAS" to snapshotReleaseKeyAlias,
+        "SNAPSHOT_RELEASE_KEY_PASSWORD" to snapshotReleaseKeyPassword,
+    ).filter { it.second == null }.map { it.first }
+    if (missing.size < 4) {
+        logger.warn(
+            "Release signing is incomplete (missing ${missing.joinToString(", ")}); " +
+                "the release APK will be unsigned and will not fall back to the debug keystore."
+        )
+    }
+}
+
 android {
     namespace = "tiiehenry.android.app.snapshot"
     compileSdk = 36
@@ -21,6 +52,17 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (snapshotReleaseSigningReady) {
+            create("release") {
+                storeFile = rootProject.file(snapshotReleaseStoreFile!!)
+                storePassword = snapshotReleaseStorePassword!!
+                keyAlias = snapshotReleaseKeyAlias!!
+                keyPassword = snapshotReleaseKeyPassword!!
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -28,7 +70,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            // Unsigned unless all four release signing values are set. Do not fall back to debug.
+            if (snapshotReleaseSigningReady) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

@@ -1,18 +1,34 @@
 package tiiehenry.android.app.snapshot.archive
 
 import tiiehenry.android.app.snapshot.config.CompressItems
+import tiiehenry.android.app.snapshot.instance.InstancePaths
 import java.io.IOException
 import java.nio.file.Paths
 
 internal const val EXTRA_PAYLOAD_SUFFIX = ".tar.zst"
 
-/** Task keys that an enabled extra item must not reuse. */
+/** Stem of a fixed `*.json` written beside a snapshot. Derived from the file-name constant. */
+internal fun snapshotFileStem(fileName: String): String {
+    val suffix = MetaInfoHelper.DATA_ITEM_FILE_EXTENSION
+    check(fileName.endsWith(suffix) && fileName.length > suffix.length) { fileName }
+    return fileName.removeSuffix(suffix)
+}
+
+/**
+ * Task keys and fixed metadata stems an enabled extra item must not reuse.
+ * The metadata stems come from the file-name constants, not handwritten copies.
+ */
 internal val SNAPSHOT_RESERVED_TASK_KEYS: Set<String> =
-    CompressItems.all + setOf("meta-info", "uninstall-app")
+    CompressItems.all + setOf("uninstall-app") + listOf(
+        MetaInfoHelper.META_INFO_FILE_NAME,
+        MetaInfoHelper.PENDING_META_INFO_FILE_NAME,
+        MetaInfoHelper.PERMISSIONS_FILE_NAME,
+        InstancePaths.META_FILE,
+    ).map(::snapshotFileStem)
 
 /**
  * Enabled extra names collide when they repeat a task key, repeat a manifest
- * entry, or reuse a built-in / meta-info / uninstall-app identifier.
+ * entry, or reuse a built-in item or a fixed metadata file stem.
  */
 internal fun extraItemNamesConflict(
     enabledNames: List<String>,

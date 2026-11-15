@@ -1,9 +1,12 @@
 package tiiehenry.android.snapshot.provider.filesystem
 
+import android.os.IBinder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tiiehenry.android.snapshot.file.ICompressCallback
+import tiiehenry.android.snapshot.fs.CompressErrorCode
 
 class ExtractPublishTest {
     @Test fun `scratch directories sit beside the target`() {
@@ -35,7 +38,7 @@ class ExtractPublishTest {
             "temp/from-archive" to "new"
         )
         assertTrue(shouldCommitExtract(cancelled = false, extracted = true))
-        assertTrue(publish(files))
+        assertTrue(publish(files).replaced)
         assertEquals("new", files["target/from-archive"])
         assertEquals("keep", files["neighbor/keep"])
         assertFalse(files.containsKey("target/preset"))
@@ -47,12 +50,101 @@ class ExtractPublishTest {
             "target/preset" to "old",
             "temp/from-archive" to "new"
         )
-        assertFalse(publish(files, failTempMove = true))
+        assertFalse(publish(files, failTempMove = true).replaced)
         assertEquals("old", files["target/preset"])
         assertFalse(files.keys.any { it.startsWith("backup") || it.startsWith("temp") })
     }
 
-    private fun publish(files: MutableMap<String, String>, failTempMove: Boolean = false): Boolean =
+    @Test fun `a replaced target stays replaced when backup deletion fails`() {
+        val files = mutableMapOf(
+            "target/preset" to "old",
+            "temp/from-archive" to "new",
+        )
+        val result = publish(files, failBackupDelete = true)
+        assertTrue(result.replaced)
+        assertFalse(result.backupRemoved)
+        assertEquals("new", files["target/from-archive"])
+        assertEquals("old", files["backup/preset"])
+    }
+
+    @Test fun `a committed extract stays complete when cancellation arrived late`() {
+        val finish = publishedExtract(committed = true, cancelled = true, measurement = Result.success(9L))
+        assertTrue(finish.complete)
+        assertEquals(9L, finish.targetSize)
+    }
+
+    @Test fun `a committed extract with a failed measurement stays complete at minus one`() {
+        val finish = publishedExtract(
+            committed = true,
+            cancelled = false,
+            measurement = Result.failure(IllegalStateException("Failed to calculate tree size for '/x', errno=13")),
+        )
+        assertTrue(finish.complete)
+        assertEquals(-1L, finish.targetSize)
+    }
+
+    @Test fun `a cancel before commit is not complete`() {
+        val finish = publishedExtract(committed = false, cancelled = true, measurement = Result.success(1L))
+        assertFalse(finish.complete)
+    }
+
+    @Test fun `size failure after commit completes with minus one and no error`() {
+        val callback = SizeCallback()
+        val run = TaskRun(callback, "Decompression cancelled") { cancellation, events ->
+            cancellation.cancel()
+            reportPublishedExtract(
+                committed = true,
+                cancelled = cancellation.cancelled.get(),
+                measurement = Result.failure(IllegalStateException("Failed to calculate tree size for '/x', errno=13")),
+                sourceSize = 8L,
+                events = events,
+            )
+        }
+        assertEquals(CompressErrorCode.OK, run.start())
+        assertEquals(1, callback.dones)
+        assertEquals(-1L, callback.targetSize)
+        assertEquals(0, callback.errors)
+    }
+
+    @Test fun `an uncommitted extract does not call onDone`() {
+        var done = false
+        reportPublishedExtract(
+            committed = false,
+            cancelled = true,
+            measurement = Result.success(1L),
+            sourceSize = 1L,
+            events = object : TaskEvents {
+                override fun started() = Unit
+                override fun progress(bytesWritten: Long, bytesPerSecond: Long) = Unit
+                override fun done(originSize: Long, targetSize: Long, md5: String) {
+                    done = true
+                }
+            },
+        )
+        assertFalse(done)
+    }
+
+    private class SizeCallback : ICompressCallback {
+        var targetSize: Long? = null
+        var dones = 0
+        var errors = 0
+        override fun onStart() = Unit
+        override fun onProgress(bytesWritten: Long, bytesPerS: Long) = Unit
+        override fun onDone(originSize: Long, targetSize: Long, md5: String?) {
+            dones += 1
+            this.targetSize = targetSize
+        }
+        override fun onError(code: Int, msg: String?) {
+            errors += 1
+        }
+        override fun asBinder(): IBinder? = null
+    }
+
+    private fun publish(
+        files: MutableMap<String, String>,
+        failTempMove: Boolean = false,
+        failBackupDelete: Boolean = false,
+    ): ExtractPublishResult =
         publishExtractedDirectory(
             "temp",
             "target",
@@ -72,6 +164,7 @@ class ExtractPublishTest {
                 }
             },
             delete = { path ->
+                if (failBackupDelete && path == "backup") return@publishExtractedDirectory false
                 val keys = files.keys.filter { it == path || it.startsWith("$path/") }
                 keys.forEach { files.remove(it) }
                 keys.isNotEmpty()

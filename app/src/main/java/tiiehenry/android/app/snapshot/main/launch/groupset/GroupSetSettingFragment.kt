@@ -18,6 +18,7 @@ import tiiehenry.android.app.snapshot.databinding.FragmentGroupSetSettingBinding
 import tiiehenry.android.app.snapshot.group.GroupSetColors
 import tiiehenry.android.app.snapshot.main.launch.userMessage
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
+import tiiehenry.android.app.snapshot.repository.DeleteOutcome
 import tiiehenry.android.app.snapshot.repository.PathRegistrationResult
 import tiiehenry.android.app.snapshot.utils.GroupPathPickerHelper
 
@@ -188,30 +189,35 @@ class GroupSetSettingFragment : BottomSheetDialogFragment() {
         )
     }
 
+    private fun deleteSet(mode: AppDataRepository.DeleteGroupSetMode) {
+        snapshotViewModel.deleteGroupSet(setId, mode) { outcome ->
+            showDeleteOutcome(outcome)
+        }
+    }
+
+    private fun showDeleteOutcome(outcome: DeleteOutcome) {
+        if (!isAdded) return
+        val message = when (outcome) {
+            DeleteOutcome.Success -> R.string.group_delete_success
+            DeleteOutcome.Failed -> R.string.group_delete_failed
+            DeleteOutcome.Busy -> R.string.group_delete_in_use
+        }
+        Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+        if (outcome == DeleteOutcome.Success) dismiss()
+    }
+
     private fun showDeleteDialog(setName: String) {
         AlertDialog.Builder(requireContext())
             .setTitle(R.string.group_set_delete_title)
             .setMessage(getString(R.string.group_set_delete_message, setName))
             .setPositiveButton(R.string.group_set_delete_set_only) { _, _ ->
-                snapshotViewModel.deleteGroupSet(
-                    setId,
-                    AppDataRepository.DeleteGroupSetMode.SET_ONLY,
-                )
-                dismiss()
+                deleteSet(AppDataRepository.DeleteGroupSetMode.SET_ONLY)
             }
             .setNeutralButton(R.string.group_set_delete_set_and_groups) { _, _ ->
-                snapshotViewModel.deleteGroupSet(
-                    setId,
-                    AppDataRepository.DeleteGroupSetMode.SET_AND_GROUPS,
-                )
-                dismiss()
+                deleteSet(AppDataRepository.DeleteGroupSetMode.SET_AND_GROUPS)
             }
             .setNegativeButton(R.string.group_set_delete_with_files) { _, _ ->
-                snapshotViewModel.deleteGroupSet(
-                    setId,
-                    AppDataRepository.DeleteGroupSetMode.DELETE_FILES,
-                )
-                dismiss()
+                deleteSet(AppDataRepository.DeleteGroupSetMode.DELETE_FILES)
             }
             .show()
     }

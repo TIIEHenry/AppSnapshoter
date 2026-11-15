@@ -67,7 +67,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | `main.launch.batch` | `GroupBatchRestorer`, `GlobalBatchRunner`, `BatchProgress`, `BatchProgressHost` | 分组批量恢复；`BatchProgressCenter` 持有批处理的进程级作用域和进度状态（`BatchProgressStore`），`MainActivity` 的 `BatchProgressHost` 在前台时订阅并显示进度框，关闭结果框才消费结果（AS-39） |
 | `main.launch.addgroup` | `AddGroupBottomSheet` | 创建分组 BottomSheet |
 | `main.launch.app` | `AppConfigFragment` | 应用配置 BottomSheet |
-| `main.launch.config` | `ActionConfigManager`, `ExcludePatternsManager`, `ExtraItemsManager`, `ShotOptionsManager`, `VersionRetentionManager` | 配置管理器集合 |
+| `main.launch.config` | `ActionConfigManager`, `ExcludePatternsManager`, `ExtraItemsManager`, `ShotOptionsManager`, `VersionRetentionManager` | 配置管理器集合。压缩等级滑块显示收敛值，没拖动时保留原值（AS-77） |
 | `main.launch.config.fragments` | `ExcludePatternBottomSheet`, `ExtraExcludePatternBottomSheet`, `ExtraItemEditBottomSheet`, `FilePickerBottomSheet` | 配置编辑 BottomSheet |
 | `main.launch.group` | `GroupConfigFragment`, `GroupSettingFragment`, `PackageStatus`, `PendingUserSelection` | 分组设置；`PendingUserSelection` 让异步用户列表和目录导入的 userId 谁后到都选中同一用户 |
 | `main.launch.groupsort` | `GroupSortBottomSheet`, `GroupSortAdapter` | 拖拽排序分组 |
@@ -81,7 +81,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 |---|------|
 | `AppsFragment`, `BaseAppsFragment` | 应用列表 Fragment；长按 `AppsItemPopupMenu` 见 [应用 Tab Item 长按 Popup](../../systems/snapshot/APPS_TAB_ITEM_POPUP.md) |
 | `AppsAdapter`, `AppsListComponent`, `AppsItemPopupMenu`, `AppsPopupGroupAdapter` | 列表与 popup；`groupList` 变化重跑 membership 筛选并重建标签 Chip（保留仍存在的选中）；`IgnoredAppsMode` 决定是否隐藏忽略的应用，`onResume` 发现忽略列表变了就重绑 |
-| `AppsViewModel` | 多维过滤 ViewModel（搜索、类型、标签、用户 ID）；过滤在 `Dispatchers.Default` 算，视图重建时搜索词与系统/用户筛选从这里回填 |
+| `AppsViewModel` | 多维过滤 ViewModel（搜索、类型、标签、用户 ID）；过滤在 `Dispatchers.Default` 算，视图重建时搜索词与系统/用户筛选从这里回填。解析文件系统失败不擦掉已有引用（AS-76） |
 
 ### `main.selectapp` — 应用选择
 | 类 | 职责 |
@@ -108,7 +108,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | 类 | 职责 |
 |---|------|
 | `SettingsActivity`, `SettingsAdapter` | 设置界面（独立 Activity，竖屏锁定，顶栏 + RecyclerView） |
-| `IgnoreAppsFragment`, `IgnoreAppsConfig` | 忽略应用管理；应用 Tab 与向分组添加应用的选择页隐藏被忽略的应用（忽略列表读不到时照常显示）；忽略页观察应用目录，未加载时触发 `loadApps()`（AS-23） |
+| `IgnoreAppsFragment`, `IgnoreAppsConfig` | 忽略应用管理；应用 Tab 与向分组添加应用的选择页隐藏被忽略的应用（忽略列表读不到时照常显示，AS-23）。忽略页与应用页共用 `AppsCatalogEnsureLoop`，目录未加载时按 `AppsCatalogUi` 退避重试，加载成功或回到页面时清零（AS-10.3）。已忽略但未安装的键仍列出，可长按移除（AS-75）。读失败时显示失败状态和重置，不显示成空列表（AS-74） |
 | `AboutActivity` | 关于页（竖屏 Activity） |
 | `OpenSourceActivity` | 引用开源 |
 
@@ -129,6 +129,7 @@ summary: "UI 层 — 含 Activities、Fragments、ViewModels、配置管理；�
 | `TagsFilterLayout` | 标签筛选：单行横向滚动 + 同行展开/收起；reparent 使用 `FrameLayout.LayoutParams`；样式 `Widget.AppSnapshot.Chip.Tag`（22dp，11sp） |
 | `SearchFieldExt` | 搜索框扩展函数 |
 | `CollapsibleSearchController` | 筛选行 `ImageView` 图标 ↔ `layout_search_field` 展开/收起（时间线、应用 Tab、选应用、忽略应用） |
+| `TextHighlight` | 搜索高亮按原文下标，区间不越过原文末尾（AS-69） |
 | `FloatingBottomNav` | 悬浮底栏毛玻璃：`RenderEffectBlur` / `RenderScriptBlur`、采样根、82% 不透明玻璃叠色 |
 
 ## 主界面布局（`activity_main.xml`）
@@ -165,6 +166,8 @@ Insets 与主界面一致：`toolbar_header` 顶栏避让状态栏，`settings_r
 | `GroupPathPickerHelper` | SAF 路径选择器 |
 | `JsonUtils` | JSON 序列化 |
 | `PathHelper` | 路径操作 |
+| `AppSuspendTracker` | 待解除挂起的读改写在进程锁内（AS-67） |
+| `AppDetailsLauncher` | 应用详情只打开当前用户或同组资料（AS-70） |
 
 ## 统计
 

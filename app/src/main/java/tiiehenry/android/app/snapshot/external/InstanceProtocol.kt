@@ -56,7 +56,8 @@ object InstanceProtocol {
             account = obj.optString("account"),
             note = obj.optString("note"),
             operationId = obj.optString("operationId"),
-            externalId = obj.optString("externalId"),
+            // 只去首尾空白。超长和控制字符留到写入时由 InstanceNames.normalizeExternalId 拒绝。
+            externalId = obj.optString("externalId").trim(),
         )
     }
 

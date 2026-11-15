@@ -52,8 +52,15 @@ internal fun requireExtracted(result: TarExtractResult) {
 }
 
 /**
+ * [replaced] is true when the extracted tree is now at the target path.
+ * [backupRemoved] is meaningful only then: false when the previous tree's backup delete did not finish.
+ */
+internal data class ExtractPublishResult(val replaced: Boolean, val backupRemoved: Boolean)
+
+/**
  * Publish [temp] onto [target]. On failure the previous [target] tree is moved
- * back from [backup] and [temp] is removed.
+ * back from [backup] and [temp] is removed. A backup that cannot be deleted does
+ * not undo a replacement that already happened.
  */
 internal fun publishExtractedDirectory(
     temp: String,
@@ -62,11 +69,11 @@ internal fun publishExtractedDirectory(
     exists: (String) -> Boolean,
     move: (String, String) -> Boolean,
     delete: (String) -> Boolean
-): Boolean {
+): ExtractPublishResult {
     val hadOriginal = exists(target)
     if (hadOriginal && !move(target, backup)) {
         delete(temp)
-        return false
+        return ExtractPublishResult(replaced = false, backupRemoved = true)
     }
     if (!move(temp, target)) {
         val restored = !hadOriginal || move(backup, target)
@@ -74,8 +81,46 @@ internal fun publishExtractedDirectory(
         if (!restored) {
             throw IOException("Failed to publish $target and restore $backup")
         }
-        return false
+        return ExtractPublishResult(replaced = false, backupRemoved = true)
     }
-    if (hadOriginal) delete(backup)
-    return true
+    val backupRemoved = if (!hadOriginal) {
+        true
+    } else {
+        try {
+            delete(backup)
+        } catch (_: Exception) {
+            false
+        }
+    }
+    return ExtractPublishResult(replaced = true, backupRemoved = backupRemoved)
+}
+
+/** Outcome after it is known whether the target directory was replaced. */
+internal data class PublishedExtract(val complete: Boolean, val targetSize: Long)
+
+/**
+ * A cancel fails the task only before the target is replaced. Afterwards the
+ * task stays complete, and a failed size measurement is reported as -1.
+ */
+internal fun publishedExtract(
+    committed: Boolean,
+    cancelled: Boolean,
+    measurement: Result<Long>,
+): PublishedExtract = when {
+    committed -> PublishedExtract(complete = true, targetSize = measurement.getOrElse { -1L })
+    // Not committed: an error whether or not this attempt was cancelled.
+    cancelled -> PublishedExtract(complete = false, targetSize = 0L)
+    else -> PublishedExtract(complete = false, targetSize = 0L)
+}
+
+/** Calls [TaskEvents.done] only when [publishedExtract] says the task completed. */
+internal fun reportPublishedExtract(
+    committed: Boolean,
+    cancelled: Boolean,
+    measurement: Result<Long>,
+    sourceSize: Long,
+    events: TaskEvents,
+) {
+    val finish = publishedExtract(committed, cancelled, measurement)
+    if (finish.complete) events.done(sourceSize, finish.targetSize, "")
 }

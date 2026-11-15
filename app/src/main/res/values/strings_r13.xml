@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ignore_apps_read_failed">忽略列表读取失败，目前无法添加或移除。</string>
+    <string name="ignore_apps_reset">重置忽略列表</string>
+    <string name="ignore_apps_reset_title">重置忽略列表</string>
+    <string name="ignore_apps_reset_message">忽略列表读取失败。损坏的文件会改名备份，忽略列表会清空。已忽略的应用会重新出现在应用列表中。</string>
+    <string name="ignore_apps_not_installed_detail">未安装 · 用户 %1$d</string>
+</resources>

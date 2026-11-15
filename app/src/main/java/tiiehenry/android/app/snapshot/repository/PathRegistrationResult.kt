@@ -31,4 +31,7 @@ sealed class PathRegistrationResult {
     data object OccupiedByGroup : PathRegistrationResult()
     data object OccupiedBySet : PathRegistrationResult()
     data class Error(val message: String) : PathRegistrationResult()
+
+    /** 写入后的用户号下，这些包已经属于其它独占分组。不写配置。 */
+    data class MembershipConflict(val packageNames: List<String>) : PathRegistrationResult()
 }

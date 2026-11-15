@@ -244,7 +244,7 @@
     <string name="archive_data_type_obb">OBB 数据 (obb)</string>
     <string name="archive_data_type_media">外部媒体数据 (media)</string>
     <string name="archive_delete_all_title">删除所有存档？</string>
-    <string name="archive_delete_all_message">确定要删除应用所有存档吗？此操作不可恢复。</string>
+    <string name="archive_delete_all_message">将从分组中移除这张卡片，并删除该应用在本组的全部存档。该组还有固定实例时不能执行。此操作不可恢复。</string>
     <string name="archive_clear_archives">清空存档</string>
     <string name="archive_delete_all">删除全部</string>
     <string name="app_unlocked_auto_uninstall">已解锁应用，自动卸载跟随应用或组策略</string>
@@ -543,7 +543,7 @@
     <string name="instance_account_invalid">账号不能超过 80 个字</string>
     <string name="instance_account_taken">这个账号已经有固定实例</string>
     <string name="instance_bound">绑定 %1$s</string>
-    <string name="instance_external_invalid">外部绑定不能超过 80 个字</string>
+    <string name="instance_external_invalid">外部绑定最长 80 个字，且不能包含控制字符</string>
     <string name="instance_external_taken">这个外部账号已经绑定了别的实例</string>
     <string name="instance_confirm_title">确认切换实例</string>
     <string name="instance_confirm_action">确认覆盖当前数据</string>

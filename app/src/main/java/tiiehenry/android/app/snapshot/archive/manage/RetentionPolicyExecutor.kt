@@ -6,6 +6,7 @@ import tiiehenry.android.app.snapshot.SnapshotApp
 import tiiehenry.android.app.snapshot.archive.ArchiveItem
 import tiiehenry.android.app.snapshot.archive.resolveSnapshotConfig
 import tiiehenry.android.app.snapshot.config.AppConfig
+import tiiehenry.android.app.snapshot.config.ConfigReadGate
 import tiiehenry.android.app.snapshot.config.GroupConfig
 import tiiehenry.android.app.snapshot.config.VersionRetentionConfig
 import tiiehenry.android.app.snapshot.group.ArchivedApp
@@ -57,6 +58,10 @@ object RetentionPolicyExecutor {
             )
         }
         return try {
+            groupConfig.reloadIfChanged()
+            appConfig.reloadIfChanged()
+            ConfigReadGate.rejectIfUnreadable(groupConfig, appConfig)
+
             // 1. 确定使用哪个配置
             val config = resolveRetentionConfig(groupConfig, appConfig)
 

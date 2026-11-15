@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.group
+// 验收：AS-09.5。
 
 import android.content.pm.PackageInfo
 import org.junit.After
@@ -187,6 +188,96 @@ class SnapGroupLoadTest {
         assertEquals(2, groupLists)
     }
 
+    /** 验收：AS-09。分组目录读不到时保留已发布成员，并记为扫描失败。 */
+    @Test
+    fun listDirNullKeepsPublishedAppsAndMarksScanFailed() {
+        val group = SnapGroup("g").detach("/snap/g")
+        keptApp(group, "com.kept")
+        group.appsScanSucceeded = true
+        val fs = ScriptedFileSystem()
+        fs.onListDirOrNull = { null }
+        val loaded = group.loadApps(unusedContext, fs, BatchTestStubAppManager, true)
+        assertEquals(listOf("com.kept"), packageNames(group))
+        assertEquals(listOf("com.kept"), packageNamesOf(loaded))
+        assertFalse(group.appsScanSucceeded)
+        assertFalse(group.isEmptyShell)
+    }
+
+    /** 验收：AS-09。空目录是一次成功扫描，成员表换成空表。 */
+    @Test
+    fun emptyDirectoryPublishesEmptyAppsAndMarksScanSucceeded() {
+        val group = SnapGroup("g").detach("/snap/g")
+        keptApp(group, "com.kept")
+        val fs = ScriptedFileSystem()
+        fs.onListDir = { mutableListOf() }
+        group.loadApps(unusedContext, fs, BatchTestStubAppManager, true)
+        assertTrue(group.apps.isEmpty())
+        assertTrue(group.appsScanSucceeded)
+        assertTrue(group.isEmptyShell)
+    }
+
+    /** 验收：AS-09。子项类型读不出时不替换已发布成员。 */
+    @Test
+    fun unreadableChildKeepsPublishedApps() {
+        val groupPath = "/snap/g"
+        val group = SnapGroup("g").detach(groupPath)
+        keptApp(group, "com.kept")
+        group.appsScanSucceeded = true
+        val fs = ScriptedFileSystem()
+        fs.onListDir = { mutableListOf("com.boom") }
+        fs.onFileType = { IFileType.TYPE_OTHER }
+        val loaded = group.loadApps(unusedContext, fs, BatchTestStubAppManager, true)
+        assertEquals(listOf("com.kept"), packageNames(group))
+        assertEquals(listOf("com.kept"), packageNamesOf(loaded))
+        assertFalse(group.appsScanSucceeded)
+        fs.onFileType = { IFileType.TYPE_NONE }
+        group.appsScanSucceeded = true
+        group.loadApps(unusedContext, fs, BatchTestStubAppManager, true)
+        assertEquals(listOf("com.kept"), packageNames(group))
+        assertFalse(group.appsScanSucceeded)
+    }
+
+    /** 验收：AS-63.1。扫描期间不锁已发布的成员快照，读者 1 秒内仍看到替换前的列表。 */
+    @Test(timeout = 8000)
+    fun reloadDoesNotLockThePublishedAppsSnapshot() {
+        val groupPath = "/snap/g"
+        val group = SnapGroup("g").detach(groupPath)
+        keptApp(group, "com.kept")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val fs = ScriptedFileSystem()
+        fs.onListDir = { path ->
+            if (path == groupPath) {
+                entered.countDown()
+                if (!release.await(3, TimeUnit.SECONDS)) {
+                    throw IllegalStateException("reload listDir was not released")
+                }
+                mutableListOf("com.example")
+            } else {
+                mutableListOf()
+            }
+        }
+        val loader = thread(start = true, isDaemon = true, name = "reload-snapshot") {
+            group.loadApps(unusedContext, fs, BatchTestStubAppManager, true)
+        }
+        assertTrue(entered.await(3, TimeUnit.SECONDS))
+        val seen = AtomicReference<List<String>>()
+        val reader = thread(start = true, isDaemon = true, name = "read-snapshot") {
+            assertTrue(GroupMembershipResolver.containsPackage(group, "com.kept"))
+            synchronized(group.apps) {
+                seen.set(packageNames(group))
+            }
+        }
+        reader.join(1000)
+        assertFalse(reader.isAlive)
+        assertEquals(listOf("com.kept"), seen.get())
+        release.countDown()
+        loader.join(3000)
+        assertFalse(loader.isAlive)
+        assertEquals(listOf("com.example"), packageNames(group))
+        assertEquals(1, packageNames(group).count { it == "com.example" })
+    }
+
     @After
     fun tearDown() {
         ArchivedApp.resetArchiveReaders()
@@ -280,4 +371,7 @@ class SnapGroupLoadTest {
         group.replaceApps(group.apps + app)
         return app
     }
+
+    private fun packageNamesOf(apps: List<ArchivedApp>): List<String> =
+        apps.map { java.nio.file.Paths.get(it.packageDir).fileName.toString() }
 }

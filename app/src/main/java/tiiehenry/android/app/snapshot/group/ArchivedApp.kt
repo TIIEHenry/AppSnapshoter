@@ -59,24 +59,35 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
         appManager: IAppManager,
         reload: Boolean
     ): Map<String, ArchiveItem> = synchronized(loadLock) {
-        val archiveNames = try {
-            fs.listDir(packageDir).filterNot(PackageDirLayout::isReserved)
+        val listed = try {
+            fs.listDirOrNull(packageDir)
         } catch (e: Exception) {
             archivesComplete = false
             throw e
         }
-        val archives = if (reload) LinkedHashMap() else LinkedHashMap(archivesSnapshot)
+        if (listed == null) {
+            archivesComplete = false
+            return archivesSnapshot
+        }
+        val archiveNames = listed.filter(PackageDirLayout::mayBeSnapshot)
+        val archives = if (reload) LinkedHashMap<String, ArchiveItem>() else LinkedHashMap(archivesSnapshot)
         if (reload) {
             completeArchiveNames.clear()
         }
         GroupLog.i("SnapedApp", "Loading archives: $archiveNames")
         var failed = false
+        var unreadable = false
         for (archiveName in archiveNames) {
             if (!reload && archiveName in completeArchiveNames) continue
             val archiveDir = Paths.get(packageDir, archiveName).absolutePathString()
             try {
-                if (fs.fileType(archiveDir) == IFileType.TYPE_FILE) {
-                    continue
+                when (fs.fileType(archiveDir)) {
+                    IFileType.TYPE_DIR -> Unit
+                    IFileType.TYPE_FILE, IFileType.TYPE_SYMLINK -> continue
+                    else -> {
+                        unreadable = true
+                        continue
+                    }
                 }
                 val jsonFile = committedManifestPath(fs, archiveDir)
                 if (jsonFile == null) {
@@ -137,6 +148,10 @@ data class ArchivedApp(val group: SnapGroup, val packageDir: String, val iconFil
                 archives.remove(archiveName)
                 completeArchiveNames.remove(archiveName)
             }
+        }
+        if (unreadable) {
+            archivesComplete = false
+            return archivesSnapshot
         }
         publishArchives(archives)
         archivesComplete = !failed

@@ -244,7 +244,7 @@
     <string name="archive_data_type_obb">OBB data (obb)</string>
     <string name="archive_data_type_media">External media data (media)</string>
     <string name="archive_delete_all_title">Delete all archives?</string>
-    <string name="archive_delete_all_message">Delete all archives for this app? This cannot be undone.</string>
+    <string name="archive_delete_all_message">This removes the card from the group and deletes all archives for this app. It cannot run while this group still has a fixed instance. This cannot be undone.</string>
     <string name="archive_clear_archives">Clear archives</string>
     <string name="archive_delete_all">Delete all</string>
     <string name="app_unlocked_auto_uninstall">App unlocked; auto-uninstall follows app or group policy</string>
@@ -543,7 +543,7 @@
     <string name="instance_account_invalid">Account cannot be longer than 80 characters</string>
     <string name="instance_account_taken">This account already has a fixed instance</string>
     <string name="instance_bound">Bound %1$s</string>
-    <string name="instance_external_invalid">The external binding cannot be longer than 80 characters</string>
+    <string name="instance_external_invalid">The external binding must be at most 80 characters and cannot contain control characters</string>
     <string name="instance_external_taken">This external account is already bound to another instance</string>
     <string name="instance_confirm_title">Confirm instance switch</string>
     <string name="instance_confirm_action">Replace current data</string>

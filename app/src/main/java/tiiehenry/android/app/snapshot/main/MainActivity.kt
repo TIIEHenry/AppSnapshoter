@@ -1,5 +1,6 @@
 package tiiehenry.android.app.snapshot.main
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -17,6 +18,7 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.annotation.IdRes
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -369,12 +371,20 @@ class MainActivity : AppCompatActivity() {
                     binding.progressFileSystem
                 )
 
-                is CheckState.Failed -> setItemFailed(
-                    binding.iconFileSystem,
-                    binding.statusFileSystem,
-                    binding.progressFileSystem,
-                    (filesAccessCheckState as CheckState.Failed).message
-                )
+                is CheckState.Failed -> {
+                    val message = (filesAccessCheckState as CheckState.Failed).message
+                    setItemFailed(
+                        binding.iconFileSystem,
+                        binding.statusFileSystem,
+                        binding.progressFileSystem,
+                        message
+                    )
+                    // 冷启动时对话框晚于检查出现，这里补上「请手动授予」。Root 已失败时让位给 Root 的说明。
+                    if (rootCheckState !is CheckState.Failed && message == filesAccessManualText()) {
+                        binding.tvErrorMessage.text = message
+                        binding.tvErrorMessage.visibility = View.VISIBLE
+                    }
+                }
 
                 else -> {}
             }
@@ -485,7 +495,14 @@ class MainActivity : AppCompatActivity() {
             }
         } else {
             allFilesAccessOk = false
-            val message = getString(R.string.provider_check_no_all_files_access)
+            val message = if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                !openAllFilesAccessSettings()
+            ) {
+                getString(R.string.provider_check_all_files_access_manual)
+            } else {
+                getString(R.string.provider_check_no_all_files_access)
+            }
             filesAccessCheckState = CheckState.Failed(message)
             dialogBinding?.let { binding ->
                 setItemFailed(
@@ -495,15 +512,31 @@ class MainActivity : AppCompatActivity() {
                     message
                 )
             }
-            // 打开所有文件访问权限设置页面
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val intent =
-                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-                intent.data = Uri.parse("package:$packageName")
-                startActivity(intent)
-            }
         }
         checkAllDone()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun openAllFilesAccessSettings(): Boolean {
+        val packageUri = Uri.parse("package:$packageName")
+        val attempts = listOf(
+            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply { data = packageUri },
+            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = packageUri },
+        )
+        return firstSuccessfulLaunch(attempts) { startActivity(it) } != null
+    }
+
+    private fun filesAccessManualText(): String =
+        getString(R.string.provider_check_all_files_access_manual)
+
+    private fun filesAccessErrorText(): String {
+        val manual = filesAccessManualText()
+        return if ((filesAccessCheckState as? CheckState.Failed)?.message == manual) {
+            manual
+        } else {
+            getString(R.string.provider_check_error_no_files_access)
+        }
     }
 
     private fun hasAllFilesAccess(): Boolean {
@@ -525,7 +558,7 @@ class MainActivity : AppCompatActivity() {
                 binding.tvErrorMessage.text = getString(R.string.provider_check_error_no_root)
                 binding.tvErrorMessage.visibility = View.VISIBLE
             } else if (!allFilesAccessOk) {
-                binding.tvErrorMessage.text = getString(R.string.provider_check_error_no_files_access)
+                binding.tvErrorMessage.text = filesAccessErrorText()
                 binding.tvErrorMessage.visibility = View.VISIBLE
             } else {
                 binding.tvErrorMessage.visibility = View.GONE
@@ -576,4 +609,16 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val STATE_PROVIDER_CHECK_PASSED = "provider_check_passed"
     }
+}
+
+internal fun <T> firstSuccessfulLaunch(attempts: List<T>, launch: (T) -> Unit): T? {
+    for (attempt in attempts) {
+        try {
+            launch(attempt)
+            return attempt
+        } catch (_: ActivityNotFoundException) {
+        } catch (_: SecurityException) {
+        }
+    }
+    return null
 }

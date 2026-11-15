@@ -7,15 +7,23 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.R as MaterialR
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.tabs.TabLayout
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.R
 import tiiehenry.android.app.snapshot.SnapshotApp
-import tiiehenry.android.snapshot.file.IFileSystem
+import tiiehenry.android.app.snapshot.config.ActionConfig
 import tiiehenry.android.app.snapshot.config.AppConfig
 import tiiehenry.android.app.snapshot.config.AppConfigManager
+import tiiehenry.android.app.snapshot.config.ConfigReadFailedException
+import tiiehenry.android.app.snapshot.config.ShotConfig
+import tiiehenry.android.app.snapshot.config.VersionRetentionConfig
 import tiiehenry.android.app.snapshot.databinding.FragmentAppConfigBinding
 import tiiehenry.android.app.snapshot.main.launch.config.ShotOptionsManager
 import tiiehenry.android.app.snapshot.main.launch.config.VersionRetentionManager
@@ -30,8 +38,7 @@ class AppConfigFragment : BottomSheetDialogFragment() {
     private lateinit var packageName: String
     private var userId: Int = 0
     private lateinit var appConfig: AppConfig
-    private val fileSystem: IFileSystem get() = SnapshotApp.getInstance().fileSystem
-    
+
     private var dismissListener: (() -> Unit)? = null
     private lateinit var shotOptionsManager: ShotOptionsManager
     private lateinit var versionRetentionManager: VersionRetentionManager
@@ -75,8 +82,10 @@ class AppConfigFragment : BottomSheetDialogFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        reloadQuietly()
         initViews()
         loadConfig()
+        loadCompressAlgorithms(appConfig.action.compressAlgorithm ?: "")
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -100,8 +109,16 @@ class AppConfigFragment : BottomSheetDialogFragment() {
         setupTabLayout()
         
         binding.btnSave.setOnClickListener {
-            saveConfig()
-            dismiss()
+            try {
+                saveConfig()
+                dismiss()
+            } catch (_: ConfigReadFailedException) {
+                Toast.makeText(requireContext(), R.string.config_save_read_failed, Toast.LENGTH_SHORT)
+                    .show()
+            } catch (_: IOException) {
+                Toast.makeText(requireContext(), R.string.config_write_failed, Toast.LENGTH_SHORT)
+                    .show()
+            }
         }
         binding.btnSave.contentDescription = getString(R.string.save)
 
@@ -123,8 +140,12 @@ class AppConfigFragment : BottomSheetDialogFragment() {
         )
 
         // 初始化版本保留配置管理器
+        val retention = VersionRetentionConfig.fromJson(
+            appConfig.shotConfig.versionRetentionConfig.toJson()
+        ) ?: VersionRetentionConfig()
         versionRetentionManager = VersionRetentionManager(
-            binding.includeVersionRetention, appConfig.shotConfig.versionRetentionConfig
+            binding.includeVersionRetention,
+            retention,
         )
 
         // 初始化额外项目管理器
@@ -143,10 +164,28 @@ class AppConfigFragment : BottomSheetDialogFragment() {
             requireContext(),
             appConfig.action
         )
-        
-        // 设置压缩算法选项
-        val algorithms = fileSystem.compressor.supportedAlgorithms()
-        actionConfigManager.setCompressAlgorithmOptions(algorithms.toTypedArray())
+    }
+
+    private fun loadCompressAlgorithms(currentAlgorithm: String) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val algorithms = withContext(Dispatchers.IO) {
+                runCatching {
+                    SnapshotApp.getInstance().fileSystem.compressor.supportedAlgorithms()
+                }.getOrNull()
+            }
+            if (_binding == null || !isAdded) return@launch
+            if (algorithms == null) {
+                Toast.makeText(
+                    requireContext(),
+                    R.string.config_algorithms_unavailable,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                actionConfigManager.setCompressAlgorithmsUnavailable()
+                return@launch
+            }
+            actionConfigManager.setCompressAlgorithmOptions(algorithms.toTypedArray())
+            actionConfigManager.setCompressAlgorithm(currentAlgorithm)
+        }
     }
 
     private fun setupTabLayout() {
@@ -196,24 +235,28 @@ class AppConfigFragment : BottomSheetDialogFragment() {
     }
 
     private fun saveConfig() {
-        // 使用截图选项管理器保存配置
-        appConfig.shotConfig.enabled = shotOptionsManager.getEnabled()
-        appConfig.shotConfig.permission = shotOptionsManager.getPermission()
-        appConfig.shotConfig.items = shotOptionsManager.getCompressItems()
-        // 保存排除模式列表（保存按压缩项目分类的排除模式）
-        excludePatternsManager.saveToExcludeConfig(appConfig.excludeConfig)
+        appConfig.reloadIfChanged()
+        val shot = ShotConfig.fromJson(appConfig.shotConfig.toJson())
+            ?: throw IOException("Failed to copy shot config")
+        shot.enabled = shotOptionsManager.getEnabled()
+        shot.permission = shotOptionsManager.getPermission()
+        shot.items = shotOptionsManager.getCompressItems()
+        shot.versionRetentionConfig = versionRetentionManager.saveToConfig()
+        val exclude = appConfig.excludeConfig.copy()
+        excludePatternsManager.saveToExcludeConfig(exclude)
+        val action = ActionConfig.fromJson(appConfig.action.toJson())
+            ?: throw IOException("Failed to copy action config")
+        actionConfigManager.saveToActionConfig(action)
+        val extraItems = extraItemsManager.saveToConfig()
+        appConfig.saveContents(shot, exclude, action, extraItems)
+    }
 
-        // 使用动作配置管理器保存配置
-        actionConfigManager.saveToActionConfig(appConfig.action)
-
-        // 使用版本保留管理器保存配置
-        appConfig.shotConfig.versionRetentionConfig = versionRetentionManager.saveToConfig()
-
-        // 保存额外项目列表
-        extraItemsManager.saveToConfig()
-
-        // 保存所有配置到文件
-        appConfig.save()
+    private fun reloadQuietly() {
+        try {
+            appConfig.reloadIfChanged()
+        } catch (_: ConfigReadFailedException) {
+        } catch (_: IOException) {
+        }
     }
 
     private fun resetConfig() {

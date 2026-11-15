@@ -108,11 +108,11 @@ summary: "快照与配置文件布局、group.json 格式、MMKV 本机状态和
 | `ActionConfig` | `action.json`，位置同上 | 快照后动作 |
 | `ExtraItemsConfig` | 只在应用配置目录，`extra.json` | 额外压缩目录列表 |
 
-`GroupConfig` 按分组的 `rootPath` 读写前三份文件和 `group.json`：分组配置弹窗只经 `saveShotOptions()` 写前三份，锁定和排序只经 `saveGroupData()` 写 `group.json`，避免旧实例回退另一份文件。字段显式写 `null` 与缺省同义，读回字段默认值（AS-18）；`AppConfigManager` 只做内存缓存，应用配置写在快照根下 `app_configs/`。文件名常量在 `ConfigFiles.java`。这些文件在共享存储上，随 Syncthing 同步，也可能被其他应用改写，读取时按不可信输入处理（见 [安全策略](security.md)）。
+`GroupConfig` 按分组的 `rootPath` 读写前三份文件和 `group.json`。版本是文件字节的 SHA-256，变了才重读，写成功后才换内存（AS-59）。已存在但读不出的文件拒绝写入（AS-60）。`compressAlgorithm` 的 null 读成空串，排除规则丢掉 null（AS-61）。临时文件在替换前同步，同步失败则原文件不动（AS-62）。分组配置弹窗只写快照选项那三份，锁定和排序只经 `updateGroupData` 写 `group.json`（AS-18.6）。字段显式写 `null` 与缺省同义，读回字段默认值（AS-18）；`AppConfigManager` 只做内存缓存，应用配置写在快照根下 `app_configs/`。文件名常量在 `ConfigFiles.java`。这些文件在共享存储上，随 Syncthing 同步，也可能被其他应用改写，读取时按不可信输入处理（见 [安全策略](security.md)）。
 
 ## MMKV 存储
 
-MMKV 只存本机状态，位于 `{filesDir}/mmkv/`（应用私有目录），不同步。共有四类实例：
+MMKV 只存本机状态，位于 `{filesDir}/mmkv/`（应用私有目录），不同步，也不进入系统备份与设备迁移（AS-68）。待解除挂起的读改写在进程锁内（AS-67）。共有四类实例：
 
 | 实例 id | 使用方 | 键 |
 |---|---|---|

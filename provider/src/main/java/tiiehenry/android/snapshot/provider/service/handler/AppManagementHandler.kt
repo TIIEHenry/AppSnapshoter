@@ -29,7 +29,7 @@ internal class AppManagementHandler(
         mPackageManager, mPackageManagerHidden, mUserManager
     )
     private val processManager = ProcessManager(mActivityManagerHidden)
-    private val appLauncher = AppLauncher()
+    private val appLauncher = AppLauncher(mPackageManagerHidden)
 
     fun getInstalledAppInfos(): List<tiiehenry.android.snapshot.provider.service.bean.RemoteAppInfo> =
         packageManagerDelegate.getInstalledAppInfos()

@@ -85,7 +85,7 @@ class RestoreCompletionOrderTest {
     /** 验收：r03-4。 */
     @Test fun `advanced restore of a subset does not write the record`() = runBlocking {
         val (app, archive) = appWithLatest(1000L)
-        val covered = coversAllSnapshotItems(fullMeta(), setOf("media", "notes"), apkRequired = false)
+        val covered = coversAllSnapshotItems(fullMeta(), setOf("media", "notes"))
         assertFalse(covered)
         var record: RestoreRecord? = null
         completeRestore(covered, writeRecord = { record = RestoreRecordWriter.recordOf(archive, 1L) }) { emptyList() }
@@ -93,10 +93,18 @@ class RestoreCompletionOrderTest {
         assertTrue(GroupBatchRestorePlanner.needsRestoreSinceLast(app, record))
     }
 
-    @Test fun `advanced restore of every item writes the record`() {
-        val all = setOf("user", "user_de", "media", "notes")
-        assertTrue(coversAllSnapshotItems(fullMeta(), all, apkRequired = false))
-        assertFalse(coversAllSnapshotItems(fullMeta(), all, apkRequired = true))
-        assertTrue(coversAllSnapshotItems(fullMeta(), all + "apk", apkRequired = true))
+    /** 验收：AS-03.4。数据项和额外项都选中时写记录，不论是否包含 APK。 */
+    @Test fun `advanced restore of every data item writes the record without the apk`() = runBlocking {
+        val (app, archive) = appWithLatest(1000L)
+        val dataAndExtras = setOf("user", "user_de", "media", "notes")
+        assertTrue(coversAllSnapshotItems(fullMeta(), dataAndExtras))
+        assertTrue(coversAllSnapshotItems(fullMeta(), dataAndExtras + "apk"))
+        var record: RestoreRecord? = null
+        completeRestore(
+            coversAllSnapshotItems(fullMeta(), dataAndExtras),
+            writeRecord = { record = RestoreRecordWriter.recordOf(archive, 1L) },
+        ) { emptyList() }
+        assertNotNull(record)
+        assertFalse(GroupBatchRestorePlanner.needsRestoreSinceLast(app, record))
     }
 }

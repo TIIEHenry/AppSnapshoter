@@ -14,11 +14,15 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import tiiehenry.android.app.snapshot.app.AppInfo
 import tiiehenry.android.app.snapshot.archive.manage.PackageDirSweeper
+import tiiehenry.android.app.snapshot.config.ConfigEnvironment
+import tiiehenry.android.app.snapshot.config.ConfigReadState
 import tiiehenry.android.app.snapshot.config.GlobalConfig
+import tiiehenry.android.app.snapshot.config.GroupConfigState
 import tiiehenry.android.app.snapshot.config.GroupLocalStorage
 import tiiehenry.android.app.snapshot.group.AddAppItemResult
 import tiiehenry.android.app.snapshot.group.AddAppsResult
 import tiiehenry.android.app.snapshot.group.ArchiveRoot
+import tiiehenry.android.app.snapshot.group.ExclusiveOwnerLookup
 import tiiehenry.android.app.snapshot.group.GroupMembershipMode
 import tiiehenry.android.app.snapshot.group.GroupMembershipResolver
 import tiiehenry.android.app.snapshot.group.GroupSetColors
@@ -181,10 +185,20 @@ class AppDataRepository private constructor() {
             try {
                 val (context, fs, manager) = deps.resolve()
                 loadGroupsMutex.withLock {
-                    if (loadedGroups.none { it.id == groupId }) return@withLock
+                    if (registeredGroupLocked(groupId) == null) return@withLock
                     // Scan a detached model so UI readers neither wait on its lock nor see a partial list.
                     val group = SnapGroup(groupId)
-                    group.loadApps(context, fs, manager, true)
+                    try {
+                        group.config.reloadIfChanged()
+                        group.loadApps(context, fs, manager, true)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "refreshGroup scan failed: $groupId", e)
+                        return@withLock
+                    }
+                    if (!group.appsScanSucceeded) {
+                        Log.w(TAG, "refreshGroup kept previous members: $groupId")
+                        return@withLock
+                    }
                     loadedGroups = loadedGroups.map { if (it.id == groupId) group else it }
                     groupList.postValue(loadedGroups.toList())
                     reprojectArchiveListLocked()
@@ -267,15 +281,32 @@ class AppDataRepository private constructor() {
         val existingGroups = loadedGroups.associateBy { it.id }
         val groups = groupIds.map { groupId ->
             Log.i(TAG, "loadGroup: $groupId")
-            (existingGroups[groupId] ?: SnapGroup(groupId)).apply {
-                loadApps(context, fileSystem, appManager, true)
+            val group = existingGroups[groupId] ?: SnapGroup(groupId)
+            try {
+                group.config.reloadIfChanged()
+                noteConfigRead(groupId, group.config)
+            } catch (e: Exception) {
+                Log.w(TAG, "group config reload failed: $groupId", e)
             }
+            try {
+                group.loadApps(context, fileSystem, appManager, true)
+            } catch (e: Exception) {
+                Log.e(TAG, "loadApps failed: $groupId", e)
+            }
+            group
         }
 
         val setIds = GlobalConfig.groupSetIds
         val existingSets = loadedSets.associateBy { it.id }
         val sets = setIds.map { setId ->
-            existingSets[setId] ?: SnapGroupSet(setId)
+            val set = existingSets[setId] ?: SnapGroupSet(setId)
+            try {
+                set.config.reloadIfChanged()
+                noteConfigRead(setId, set.config)
+            } catch (e: Exception) {
+                Log.w(TAG, "group set config reload failed: $setId", e)
+            }
+            set
         }
 
         val membersBySetId = deriveLiveMembers(sets, groups)
@@ -544,10 +575,13 @@ class AppDataRepository private constructor() {
                             val setId = UUID.randomUUID().toString().substring(0, 7)
                             val set = SnapGroupSet(setId)
                             set.path = normalizedPath
-                            set.name = name
                             set.isCollapsed = true
-                            set.accentColor = GroupSetColors.defaultFor(setId)
-                            set.save()
+                            val accent = GroupSetColors.defaultFor(setId)
+                            set.config.update { data ->
+                                data.name = name
+                                data.accentColor = ConfigEnvironment.formatAccentColor(accent)
+                            }
+                            set.accentColor = accent
 
                             GlobalConfig.archiveRoots = GlobalConfig.archiveRoots + ArchiveRoot.Set(setId)
                             val discovered = discoverGroupsLocked(fileSystem, set)
@@ -569,11 +603,12 @@ class AppDataRepository private constructor() {
      * 列目录或子项 stat 失败时不改登记、不清 MMKV、不改 groupOrder、不 save。
      */
     private fun discoverGroupsLocked(fileSystem: IFileSystem, set: SnapGroupSet): Int {
+        set.config.reloadIfChanged()
         val setPath = GroupSetMembership.normalizePath(set.path)
         val groupIds = GlobalConfig.groups
-        val pathsById = groupIds.associateWith { id ->
-            (loadedGroups.find { it.id == id } ?: SnapGroup(id)).path
-        }
+        val pathsById = groupIds.mapNotNull { id ->
+            loadedGroups.find { it.id == id }?.let { id to it.path }
+        }.toMap()
         val result = discoverGroupSetMembers(
             setPath = setPath,
             groups = groupIds,
@@ -592,7 +627,7 @@ class AppDataRepository private constructor() {
             val group = SnapGroup(id)
             group.path = dir.path
             if (dir.hasGroupJson) {
-                group.config.load()
+                group.config.reloadIfChanged()
             } else {
                 group.name = dir.basename
                 group.config.save()
@@ -602,8 +637,9 @@ class AppDataRepository private constructor() {
         for (id in result.removedIds) {
             GroupLocalStorage.discard(id)
         }
-        set.groupOrder = result.groupOrder
-        set.save()
+        set.config.update { data ->
+            data.groupOrder = ArrayList(result.groupOrder)
+        }
 
         val memberIds = result.groups.filter { id ->
             val path = result.added.firstOrNull { it.first == id }?.second?.path
@@ -627,8 +663,7 @@ class AppDataRepository private constructor() {
             try {
                 val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
-                    val set = (loadedSets.find { it.id == setId }
-                        ?: SnapGroupSet(setId))
+                    val set = registeredSetLocked(setId) ?: return@withLock
                     count = discoverGroupsLocked(fileSystem, set)
                     reloadGroupsLocked(context, fileSystem, appManager)
                 }
@@ -653,39 +688,55 @@ class AppDataRepository private constructor() {
         deps: RootDeps,
         setId: String,
         mode: DeleteGroupSetMode = DeleteGroupSetMode.SET_ONLY,
-        onComplete: ((Boolean) -> Unit)? = null,
+        onComplete: ((DeleteOutcome) -> Unit)? = null,
     ) {
         scope.launch {
-            val success = try {
+            val outcome = try {
                 val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
-                    val set = loadedSets.find { it.id == setId }
-                        ?: SnapGroupSet(setId)
+                    val set = registeredSetLocked(setId) ?: return@withLock DeleteOutcome.Failed
                     val setPath = GroupSetMembership.normalizePath(set.path)
-                    val memberIds = GlobalConfig.groups.filter { id ->
-                        GroupSetMembership.isMemberOf(SnapGroup(id).path, setPath)
+                    val globalRoot = ConfigEnvironment.globalRootPath()
+                    if (mode == DeleteGroupSetMode.DELETE_FILES &&
+                        !isSafeDeletionTarget(set.path, globalRoot)
+                    ) {
+                        return@withLock DeleteOutcome.Failed
                     }
-                    val plan = planGroupSetDeletion(
-                        mode = mode,
-                        setId = setId,
-                        memberIds = memberIds,
-                        groups = GlobalConfig.groups,
-                        archiveRoots = GlobalConfig.archiveRoots,
-                        deleteSetDirectory = { fileSystem.delete(set.path) },
-                    )
-                    if (!plan.success) return@withLock false
-                    GlobalConfig.groups = plan.groups
-                    plan.clearMemberIds.forEach { GroupLocalStorage.discard(it) }
-                    GlobalConfig.archiveRoots = plan.archiveRoots
-                    set.config.clearLocal()
-                    reloadGroupsLocked(context, fileSystem, appManager)
-                    true
+                    val memberIds = loadedGroups.mapNotNull { group ->
+                        if (GroupSetMembership.isMemberOf(group.path, setPath)) group.id else null
+                    }
+                    guardedTreeDeletion(
+                        guard = packageOpGuard,
+                        rootDir = set.path,
+                        enabled = mode == DeleteGroupSetMode.DELETE_FILES,
+                        busy = DeleteOutcome.Busy,
+                    ) {
+                        val plan = planGroupSetDeletion(
+                            mode = mode,
+                            setId = setId,
+                            memberIds = memberIds,
+                            groups = GlobalConfig.groups,
+                            archiveRoots = GlobalConfig.archiveRoots,
+                            setPath = set.path,
+                            globalRoot = globalRoot,
+                            deleteSetDirectory = { fileSystem.delete(set.path) },
+                        )
+                        if (!plan.success) return@guardedTreeDeletion DeleteOutcome.Failed
+                        GlobalConfig.groups = plan.groups
+                        plan.clearMemberIds.forEach { GroupLocalStorage.discard(it) }
+                        GlobalConfig.archiveRoots = plan.archiveRoots
+                        set.config.clearLocal()
+                        reloadGroupsLocked(context, fileSystem, appManager)
+                        DeleteOutcome.Success
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "deleteGroupSet failed", e)
-                false
+                DeleteOutcome.Failed
             }
-            withContext(Dispatchers.Main) { onComplete?.invoke(success) }
+            withContext(Dispatchers.Main) { onComplete?.invoke(outcome) }
         }
     }
 
@@ -768,12 +819,12 @@ class AppDataRepository private constructor() {
             try {
                 val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
-                    // ID 集合不变：只重排
-                    val oldIds = GlobalConfig.groups.toSet()
-                    GlobalConfig.archiveRoots = roots
-                    check(GlobalConfig.groups.toSet() == oldIds) {
-                        "saveArchiveRootsOrder must not change groups set"
+                    val current = GlobalConfig.archiveRoots
+                    val ordered = ArchiveListProjector.applyRootOrder(current, roots)
+                    check(current.map { it.encode() }.sorted() == ordered.map { it.encode() }.sorted()) {
+                        "saveArchiveRootsOrder changed archive root ids"
                     }
+                    GlobalConfig.archiveRoots = ordered
                     reloadGroupsLocked(context, fileSystem, appManager)
                 }
                 withContext(Dispatchers.Main) { onComplete?.invoke() }
@@ -794,10 +845,10 @@ class AppDataRepository private constructor() {
             try {
                 val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
-                    val set = loadedSets.find { it.id == setId }
-                        ?: SnapGroupSet(setId)
-                    set.groupOrder = basenames
-                    set.save()
+                    val set = registeredSetLocked(setId) ?: return@withLock
+                    set.config.update { data ->
+                        data.groupOrder = ArrayList(basenames)
+                    }
                     reloadGroupsLocked(context, fileSystem, appManager)
                 }
                 withContext(Dispatchers.Main) { onComplete?.invoke() }
@@ -820,14 +871,16 @@ class AppDataRepository private constructor() {
             val result = try {
                 val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
-                    val group = loadedGroups.find { it.id == groupId }
-                        ?: SnapGroup(groupId)
+                    val group = registeredGroupLocked(groupId)
+                        ?: return@withLock PathRegistrationResult.Error("group not found: $groupId")
+                    group.config.reloadIfChanged()
                     val oldPath = GroupSetMembership.normalizePath(group.path)
                     val oldBase = GroupSetMembership.basename(oldPath)
                     val normalized = GroupSetMembership.normalizePath(newPath)
                     val newBase = GroupSetMembership.basename(normalized)
+                    val pathChanged = normalized != oldPath
 
-                    if (normalized != oldPath) {
+                    if (pathChanged) {
                         when {
                             isPathOccupiedBySet(normalized) -> {
                                 Log.w(TAG, "updateGroupPath rejected: path used as set: $normalized")
@@ -842,10 +895,15 @@ class AppDataRepository private constructor() {
 
                     prepareRegistrationDirectory(normalized, fileSystem::fileType, fileSystem::mkdirs)
                         ?.let { return@withLock PathRegistrationResult.Error(it) }
+                    exclusiveConflictIfAny(group, normalized, pathChanged, userId, fileSystem)
+                        ?.let { return@withLock it }
                     group.path = normalized
-                    if (newName != null) group.name = newName
-                    if (userId != null) group.userId = userId
-                    group.config.saveGroupData()
+                    if (newName != null || userId != null) {
+                        group.config.updateGroupData { data ->
+                            if (newName != null) data.name = newName
+                            if (userId != null) data.userId = userId
+                        }
+                    }
 
                     // Same set, basename changed → rewrite groupOrder
                     if (oldBase != newBase) {
@@ -853,16 +911,17 @@ class AppDataRepository private constructor() {
                             val setPath = GroupSetMembership.normalizePath(set.path)
                             val wasMember = GroupSetMembership.isMemberOf(oldPath, setPath)
                             val isMember = GroupSetMembership.isMemberOf(normalized, setPath)
-                            if (wasMember && isMember) {
-                                val order = set.groupOrder.toMutableList()
-                                val idx = order.indexOf(oldBase)
-                                if (idx >= 0) {
-                                    order[idx] = newBase
-                                } else if (newBase !in order) {
-                                    order += newBase
+                            if (wasMember && isMember && registeredSetLocked(set.id) != null) {
+                                set.config.update { data ->
+                                    val order = (data.groupOrder ?: emptyList()).toMutableList()
+                                    val idx = order.indexOf(oldBase)
+                                    if (idx >= 0) {
+                                        order[idx] = newBase
+                                    } else if (newBase !in order) {
+                                        order += newBase
+                                    }
+                                    data.groupOrder = ArrayList(order)
                                 }
-                                set.groupOrder = order
-                                set.save()
                             }
                         }
                     }
@@ -889,8 +948,9 @@ class AppDataRepository private constructor() {
             val result = try {
                 val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
-                    val set = loadedSets.find { it.id == setId }
-                        ?: SnapGroupSet(setId)
+                    val set = registeredSetLocked(setId)
+                        ?: return@withLock PathRegistrationResult.Error("group set not found: $setId")
+                    set.config.reloadIfChanged()
                     val oldPath = GroupSetMembership.normalizePath(set.path)
                     val normalized = GroupSetMembership.normalizePath(newPath)
                     if (normalized != oldPath) {
@@ -908,9 +968,15 @@ class AppDataRepository private constructor() {
                     prepareRegistrationDirectory(normalized, fileSystem::fileType, fileSystem::mkdirs)
                         ?.let { return@withLock PathRegistrationResult.Error(it) }
                     set.path = normalized
-                    if (newName != null) set.name = newName
+                    if (newName != null || accentColor != null) {
+                        set.config.update { data ->
+                            if (newName != null) data.name = newName
+                            if (accentColor != null) {
+                                data.accentColor = ConfigEnvironment.formatAccentColor(accentColor)
+                            }
+                        }
+                    }
                     if (accentColor != null) set.accentColor = accentColor
-                    set.save()
                     discoverGroupsLocked(fileSystem, set)
                     reloadGroupsLocked(context, fileSystem, appManager)
                     PathRegistrationResult.Ok()
@@ -937,9 +1003,18 @@ class AppDataRepository private constructor() {
             try {
                 val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
-                    val group = loadedGroups.find { it.id == groupId }
-                        ?: SnapGroup(groupId)
+                    val group = registeredGroupLocked(groupId) ?: return@withLock
+                    if (!group.isEmptyShell) return@withLock
                     val path = GroupSetMembership.normalizePath(group.path)
+                    val names = fileSystem.listDirOrNull(path) ?: return@withLock
+                    for (name in names) {
+                        if (!GroupSetMembership.looksLikePackageName(name)) continue
+                        val child = Paths.get(path, name).absolutePathString()
+                        when (fileSystem.fileType(child)) {
+                            IFileType.TYPE_FILE, IFileType.TYPE_SYMLINK -> Unit
+                            else -> return@withLock
+                        }
+                    }
                     GlobalConfig.groups = GlobalConfig.groups.filterNot { it == groupId }
                     GlobalConfig.archiveRoots = GlobalConfig.archiveRoots.filterNot {
                         it is ArchiveRoot.Group && it.groupId == groupId
@@ -949,9 +1024,10 @@ class AppDataRepository private constructor() {
                     val setId = UUID.randomUUID().toString().substring(0, 7)
                     val set = SnapGroupSet(setId)
                     set.path = path
-                    set.name = setName
                     set.isCollapsed = true
-                    set.save()
+                    set.config.update { data ->
+                        data.name = setName
+                    }
                     GlobalConfig.archiveRoots = GlobalConfig.archiveRoots + ArchiveRoot.Set(setId)
                     discovered = discoverGroupsLocked(fileSystem, set)
                     reloadGroupsLocked(context, fileSystem, appManager)
@@ -967,7 +1043,6 @@ class AppDataRepository private constructor() {
     fun addAppsToGroup(
         deps: RootDeps,
         groupId: String,
-        currentGroups: List<SnapGroup>,
         appInfos: List<AppInfo>,
         onComplete: ((AddAppsResult) -> Unit)? = null
     ) {
@@ -976,8 +1051,8 @@ class AppDataRepository private constructor() {
             try {
                 val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
-                    val groups = loadedGroups.ifEmpty { currentGroups }
-                    val group = groups.find { it.id == groupId }
+                    val groups = loadedGroups
+                    val group = registeredGroupLocked(groupId)
                     if (group == null) {
                         for (info in appInfos) {
                             resultItems[info.packageName] =
@@ -990,7 +1065,10 @@ class AppDataRepository private constructor() {
                     for (appInfo in appInfos) {
                         val packageName = appInfo.packageName
                         val packageDir = Paths.get(group.path, packageName).absolutePathString()
-                        if (packageOpGuard.isBusy(packageDir) || packageOpGuard.isGlobalBatchRunning()) {
+                        if (packageOpGuard.isBusy(packageDir) ||
+                            packageOpGuard.isGlobalBatchRunning() ||
+                            packageOpGuard.isBlockedByTree(packageDir)
+                        ) {
                             resultItems[packageName] = AddAppItemResult.Busy(packageOpGuard.busyReason())
                             continue
                         }
@@ -999,18 +1077,27 @@ class AppDataRepository private constructor() {
                             continue
                         }
                         if (targetExclusive) {
-                            val owners = GroupMembershipResolver.findExclusiveOwners(
+                            when (val lookup = GroupMembershipResolver.queryExclusiveOwners(
                                 groups, packageName, group.userId
-                            )
-                            when {
-                                owners.size >= 2 -> {
-                                    resultItems[packageName] = AddAppItemResult.CorruptMultiOwner
+                            )) {
+                                ExclusiveOwnerLookup.Unknown -> {
+                                    resultItems[packageName] =
+                                        AddAppItemResult.Error("exclusive membership unknown")
                                     continue
                                 }
-                                owners.size == 1 && owners[0].id != group.id -> {
-                                    resultItems[packageName] =
-                                        AddAppItemResult.Conflict(owners[0].id)
-                                    continue
+                                is ExclusiveOwnerLookup.Known -> {
+                                    val owners = lookup.owners
+                                    when {
+                                        owners.size >= 2 -> {
+                                            resultItems[packageName] = AddAppItemResult.CorruptMultiOwner
+                                            continue
+                                        }
+                                        owners.size == 1 && owners[0].id != group.id -> {
+                                            resultItems[packageName] =
+                                                AddAppItemResult.Conflict(owners[0].id)
+                                            continue
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1071,29 +1158,29 @@ class AppDataRepository private constructor() {
                 val (context, fileSystem, appManager) = deps.resolve()
                 loadGroupsMutex.withLock {
                     val groups = loadedGroups
-                    val group = groups.find { it.id == groupId }
+                    val group = registeredGroupLocked(groupId)
                         ?: return@withLock SetMembershipModeResult.Error("group not found")
                     if (group.membershipMode == mode) {
                         return@withLock SetMembershipModeResult.Ok
                     }
                     if (mode == GroupMembershipMode.EXCLUSIVE) {
-                        val conflicts = mutableListOf<String>()
-                        val members = group.apps
-                        for (app in members) {
-                            val pkg = GroupMembershipResolver.packageNameOf(app)
-                            val others = GroupMembershipResolver.findExclusiveOwners(
-                                groups, pkg, group.userId
-                            ).filter { it.id != group.id }
-                            if (others.isNotEmpty()) {
-                                conflicts += pkg
-                            }
+                        if (GroupMembershipResolver.queryExclusiveOwners(
+                                groups, "", group.userId
+                            ) is ExclusiveOwnerLookup.Unknown
+                        ) {
+                            return@withLock SetMembershipModeResult.Error("exclusive membership unknown")
                         }
+                        val packages = group.apps.map { GroupMembershipResolver.packageNameOf(it) }
+                        val conflicts = GroupMembershipResolver.exclusiveConflicts(
+                            groups, group.id, packages, group.userId
+                        )
                         if (conflicts.isNotEmpty()) {
-                            return@withLock SetMembershipModeResult.Conflict(conflicts.distinct())
+                            return@withLock SetMembershipModeResult.Conflict(conflicts)
                         }
                     }
-                    group.config.groupConfigData.membershipMode = mode.toStorage()
-                    group.config.saveGroupData()
+                    group.config.updateGroupData { data ->
+                        data.membershipMode = mode.toStorage()
+                    }
                     reloadGroupsLocked(context, fileSystem, appManager)
                     SetMembershipModeResult.Ok
                 }
@@ -1155,14 +1242,20 @@ class AppDataRepository private constructor() {
                 if (!source.isExclusive) {
                     return@withLock MoveAppResult.Error("source must be exclusive")
                 }
-                val owners = GroupMembershipResolver.findExclusiveOwners(
+                when (val lookup = GroupMembershipResolver.queryExclusiveOwners(
                     groups, packageName, target.userId
-                )
-                if (owners.size >= 2) {
-                    return@withLock MoveAppResult.CorruptMultiOwner
-                }
-                if (owners.size == 1 && owners[0].id != source.id) {
-                    return@withLock MoveAppResult.Error("source is not exclusive owner")
+                )) {
+                    ExclusiveOwnerLookup.Unknown ->
+                        return@withLock MoveAppResult.Error("exclusive membership unknown")
+                    is ExclusiveOwnerLookup.Known -> {
+                        val owners = lookup.owners
+                        if (owners.size >= 2) {
+                            return@withLock MoveAppResult.CorruptMultiOwner
+                        }
+                        if (owners.size == 1 && owners[0].id != source.id) {
+                            return@withLock MoveAppResult.Error("source is not exclusive owner")
+                        }
+                    }
                 }
                 if (source.config.isLocked(packageName)) {
                     return@withLock MoveAppResult.Locked
@@ -1236,16 +1329,18 @@ class AppDataRepository private constructor() {
         target: SnapGroup,
         packageName: String,
     ) {
+        source.config.reloadIfChanged()
         val sourceSort = source.config.sortConfig.sortOrder
         if (sourceSort.remove(packageName)) {
-            source.config.save()
+            source.config.saveGroupData()
         }
         source.config.removeFromLockedList(packageName)
 
+        target.config.reloadIfChanged()
         val targetSort = target.config.sortConfig.sortOrder
         if (packageName !in targetSort) {
             targetSort.add(packageName)
-            target.config.save()
+            target.config.saveGroupData()
         }
 
         try {
@@ -1281,41 +1376,52 @@ class AppDataRepository private constructor() {
     fun deleteGroup(
         deps: RootDeps,
         groupId: String,
-        currentGroups: List<SnapGroup>,
         deleteFiles: Boolean = false,
-        onComplete: (() -> Unit)? = null,
+        onComplete: ((DeleteOutcome) -> Unit)? = null,
     ) {
         scope.launch {
-            try {
+            val outcome = try {
                 val (context, fileSystem, appManager) = deps.resolve()
-                val removed = loadGroupsMutex.withLock {
-                    val group = (loadedGroups.ifEmpty { currentGroups }).find { it.id == groupId }
-                        ?: return@withLock false
+                loadGroupsMutex.withLock {
+                    val group = registeredGroupLocked(groupId) ?: return@withLock DeleteOutcome.Failed
                     val originalPath = group.path
-                    val success = removeRegisteredGroup(
-                        path = originalPath,
-                        deleteFiles = deleteFiles,
-                        delete = fileSystem::delete,
+                    val globalRoot = ConfigEnvironment.globalRootPath()
+                    if (deleteFiles && !isSafeDeletionTarget(originalPath, globalRoot)) {
+                        return@withLock DeleteOutcome.Failed
+                    }
+                    guardedTreeDeletion(
+                        guard = packageOpGuard,
+                        rootDir = originalPath,
+                        enabled = deleteFiles,
+                        busy = DeleteOutcome.Busy,
                     ) {
-                        GlobalConfig.groups = GlobalConfig.groups.filterNot { it == groupId }
-                        GlobalConfig.archiveRoots = GlobalConfig.archiveRoots.filterNot {
-                            it is ArchiveRoot.Group && it.groupId == groupId
+                        val success = removeRegisteredGroup(
+                            path = originalPath,
+                            deleteFiles = deleteFiles,
+                            globalRoot = globalRoot,
+                            delete = fileSystem::delete,
+                        ) {
+                            GlobalConfig.groups = GlobalConfig.groups.filterNot { it == groupId }
+                            GlobalConfig.archiveRoots = GlobalConfig.archiveRoots.filterNot {
+                                it is ArchiveRoot.Group && it.groupId == groupId
+                            }
+                            GroupLocalStorage.discard(groupId)
                         }
-                        GroupLocalStorage.discard(groupId)
+                        if (!success) {
+                            Log.w(TAG, "deleteGroup failed; registration retained: $originalPath")
+                            return@guardedTreeDeletion DeleteOutcome.Failed
+                        }
+                        reloadGroupsLocked(context, fileSystem, appManager)
+                        DeleteOutcome.Success
                     }
-                    if (!success) {
-                        Log.w(TAG, "deleteGroup failed; registration retained: $originalPath")
-                        return@withLock false
-                    }
-                    reloadGroupsLocked(context, fileSystem, appManager)
-                    true
                 }
-                if (removed) withContext(Dispatchers.Main) {
-                    onComplete?.invoke()
-                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e(TAG, "deleteGroup failed", e)
+                DeleteOutcome.Failed
             }
+            withContext(Dispatchers.Main) { onComplete?.invoke(outcome) }
         }
     }
 
@@ -1340,12 +1446,97 @@ class AppDataRepository private constructor() {
     }
 
     private fun appendBasenameToSetOrder(set: SnapGroupSet, basename: String) {
-        if (basename.isEmpty()) return
-        val order = set.groupOrder.toMutableList()
-        if (basename !in order) {
-            order += basename
-            set.groupOrder = order
-            set.save()
+        if (basename.isEmpty() || registeredSetLocked(set.id) == null) return
+        set.config.update { data ->
+            val order = (data.groupOrder ?: emptyList()).toMutableList()
+            if (basename !in order) {
+                order += basename
+                data.groupOrder = ArrayList(order)
+            }
         }
+    }
+
+    private fun registeredGroupLocked(groupId: String): SnapGroup? {
+        val loadedIds = loadedGroups.map { it.id }
+        if (registeredGroupId(groupId, GlobalConfig.groups, loadedIds) == null) return null
+        return loadedGroups.find { it.id == groupId }
+    }
+
+    private fun registeredSetLocked(setId: String): SnapGroupSet? {
+        val set = loadedSets.find { it.id == setId } ?: return null
+        val loadedIds = loadedSets.map { it.id }
+        if (registeredSetId(
+                setId,
+                GlobalConfig.groupSetIds,
+                loadedIds,
+                set.config.hasStoredRootPath,
+            ) == null
+        ) {
+            return null
+        }
+        return set
+    }
+
+    private fun noteConfigRead(id: String, state: ConfigReadState) {
+        if (!state.readFailed) return
+        Log.w(TAG, "config read failed: $id ${state.readFailedFiles}")
+    }
+
+    /**
+     * 按写入后的用户号、成员模式和包目录检查独占冲突。
+     * 有冲突或成员未知时不改路径，调用方不得写 MMKV。
+     */
+    private fun exclusiveConflictIfAny(
+        group: SnapGroup,
+        normalized: String,
+        pathChanged: Boolean,
+        userId: Int?,
+        fileSystem: IFileSystem,
+    ): PathRegistrationResult? {
+        val disk = if (pathChanged) GroupConfigState.load(normalized) else null
+        if (disk?.readFailed == true) {
+            return PathRegistrationResult.Error("group config unreadable: $normalized")
+        }
+        if (!pathChanged && group.config.readFailed) {
+            return PathRegistrationResult.Error("group config unreadable: ${group.path}")
+        }
+        val finalUserId = userId ?: disk?.group?.userId ?: group.userId
+        val finalMode = if (disk != null) {
+            GroupMembershipMode.fromStorage(disk.group.membershipMode)
+        } else {
+            group.membershipMode
+        }
+        if (finalMode != GroupMembershipMode.EXCLUSIVE) return null
+        if (!pathChanged && !group.appsScanSucceeded) {
+            return PathRegistrationResult.Error("exclusive membership unknown")
+        }
+        if (loadedGroups.any {
+                it.id != group.id && it.isExclusive && it.userId == finalUserId && !it.appsScanSucceeded
+            }
+        ) {
+            return PathRegistrationResult.Error("exclusive membership unknown")
+        }
+        val packages = if (!pathChanged) {
+            group.apps.map { GroupMembershipResolver.packageNameOf(it) }
+        } else {
+            val names = fileSystem.listDirOrNull(normalized)
+                ?: return PathRegistrationResult.Error("cannot list group directory: $normalized")
+            val found = mutableListOf<String>()
+            for (name in names) {
+                if (!GroupSetMembership.looksLikePackageName(name)) continue
+                val child = Paths.get(normalized, name).absolutePathString()
+                when (fileSystem.fileType(child)) {
+                    IFileType.TYPE_DIR -> found += name
+                    IFileType.TYPE_FILE, IFileType.TYPE_SYMLINK -> Unit
+                    else -> return PathRegistrationResult.Error("cannot read $child")
+                }
+            }
+            found
+        }
+        val conflicts = GroupMembershipResolver.exclusiveConflicts(
+            loadedGroups, group.id, packages, finalUserId
+        )
+        if (conflicts.isNotEmpty()) return PathRegistrationResult.MembershipConflict(conflicts)
+        return null
     }
 }

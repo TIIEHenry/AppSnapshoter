@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,6 +36,7 @@ import tiiehenry.android.app.snapshot.databinding.ItemArchiveBinding
 import tiiehenry.android.app.snapshot.group.busyMessageRes
 import tiiehenry.android.app.snapshot.repository.AppDataRepository
 import tiiehenry.android.app.snapshot.utils.ArchiveRenameHelper
+import tiiehenry.android.snapshot.file.IFileSystem
 import java.text.SimpleDateFormat
 import java.io.File
 import java.util.Date
@@ -368,13 +370,19 @@ class ArchiveItemAdapter(
             (binding.root.context as? LifecycleOwner)?.lifecycleScope?.launch {
                 val guard = AppDataRepository.getInstance().packageOpGuard
                 val success = withContext(Dispatchers.IO) {
-                    guard.withPackageOp(packageDir, busy = null) {
-                        ArchiveRenameHelper.renameArchive(
-                            SnapshotApp.getInstance().fileSystem,
-                            item.path,
-                            item.name,
-                            newName
-                        )
+                    try {
+                        guard.withPackageOp(packageDir, busy = null) {
+                            ArchiveRenameHelper.renameArchive(
+                                SnapshotApp.getInstance().fileSystem,
+                                item.path,
+                                item.name,
+                                newName,
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        false
                     }
                 }
 
@@ -442,7 +450,13 @@ class ArchiveItemAdapter(
             val owner = binding.root.findViewTreeLifecycleOwner() ?: return
             owner.lifecycleScope.launch {
                 val allRestoreOptions = withContext(Dispatchers.IO) {
-                    buildRestoreOptions(item)
+                    try {
+                        buildRestoreOptions(item, SnapshotApp.getInstance().fileSystem)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        buildRestoreOptions(item, null)
+                    }
                 }
                 if (!binding.root.isAttachedToWindow ||
                     !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -485,11 +499,18 @@ class ArchiveItemAdapter(
         /**
          * 构建恢复选项列表
          */
-        private fun buildRestoreOptions(item: ArchiveItem): MutableList<Pair<MetaDataItem, String?>> {
+        private fun buildRestoreOptions(
+            item: ArchiveItem,
+            fileSystem: IFileSystem?,
+        ): MutableList<Pair<MetaDataItem, String?>> {
             val allRestoreOptions = mutableListOf<Pair<MetaDataItem, String?>>()
 
-            val sharedApk = File(item.path).parent?.let { packageDir ->
-                MetaInfoHelper.readSharedApkDataItem(SnapshotApp.getInstance().fileSystem, item.metaInfo, packageDir)
+            val sharedApk = if (fileSystem == null) {
+                null
+            } else {
+                File(item.path).parent?.let { dir ->
+                    MetaInfoHelper.readSharedApkDataItem(fileSystem, item.metaInfo, dir)
+                }
             }
             val apkItem = sharedApk ?: item.dataItems.firstOrNull {
                 it.name == CompressItems.COMPRESS_ITEM_APK

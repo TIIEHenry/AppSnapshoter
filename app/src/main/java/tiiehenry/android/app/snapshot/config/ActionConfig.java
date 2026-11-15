@@ -24,7 +24,13 @@ public class ActionConfig {
      * 从 JSON 字符串解析配置（静态工厂方法）
      */
     public static ActionConfig fromJson(String jsonString) {
-        return JSON.parseObject(jsonString, ActionConfig.class);
+        ActionConfig config = JSON.parseObject(jsonString, ActionConfig.class);
+        if (config == null) {
+            return null;
+        }
+        // 显式 null 与缺省同义。压缩等级保持原值，界面档位由别处收敛。
+        config.setCompressAlgorithm(config.compressAlgorithm);
+        return config;
     }
 
     /**
@@ -67,11 +73,11 @@ public class ActionConfig {
     }
 
     public String getCompressAlgorithm() {
-        return compressAlgorithm;
+        return compressAlgorithm == null ? "" : compressAlgorithm;
     }
 
     public void setCompressAlgorithm(String compressAlgorithm) {
-        this.compressAlgorithm = compressAlgorithm;
+        this.compressAlgorithm = compressAlgorithm == null ? "" : compressAlgorithm;
     }
 
     public int getCompressLevel() {

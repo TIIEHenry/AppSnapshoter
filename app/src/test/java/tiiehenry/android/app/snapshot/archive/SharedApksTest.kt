@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.archive
+// 验收：AS-53.1。
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -81,6 +82,46 @@ class SharedApksTest {
         assertFalse(SharedApks.payloadReusable(descriptor, true, { 10 }, { null }))
         descriptor.md5 = ""
         assertFalse(SharedApks.payloadReusable(descriptor, true, { 10 }, { "" }))
+    }
+
+    @Test fun `recorded payload is reusable even when the current algorithm extension differs`() {
+        val stem = "42-abc"
+        val descriptor = MetaDataItem("zstd", "apk", "$stem.tar.zst", 20, 10, "digest", 0, 0, 3)
+        val asked = mutableListOf<String>()
+        assertEquals(
+            "$stem.tar.zst",
+            SharedApks.reusablePayloadName(
+                descriptor,
+                "/apks/7",
+                stem,
+                { asked += it; it == "$stem.tar.zst" },
+                { 10 },
+                { "digest" },
+            ),
+        )
+        assertEquals(listOf("$stem.tar.zst"), asked)
+        descriptor.md5 = "nope"
+        assertNull(
+            SharedApks.reusablePayloadName(
+                descriptor, "/apks/7", stem, { true }, { 10 }, { "digest" },
+            ),
+        )
+    }
+
+    @Test fun `payload paths that escape or belong to another stem are not reusable`() {
+        val stem = "42-abc"
+        fun decide(file: String) = SharedApks.reusablePayloadName(
+            MetaDataItem("zstd", "apk", file, 20, 10, "digest", 0, 0, 3),
+            "/apks/7",
+            stem,
+            { error(file) },
+            { error(file) },
+            { error(file) },
+        )
+        listOf("../$stem.tar.zst", "/tmp/$stem.tar.zst", "other.tar", "foo/../$stem.tar.zst", "").forEach { file ->
+            assertNull(file, decide(file))
+        }
+        assertNull(SharedApks.reusablePayloadName(null, "/apks/7", stem, { error("x") }, { error("x") }, { error("x") }))
     }
 
     @Test fun `snapshot on disk but missing from the loaded table keeps its APK`() {

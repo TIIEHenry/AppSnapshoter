@@ -16,9 +16,11 @@ class AppConfigManager private constructor() {
      * 如果缓存中不存在则创建新实例并缓存
      */
     fun getConfig(packageName: String, userId: Int): AppConfig {
-        return configCache.getOrPut(configKey(packageName, userId)) {
+        val config = configCache.getOrPut(configKey(packageName, userId)) {
             AppConfig(packageName, userId)
         }
+        config.reloadIfChanged()
+        return config
     }
 
     /**

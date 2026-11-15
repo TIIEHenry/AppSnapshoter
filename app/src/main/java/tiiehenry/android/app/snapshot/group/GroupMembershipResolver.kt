@@ -52,6 +52,11 @@ data class AppsPopupGroupRow(
 /**
  * 独占归属纯查询。调用方不得对多 owner 使用 firstOrNull 当唯一真相。
  */
+sealed class ExclusiveOwnerLookup {
+    data class Known(val owners: List<SnapGroup>) : ExclusiveOwnerLookup()
+    data object Unknown : ExclusiveOwnerLookup()
+}
+
 object GroupMembershipResolver {
 
     fun packageNameOf(archived: ArchivedApp): String =
@@ -161,6 +166,35 @@ object GroupMembershipResolver {
         buildExclusiveOwnerIndex(groups)
             .filterValues { it.size >= 2 }
             .keys
+
+    /**
+     * 同用户独占归属。任一独占分组还没成功扫描过时返回 [ExclusiveOwnerLookup.Unknown]，
+     * 不把空的 [SnapGroup.apps] 当成「没有冲突」。
+     */
+    fun queryExclusiveOwners(
+        groups: List<SnapGroup>,
+        packageName: String,
+        userId: Int,
+    ): ExclusiveOwnerLookup {
+        val exclusive = groups.filter { it.isExclusive && it.userId == userId }
+        if (exclusive.any { !it.appsScanSucceeded }) return ExclusiveOwnerLookup.Unknown
+        return ExclusiveOwnerLookup.Known(exclusive.filter { containsPackage(it, packageName) })
+    }
+
+    /**
+     * 目标将成为独占时，[packageNames] 里哪些包在 [userId] 下已有其他独占 owner。
+     * 共享组、其它用户和 [selfId] 自己都不算冲突。扫描是否成功由 [queryExclusiveOwners] 另判。
+     */
+    fun exclusiveConflicts(
+        groups: List<SnapGroup>,
+        selfId: String,
+        packageNames: Collection<String>,
+        userId: Int,
+    ): List<String> {
+        if (packageNames.isEmpty()) return emptyList()
+        val others = groups.filter { it.id != selfId && it.isExclusive && it.userId == userId }
+        return packageNames.distinct().filter { pkg -> others.any { containsPackage(it, pkg) } }
+    }
 
     fun membershipRows(membership: AppGroupMembership): List<AppsPopupGroupRow> =
         membership.exclusiveGroups.map { AppsPopupGroupRow(it, exclusive = true) } +

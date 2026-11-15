@@ -74,12 +74,27 @@ data class SnapGroup(
     private var appsSnapshot: List<ArchivedApp> = emptyList()
 
     /**
+     * 最近一次分组目录扫描是否完整成功。未扫描或失败时为 false：
+     * 这时 [apps] 为空不代表空分组，独占归属按未知处理。
+     */
+    @Volatile
+    var appsScanSucceeded: Boolean = false
+        internal set
+
+    /** 扫描成功且成员表为空。设置页只对这种分组显示「升级为分组集」。 */
+    val isEmptyShell: Boolean
+        get() = appsScanSucceeded && apps.isEmpty()
+
+    /**
      * 已发布的成员快照，发布后不再修改；重载和删除都整体替换引用。读者直接遍历，不加锁；
      * 要在多处读到同一份成员时先取一次局部变量，两次读 [apps] 可能拿到不同快照。
      */
     val apps: List<ArchivedApp> get() = appsSnapshot
 
-    /** 串行化写者（[loadApps]、[removeApp]、[replaceApps]），读者不取。 */
+    /**
+     * 只给加载方串行。整轮扫描持有它，所以并发的第二次 [loadApps] 会停在 BLOCKED；
+     * 不拿已发布的 [apps] 快照当监视器，读者不用等 Root IPC。
+     */
     private val writeLock = Any()
 
     private fun publishApps(next: List<ArchivedApp>) {
@@ -139,16 +154,34 @@ data class SnapGroup(
             }
             // 创建 .nomedia 文件，防止图库扫描图标文件
             ensureNoMedia(fs)
+            val names = try {
+                fs.listDirOrNull(path)
+            } catch (e: Exception) {
+                appsScanSucceeded = false
+                throw e
+            }
+            if (names == null) {
+                appsScanSucceeded = false
+                return apps
+            }
             val loaded = mutableListOf<ArchivedApp>()
-            val files = fs.listDir(path)
-            GroupLog.i(TAG, "files: $files")
-            for (pkgName in files) {
+            GroupLog.i(TAG, "files: $names")
+            for (pkgName in names) {
                 if (pkgName.startsWith(".") || !pkgName.contains(".")) {
                     //ignore dir likes .stfolder
                     continue
                 }
                 val packageDir = Paths.get(path, pkgName).absolutePathString()
-                val fileType = fs.fileType(packageDir)
+                val fileType = try {
+                    fs.fileType(packageDir)
+                } catch (e: Exception) {
+                    appsScanSucceeded = false
+                    throw e
+                }
+                if (fileType == IFileType.TYPE_OTHER || fileType == IFileType.TYPE_NONE) {
+                    appsScanSucceeded = false
+                    return apps
+                }
                 if (fileType == IFileType.TYPE_DIR) {
                     val iconFile = Paths.get(path, "$pkgName.png").absolutePathString()
                     val iconExists = fs.exists(iconFile)
@@ -205,6 +238,7 @@ data class SnapGroup(
                 }
             }
             publishApps(loaded)
+            appsScanSucceeded = true
             return appsSnapshot
         }
     }

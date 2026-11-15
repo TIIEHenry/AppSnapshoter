@@ -221,4 +221,30 @@ object ArchiveListProjector {
         }
         return result
     }
+
+    /**
+     * 按 [requested] 的相对顺序重排两边都有的项。
+     * [requested] 里已经不在 [current] 的丢掉；[current] 里不在 [requested] 的留在原来的下标。
+     * 结果与 [current] 的 ID 多重集合相同。
+     */
+    fun applyRootOrder(current: List<ArchiveRoot>, requested: List<ArchiveRoot>): List<ArchiveRoot> {
+        if (current.isEmpty()) return emptyList()
+        val requestedRank = HashMap<ArchiveRoot, Int>(requested.size)
+        requested.forEachIndexed { index, root ->
+            requestedRank.putIfAbsent(root, index)
+        }
+        val slots = ArrayList<Int>()
+        val common = ArrayList<ArchiveRoot>()
+        current.forEachIndexed { index, root ->
+            if (root in requestedRank) {
+                slots += index
+                common += root
+            }
+        }
+        if (slots.isEmpty()) return current.toList()
+        common.sortBy { requestedRank.getValue(it) }
+        val result = current.toMutableList()
+        slots.forEachIndexed { index, slot -> result[slot] = common[index] }
+        return result
+    }
 }

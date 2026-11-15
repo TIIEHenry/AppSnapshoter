@@ -27,6 +27,8 @@ add_link_options(
         -Wl,-Bsymbolic
         -Wl,--exclude-libs,ALL
         -Wl,-soname,ld-android.so
+        # NDK r25 links at 4 KB. 16 KB page kernels reject a smaller LOAD alignment.
+        -Wl,-z,max-page-size=16384
 )
 
 # libgnu.a

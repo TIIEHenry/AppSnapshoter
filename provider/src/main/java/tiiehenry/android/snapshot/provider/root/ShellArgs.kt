@@ -38,6 +38,23 @@ internal object PackageNames {
     }
 }
 
+/** Binary Java class name. `$` is allowed so nested classes (`Outer$Inner`) pass. */
+internal object JavaClassNames {
+    fun isValid(name: String?): Boolean {
+        if (name.isNullOrEmpty()) return false
+        return name.split('.').all { segment ->
+            segment.isNotEmpty() &&
+                Character.isJavaIdentifierStart(segment[0]) &&
+                segment.all { Character.isJavaIdentifierPart(it) }
+        }
+    }
+
+    fun require(name: String?): String {
+        require(isValid(name)) { "Invalid class name: $name" }
+        return name!!
+    }
+}
+
 internal object SecurityContexts {
     // user:role:type[:level]; the level may hold ',', '.', '-' and more ':' (s0:c512,c768).
     private val PATTERN = Regex("[A-Za-z0-9_]+:[A-Za-z0-9_]+:[A-Za-z0-9_]+(:[A-Za-z0-9_.,:\\-]+)?")

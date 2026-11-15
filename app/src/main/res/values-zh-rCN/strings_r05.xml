@@ -1,0 +1,4 @@
+<resources>
+    <string name="archive_delete_all_has_instances">该应用在这个分组里还有固定实例。请先在实例列表里删除实例。</string>
+    <string name="extra_item_name_reserved">这个名称会覆盖快照文件，请改名。</string>
+</resources>

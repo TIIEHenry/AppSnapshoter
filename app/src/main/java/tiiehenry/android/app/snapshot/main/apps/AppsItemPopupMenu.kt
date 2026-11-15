@@ -68,7 +68,7 @@ class AppsItemPopupMenu(
 
         binding.btnInfo.setOnClickListener {
             dismiss()
-            AppDetailsLauncher.open(context, appInfo.packageName)
+            AppDetailsLauncher.open(context, appInfo.packageName, appInfo.userId)
         }
 
         binding.btnAdd.setOnClickListener {

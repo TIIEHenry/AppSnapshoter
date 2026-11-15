@@ -1,6 +1,8 @@
 package tiiehenry.android.app.snapshot.archive.make
 
+import tiiehenry.android.app.snapshot.archive.MetaInfoHelper
 import tiiehenry.android.app.snapshot.archive.PackageDirLayout
+import tiiehenry.android.app.snapshot.archive.SharedApks
 import tiiehenry.android.snapshot.file.IFileSystem
 import tiiehenry.android.snapshot.fs.IFileType
 import tiiehenry.android.snapshot.task.ITaskHandler
@@ -38,6 +40,8 @@ data class StagedSharedApk(
 /**
  * Moves the staged payload, then its descriptor, into `apks/{versionCode}/`, replacing a
  * stale pair of the same stem. A descriptor never appears beside a missing payload.
+ * After both are in place, other payloads of the same stem that the new descriptor
+ * does not name are removed.
  */
 internal fun publishStagedSharedApk(fs: IFileSystem, staged: StagedSharedApk) {
     if (!fs.mkdirs(staged.apkDir) && fs.fileType(staged.apkDir) != IFileType.TYPE_DIR) {
@@ -49,6 +53,25 @@ internal fun publishStagedSharedApk(fs: IFileSystem, staged: StagedSharedApk) {
         if (!fs.move(Paths.get(staged.stagingDir, name).toString(), target)) throw IOException(target)
     }
     fs.delete(staged.stagingDir)
+    dropUnpointedStemPayloads(fs, staged)
+}
+
+/** A listing that cannot be read keeps every file. An unreadable descriptor keeps the payload just published. */
+internal fun dropUnpointedStemPayloads(fs: IFileSystem, staged: StagedSharedApk) {
+    val names = try {
+        fs.listDirOrNull(staged.apkDir)
+    } catch (_: Exception) {
+        null
+    } ?: return
+    val recorded = try {
+        MetaInfoHelper.readDataItemSafe(fs, staged.descriptorName, staged.apkDir)?.file
+    } catch (_: Exception) {
+        null
+    }
+    val keep = SharedApks.keptPayloadName(staged.apkDir, recorded, staged.stem, staged.payloadName)
+    for (name in SharedApks.unpointedStemFiles(names, staged.stem, staged.descriptorName, keep)) {
+        fs.delete(Paths.get(staged.apkDir, name).toString())
+    }
 }
 
 /** Destructive post-backup actions are reachable only after a verified commit. */

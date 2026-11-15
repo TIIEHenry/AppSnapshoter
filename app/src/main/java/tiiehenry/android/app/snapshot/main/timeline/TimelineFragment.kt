@@ -38,10 +38,6 @@ class TimelineFragment : Fragment() {
     private lateinit var exportDirPicker: GroupPathPickerHelper
     private lateinit var bottomNavigationContainer: View
 
-    private var pendingExportEntries: List<TimelineEntry> = emptyList()
-    private var pendingExportGroups: List<tiiehenry.android.app.snapshot.group.SnapGroup> = emptyList()
-    private var pendingExportTimeRange: TimeRange = TimelineRepository.defaultLast7Days()
-
     private var previousChipId: Int = R.id.chip_7days
     private var updatingTimeChip = false
     private var searchController: CollapsibleSearchController? = null
@@ -53,11 +49,21 @@ class TimelineFragment : Fragment() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         exportDirPicker = GroupPathPickerHelper(this) { absolutePath, _ ->
-            if (absolutePath.isNotEmpty() && absolutePath != "null") {
+            if (absolutePath.isEmpty() || absolutePath == "null") return@GroupPathPickerHelper
+            val request = timelineViewModel.takeExportRequest()
+            val started = startTimelineExport(request) { pending ->
                 val exportDir = "$absolutePath/AppSnapshotExport"
-                batchOperator.batchExport(pendingExportEntries, pendingExportGroups, pendingExportTimeRange, exportDir) {
+                batchOperator.batchExport(
+                    pending.entries,
+                    snapshotViewModel.groupList.value.orEmpty(),
+                    pending.timeRange,
+                    exportDir,
+                ) {
                     timelineViewModel.clearSelection()
                 }
+            }
+            if (!started) {
+                Toast.makeText(requireContext(), R.string.timeline_export_reselect, Toast.LENGTH_LONG).show()
             }
         }
         exportDirPicker.register()
@@ -94,6 +100,11 @@ class TimelineFragment : Fragment() {
         if (persistedRange?.preset == TimePreset.CUSTOM) {
             updateCustomChipLabel(persistedRange)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        timelineViewModel.requeryIfLocalDateChanged()
     }
 
     private fun setupRecyclerView() {
@@ -272,18 +283,24 @@ class TimelineFragment : Fragment() {
                 .filter { it.key.id in selectedIds }
             val groups = snapshotViewModel.groupList.value.orEmpty()
             val timeRange = timelineViewModel.effectiveTimeRange()
+            val selection = TimelineRepository.restoreSelection(selectedEntries, groups, timeRange)
 
-            val multiSnapshotCount = selectedEntries.count { it.matchingArchiveNames.size > 1 }
-            if (multiSnapshotCount > 0) {
+            if (selection.multiSnapshotAppCount > 0) {
                 RestoreStrategyDialog.show(
                     requireContext(),
-                    selectedEntries.size,
-                    multiSnapshotCount
+                    selection.appCount,
+                    selection.multiSnapshotAppCount,
                 ) { strategy ->
-                    confirmAndRestore(selectedEntries, groups, timeRange, strategy)
+                    confirmAndRestore(selectedEntries, groups, timeRange, strategy, selection.appCount)
                 }
             } else {
-                confirmAndRestore(selectedEntries, groups, timeRange, RestoreStrategy.NEWEST_FIRST)
+                confirmAndRestore(
+                    selectedEntries,
+                    groups,
+                    timeRange,
+                    RestoreStrategy.NEWEST_FIRST,
+                    selection.appCount,
+                )
             }
         }
 
@@ -309,10 +326,13 @@ class TimelineFragment : Fragment() {
                 Toast.makeText(requireContext(), R.string.timeline_no_selection, Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            pendingExportEntries = timelineViewModel.entries.value.orEmpty()
+            val selectedEntries = timelineViewModel.entries.value.orEmpty()
                 .filter { it.key.id in selectedIds }
-            pendingExportGroups = snapshotViewModel.groupList.value.orEmpty()
-            pendingExportTimeRange = timelineViewModel.effectiveTimeRange()
+            if (selectedEntries.isEmpty()) {
+                Toast.makeText(requireContext(), R.string.timeline_no_selection, Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            timelineViewModel.stageExport(selectedEntries, timelineViewModel.effectiveTimeRange())
             exportDirPicker.launch()
         }
     }
@@ -344,11 +364,12 @@ class TimelineFragment : Fragment() {
         entries: List<TimelineEntry>,
         groups: List<tiiehenry.android.app.snapshot.group.SnapGroup>,
         timeRange: TimeRange,
-        strategy: RestoreStrategy
+        strategy: RestoreStrategy,
+        appCount: Int,
     ) {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.timeline_restore)
-            .setMessage(getString(R.string.timeline_restore_confirm, entries.size))
+            .setMessage(getString(R.string.timeline_restore_confirm, appCount))
             .setPositiveButton(R.string.timeline_restore) { _, _ ->
                 batchOperator.batchRestore(entries, groups, timeRange, strategy) {
                     timelineViewModel.clearSelection()

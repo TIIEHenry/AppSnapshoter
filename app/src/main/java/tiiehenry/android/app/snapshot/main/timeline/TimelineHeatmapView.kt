@@ -23,6 +23,7 @@ class TimelineHeatmapView @JvmOverloads constructor(
     private var days: List<DayData> = emptyList()
     private var maxCount = 1
     private var onDayClickListener: ((LocalDate) -> Unit)? = null
+    private var pendingClickDay: LocalDate? = null
 
     private val cellSize = 24f
     private val cellGap = 3f
@@ -50,6 +51,11 @@ class TimelineHeatmapView @JvmOverloads constructor(
 
     fun setOnDayClickListener(listener: ((LocalDate) -> Unit)?) {
         onDayClickListener = listener
+        syncClickable()
+    }
+
+    private fun syncClickable() {
+        isClickable = onDayClickListener != null && days.isNotEmpty()
     }
 
     fun setData(entries: List<TimelineEntry>, startDate: LocalDate, endDate: LocalDate) {
@@ -70,12 +76,15 @@ class TimelineHeatmapView @JvmOverloads constructor(
         }
         days = countByDay.entries.sortedBy { it.key }.map { DayData(it.key, it.value) }
         maxCount = days.maxOfOrNull { it.count }?.coerceAtLeast(1) ?: 1
+        syncClickable()
         requestLayout()
         invalidate()
     }
 
     fun clear() {
         days = emptyList()
+        pendingClickDay = null
+        syncClickable()
         invalidate()
     }
 
@@ -127,16 +136,40 @@ class TimelineHeatmapView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (onDayClickListener == null || days.isEmpty()) return super.onTouchEvent(event)
-        if (event.action == MotionEvent.ACTION_UP) {
-            val totalCellWidth = cellSize + cellGap
-            val index = ((event.x - paddingLeft) / totalCellWidth).toInt()
-            if (index in days.indices) {
-                onDayClickListener?.invoke(days[index].date)
-                return true
+        if (onDayClickListener == null || days.isEmpty()) {
+            pendingClickDay = null
+            return super.onTouchEvent(event)
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL -> pendingClickDay = null
+            MotionEvent.ACTION_UP -> {
+                val index = heatmapDayIndex(
+                    x = event.x,
+                    paddingLeft = paddingLeft,
+                    cellSize = cellSize,
+                    cellGap = cellGap,
+                    dayCount = days.size,
+                )
+                pendingClickDay = index?.let { days[it].date }
             }
         }
-        return super.onTouchEvent(event)
+        val handled = super.onTouchEvent(event)
+        // 这次抬起没有形成点击（按下态已清掉）时，View 不会再调用 performClick。
+        if (event.actionMasked == MotionEvent.ACTION_UP && !isPressed) {
+            pendingClickDay = null
+        }
+        return handled
+    }
+
+    override fun performClick(): Boolean {
+        val day = pendingClickDay
+        pendingClickDay = null
+        val clicked = super.performClick()
+        if (day != null) {
+            onDayClickListener?.invoke(day)
+            return true
+        }
+        return clicked
     }
 
     private fun getColorForCount(count: Int): Int {
@@ -149,4 +182,25 @@ class TimelineHeatmapView @JvmOverloads constructor(
             else -> colorMax
         }
     }
+}
+
+/**
+ * 把触点横坐标换成日期格下标。每格占 [cellSize] + [cellGap]，格后的空隙仍算这一格。
+ * 首格左侧，以及最后一格槽位的右侧，返回 null。
+ */
+internal fun heatmapDayIndex(
+    x: Float,
+    paddingLeft: Int,
+    cellSize: Float,
+    cellGap: Float,
+    dayCount: Int,
+): Int? {
+    if (dayCount <= 0) return null
+    val slot = cellSize + cellGap
+    if (slot <= 0f) return null
+    val relative = x - paddingLeft
+    if (relative < 0f) return null
+    val index = (relative / slot).toInt()
+    if (index !in 0 until dayCount) return null
+    return index
 }

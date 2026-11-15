@@ -22,6 +22,7 @@ import tiiehenry.android.app.snapshot.group.GroupMembershipMode
 import tiiehenry.android.app.snapshot.group.SetMembershipModeResult
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.main.launch.userMessage
+import tiiehenry.android.app.snapshot.repository.DeleteOutcome
 import tiiehenry.android.app.snapshot.repository.PathRegistrationResult
 import tiiehenry.android.app.snapshot.utils.GroupPathPickerHelper
 import tiiehenry.android.snapshot.app.UserInfoHide
@@ -47,7 +48,8 @@ class GroupSettingFragment : BottomSheetDialogFragment() {
         // 尝试从 group.json 自动解析 userId 并选中对应项
         val configData = GroupPathPickerHelper.readGroupConfigData(this, uri)
         if (configData != null) {
-            userSelection.onImported(configData.userId)?.let { userIdSpinner.setSelection(it) }
+            val index = userSelection.onImported(configData.userId)
+            if (userSelection.candidateIds != null) showUsers(index)
         }
     }
 
@@ -141,14 +143,11 @@ class GroupSettingFragment : BottomSheetDialogFragment() {
                     emptyList()
                 }
             }
+            if (!isAdded) return@launch
             userInfoList.clear()
             userInfoList.addAll(users)
-            val userLabels = userInfoList.map { "${it.name} (${it.id})" }.toTypedArray()
-            val userAdapter =
-                ArrayAdapter(requireContext(), AndroidR.layout.simple_spinner_item, userLabels)
-            userAdapter.setDropDownViewResource(AndroidR.layout.simple_spinner_dropdown_item)
-            userIdSpinner.adapter = userAdapter
-            userSelection.onUsersLoaded(userInfoList.map { it.id })?.let { userIdSpinner.setSelection(it) }
+            val index = userSelection.onUsersLoaded(userInfoList.map { it.id })
+            showUsers(index)
         }
 
         // 设置路径选择器点击监听
@@ -189,6 +188,18 @@ class GroupSettingFragment : BottomSheetDialogFragment() {
                     is PathRegistrationResult.Ok -> {
                         onConfigSavedListener?.invoke()
                         dismiss()
+                    }
+                    is PathRegistrationResult.MembershipConflict -> {
+                        AlertDialog.Builder(requireContext())
+                            .setTitle(R.string.group_membership_conflict_title)
+                            .setMessage(
+                                getString(
+                                    R.string.group_membership_switch_blocked_message,
+                                    result.packageNames.joinToString(", "),
+                                )
+                            )
+                            .setPositiveButton(R.string.confirm, null)
+                            .show()
                     }
                     else -> {
                         result.userMessage(requireContext())?.let {
@@ -231,6 +242,31 @@ class GroupSettingFragment : BottomSheetDialogFragment() {
         }
     }
 
+    private fun showUsers(selectedIndex: Int?) {
+        if (!this::userIdSpinner.isInitialized || !isAdded) return
+        val labels = userSelection.spinnerLabels(userInfoList) { id ->
+            getString(R.string.group_user_not_on_device, id)
+        } ?: return
+        val userAdapter =
+            ArrayAdapter(requireContext(), AndroidR.layout.simple_spinner_item, labels)
+        userAdapter.setDropDownViewResource(AndroidR.layout.simple_spinner_dropdown_item)
+        userIdSpinner.adapter = userAdapter
+        if (selectedIndex != null && selectedIndex in labels.indices) {
+            userIdSpinner.setSelection(selectedIndex)
+        }
+    }
+
+    private fun showDeleteOutcome(outcome: DeleteOutcome) {
+        if (!isAdded) return
+        val message = when (outcome) {
+            DeleteOutcome.Success -> R.string.group_delete_success
+            DeleteOutcome.Failed -> R.string.group_delete_failed
+            DeleteOutcome.Busy -> R.string.group_delete_in_use
+        }
+        Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+        if (outcome == DeleteOutcome.Success) dismiss()
+    }
+
     private fun showDeleteConfirmDialog() {
         val context = requireContext()
         val group = snapshotViewModel.groupList.value?.find { it.id == groupId }
@@ -240,14 +276,14 @@ class GroupSettingFragment : BottomSheetDialogFragment() {
                 .setTitle(R.string.group_delete_title)
                 .setMessage(getString(R.string.group_delete_message, group.name, groupId))
                 .setPositiveButton(R.string.group_delete_config_only) { _, _ ->
-                    // 仅删除组配置，不删除文件
-                    snapshotViewModel.deleteGroup(groupId, deleteFiles = false)
-                    dismiss()
+                    snapshotViewModel.deleteGroup(groupId, deleteFiles = false) { outcome ->
+                        showDeleteOutcome(outcome)
+                    }
                 }
                 .setNeutralButton(R.string.group_delete_with_files) { _, _ ->
-                    // 删除组配置及关联文件
-                    snapshotViewModel.deleteGroup(groupId, deleteFiles = true)
-                    dismiss()
+                    snapshotViewModel.deleteGroup(groupId, deleteFiles = true) { outcome ->
+                        showDeleteOutcome(outcome)
+                    }
                 }
                 .setNegativeButton(R.string.cancel, null)
                 .show()

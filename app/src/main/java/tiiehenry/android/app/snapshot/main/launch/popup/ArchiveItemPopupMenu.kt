@@ -2,9 +2,11 @@ package tiiehenry.android.app.snapshot.main.launch.popup
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.pm.LauncherApps
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.os.Process
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -27,7 +29,11 @@ import tiiehenry.android.app.snapshot.group.ArchivedApp
 import tiiehenry.android.app.snapshot.group.SnapGroup
 import tiiehenry.android.app.snapshot.instance.InstanceSheet
 import tiiehenry.android.app.snapshot.utils.AppDetailsLauncher
+import tiiehenry.android.app.snapshot.utils.AppDetailsRoute
 import tiiehenry.android.app.snapshot.utils.InstallState
+import tiiehenry.android.app.snapshot.utils.resolveAppDetailsRoute
+import tiiehenry.android.app.snapshot.utils.userIdFromHandleText
+import tiiehenry.android.app.snapshot.utils.userIdFromUid
 
 /**
  * 弹出菜单帮助类
@@ -170,12 +176,24 @@ class ArchiveItemPopupMenu(
         updateLockIcon(isLocked)
         popupBinding.btnLock.setOnClickListener {
             val newLockState = !isLocked
+            val config = group.config
+            try {
+                config.updateGroupData { data ->
+                    if (data.lockedList == null) data.lockedList = java.util.ArrayList()
+                    if (isLocked) {
+                        data.lockedList.remove(packageName)
+                    } else if (!data.lockedList.contains(packageName)) {
+                        data.lockedList.add(packageName)
+                    }
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, R.string.archive_lock_save_failed, Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             if (isLocked) {
-                group.config.removeFromLockedList(packageName)
                 Toast.makeText(context, R.string.app_unlocked_auto_uninstall, Toast.LENGTH_SHORT)
                     .show()
             } else {
-                group.config.addToLockedList(packageName)
                 Toast.makeText(context, R.string.app_locked_no_auto_uninstall, Toast.LENGTH_SHORT).show()
             }
             updateLockIcon(newLockState)
@@ -194,10 +212,12 @@ class ArchiveItemPopupMenu(
         }
 
         // 先按已发布的安装状态启用，弹出后在后台重查一次再更新。
+        // 信息按钮还要目标用户从本应用打得开；不可达时不打开别的用户。
         var isAppInstalled = false
+        val detailsReachable = appDetailsUserReachable(context, item.appInfo.userId)
         fun applyInstallState(state: InstallState) {
             isAppInstalled = state == InstallState.INSTALLED
-            popupBinding.btnInfo.isEnabled = isAppInstalled
+            popupBinding.btnInfo.isEnabled = isAppInstalled && detailsReachable
             popupBinding.btnShot.isEnabled = isAppInstalled
         }
         applyInstallState(item.runtime.installState)
@@ -208,8 +228,8 @@ class ArchiveItemPopupMenu(
 
         // 信息按钮
         popupBinding.btnInfo.setOnClickListener {
-            if (isAppInstalled) {
-                AppDetailsLauncher.open(context, item.appInfo.packageName)
+            if (isAppInstalled && detailsReachable) {
+                AppDetailsLauncher.open(context, item.appInfo.packageName, item.appInfo.userId)
             }
             popupWindow.dismiss()
         }
@@ -320,6 +340,18 @@ class ArchiveItemPopupMenu(
                 callback.onDeleteApp(item, onDismiss)
             }
             .show()
+    }
+
+    /** 当前用户，或 [LauncherApps.getProfiles] 里能对上的同组资料。 */
+    private fun appDetailsUserReachable(context: Context, userId: Int): Boolean {
+        val profiles = try {
+            context.getSystemService(LauncherApps::class.java)?.profiles.orEmpty()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val reachable = profiles.mapNotNull { userIdFromHandleText(it.toString()) }.toSet()
+        return resolveAppDetailsRoute(userId, userIdFromUid(Process.myUid()), reachable) !=
+            AppDetailsRoute.Unreachable
     }
 
     private companion object {

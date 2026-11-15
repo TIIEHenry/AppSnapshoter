@@ -49,10 +49,16 @@ internal fun testMeta(
 
 internal class ScriptedFileSystem : IFileSystem by BatchTestStubFileSystem {
     var onListDir: (String) -> MutableList<String> = { mutableListOf() }
+    /** 非 null 时 [listDirOrNull] 走这里，用来模拟「读不到」返回 null。未设置时委托 [onListDir]（仍可抛异常）。 */
+    var onListDirOrNull: ((String) -> MutableList<String>?)? = null
     var onFileType: (String) -> Int = { IFileType.TYPE_DIR }
     var onExists: (String) -> Boolean = { true }
 
     override fun listDir(path: String) = onListDir(path)
+    override fun listDirOrNull(path: String): MutableList<String>? {
+        val hook = onListDirOrNull
+        return if (hook != null) hook(path) else onListDir(path)
+    }
     override fun fileType(path: String) = onFileType(path)
     override fun exists(path: String) = onExists(path)
 }

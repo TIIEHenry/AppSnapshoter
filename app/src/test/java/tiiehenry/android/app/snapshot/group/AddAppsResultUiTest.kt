@@ -69,6 +69,28 @@ class AddAppsResultUiTest {
         assertTrue(plan.openMoveDialog)
     }
 
+    /** 验收：AS-64.1。宿主不在时不开对话框，只给出冲突提示。 */
+    @Test
+    fun conflictsWhenHostGoneDoNotOpenDialog() {
+        val plan = AddAppsResultUi.planHandle(
+            AddAppsResult(linkedMapOf("com.move" to AddAppItemResult.Conflict("owner"))),
+            hostAlive = false,
+        )
+        assertEquals(AddAppsResultUi.Notice.Conflict, plan.notice)
+        assertFalse(plan.openMoveDialog)
+    }
+
+    /** 验收：AS-64.1。宿主还在时与原来一样开对话框、不另出提示。 */
+    @Test
+    fun conflictsWhenHostAliveStillOpenDialog() {
+        val plan = AddAppsResultUi.planHandle(
+            AddAppsResult(linkedMapOf("com.move" to AddAppItemResult.Conflict("owner"))),
+            hostAlive = true,
+        )
+        assertNull(plan.notice)
+        assertTrue(plan.openMoveDialog)
+    }
+
     @Test
     fun alreadyHereWithoutConflictsNotifiesAndDoesNotOpenDialog() {
         val plan = AddAppsResultUi.planHandle(

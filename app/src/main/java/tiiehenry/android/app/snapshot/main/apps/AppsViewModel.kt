@@ -3,8 +3,13 @@ package tiiehenry.android.app.snapshot.main.apps
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 import tiiehenry.android.app.snapshot.app.AppFilterHelper
@@ -34,8 +39,14 @@ class AppsViewModel : ViewModel() {
         GROUPED_ONLY,
     }
 
-    // 依赖注入点，由 Fragment 在初始化后设置
+    // 依赖注入点，由 Fragment 在初始化后设置。
+    // 解析失败不得写成 null：只有成功拿到的引用才能覆盖这个字段。
     var fileSystem: IFileSystem? = null
+
+    /** 在 IO 线程取 [IFileSystem]。由界面在创建时注入，过滤时只在引用为空且选了分组标签才调用。 */
+    internal var resolveFileSystem: (suspend () -> IFileSystem)? = null
+    private val fileSystemMutex = Mutex()
+    private var fileSystemInFlight: Deferred<IFileSystem?>? = null
     var groupsProvider: (() -> List<SnapGroup>)? = null
 
     /**
@@ -117,6 +128,47 @@ class AppsViewModel : ViewModel() {
         membershipFilter = MembershipFilter.ALL
     }
 
+    /**
+     * 引用为空时解析一次。同一时间只保留一次在途解析。失败返回 null，不改 [fileSystem]。
+     * 成功时由调用方在代际仍有效时写回。
+     */
+    internal suspend fun ensureFileSystem(): IFileSystem? {
+        fileSystem?.let { return it }
+        return resolveFileSystemShared()
+    }
+
+    private suspend fun resolveFileSystemShared(): IFileSystem? {
+        fileSystem?.let { return it }
+        val mine = fileSystemMutex.withLock {
+            if (fileSystem != null) return@withLock null
+            val running = fileSystemInFlight
+            if (running != null && running.isActive) {
+                running
+            } else {
+                viewModelScope.async {
+                    val resolver = resolveFileSystem ?: return@async null
+                    try {
+                        resolver()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }.also { fileSystemInFlight = it }
+            }
+        }
+        if (mine == null) return fileSystem
+        return try {
+            mine.await()
+        } finally {
+            fileSystemMutex.withLock {
+                if (fileSystemInFlight === mine && (mine.isCompleted || mine.isCancelled)) {
+                    fileSystemInFlight = null
+                }
+            }
+        }
+    }
+
     /** 分组标签逐个应用查 [IFileSystem.fileType]，只能在后台算。 */
     private fun applyFilter() {
         val generation = filterGeneration.incrementAndGet()
@@ -126,8 +178,9 @@ class AppsViewModel : ViewModel() {
         val query = currentQuery
         val filterTypes = currentFilterType
         val groups = groupsProvider?.invoke()
-        val fs = fileSystem
         viewModelScope.launch {
+            val fs = fileSystemForFilter(generation, tagIds)
+            if (generation != filterGeneration.get()) return@launch
             val result = withContext(Dispatchers.Default) {
                 var filtered = filterAppsByTagsWithCache(apps, tagIds, groups, fs)
                 filtered = filterByMembership(filtered, membership, groups.orEmpty())
@@ -136,6 +189,31 @@ class AppsViewModel : ViewModel() {
             if (generation != filterGeneration.get()) return@launch
             filteredAppList.value = result
         }
+    }
+
+    private suspend fun fileSystemForFilter(generation: Int, tagIds: Set<String>): IFileSystem? {
+        val groupTags = selectsGroupTag(tagIds)
+        val held = fileSystem
+        if (held != null || !groupTags) {
+            return fileSystemAfterResolve(held, groupTags) {
+                error("file system resolve is not used when one is already held or no group tag is selected")
+            }
+        }
+        val resolved = resolveFileSystemShared()
+        val candidate = fileSystemAfterResolve(fileSystem, true) {
+            resolved ?: throw IllegalStateException("file system unavailable")
+        }
+        if (generation != filterGeneration.get()) return fileSystem
+        val stored = storeFileSystemIfCurrent(
+            current = fileSystem,
+            resolved = candidate,
+            generation = generation,
+            currentGeneration = filterGeneration.get(),
+        )
+        if (stored != null && fileSystem == null) {
+            fileSystem = stored
+        }
+        return fileSystem
     }
 
     private fun filterByMembership(
@@ -201,4 +279,58 @@ class AppsViewModel : ViewModel() {
 
 internal fun <T> appsListedForUser(appsByUserId: Map<Int, List<T>>, userId: Int): List<T> {
     return appsByUserId[userId].orEmpty()
+}
+
+internal fun selectsGroupTag(tagIds: Set<String>): Boolean =
+    tagIds.any { it.startsWith("group_") }
+
+/**
+ * 已有引用时直接返回，不调用 [resolve]。
+ * 引用为空且选了分组标签时才解析；解析抛错则保持空。
+ */
+internal fun fileSystemAfterResolve(
+    current: IFileSystem?,
+    groupTagsSelected: Boolean,
+    resolve: () -> IFileSystem,
+): IFileSystem? {
+    if (current != null) return current
+    if (!groupTagsSelected) return null
+    return try {
+        resolve()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** 代际已经前进，或解析结果为空时，不把新引用写回去。已有引用不被替换。 */
+internal fun storeFileSystemIfCurrent(
+    current: IFileSystem?,
+    resolved: IFileSystem?,
+    generation: Int,
+    currentGeneration: Int,
+): IFileSystem? {
+    if (current != null) return current
+    if (resolved == null || generation != currentGeneration) return null
+    return resolved
+}
+
+internal fun filterAppsWithFileSystem(
+    apps: List<AppInfo>,
+    tagIds: Set<String>,
+    groups: List<SnapGroup>?,
+    current: IFileSystem?,
+    resolve: () -> IFileSystem,
+): Pair<IFileSystem?, List<AppInfo>> {
+    val fs = fileSystemAfterResolve(current, selectsGroupTag(tagIds), resolve)
+    val filtered = AppTagHelper.filterAppsByTags(
+        apps,
+        tagIds,
+        groups,
+        fileType = { path ->
+            if (fs == null) IFileType.TYPE_NONE else fs.fileType(path)
+        },
+    )
+    return fs to filtered
 }

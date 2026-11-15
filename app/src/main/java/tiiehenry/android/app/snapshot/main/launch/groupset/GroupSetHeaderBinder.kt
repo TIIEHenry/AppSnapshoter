@@ -48,10 +48,12 @@ object GroupSetHeaderBinder {
             snapshotViewModel.setGroupSetCollapsed(set.id, collapsed = item.expanded)
         }
         binding.root.setOnLongClickListener {
+            if (snapshotViewModel.isBatchRunning.value == true) return@setOnLongClickListener true
             GroupSetSettingFragment.newInstance(set.id).show(fragmentManager, GroupSetSettingFragment.TAG)
             true
         }
         binding.btnTune.setOnClickListener {
+            if (snapshotViewModel.isBatchRunning.value == true) return@setOnClickListener
             GroupSetSettingFragment.newInstance(set.id).show(fragmentManager, GroupSetSettingFragment.TAG)
         }
         binding.btnRefresh.setOnClickListener {

@@ -1,8 +1,12 @@
 package tiiehenry.android.app.snapshot.main.launch
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.fragment.app.FragmentManager
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.GridLayoutManager
@@ -182,6 +186,8 @@ class GroupsAdapter(
     ) : RecyclerView.ViewHolder(binding.root) {
 
         var isSortMode = false
+        private var sortAttempt = 0
+        private var sortPersistFailed = false
         private var itemTouchHelper: ItemTouchHelper? = null
         private lateinit var actionsController: GroupActionsController
         private lateinit var groupsAdapter: GroupsAdapter
@@ -315,18 +321,32 @@ class GroupsAdapter(
         }
 
         private fun startDragSortMode(adapter: GroupItemAdapter, group: SnapGroup) {
+            val attempt = ++sortAttempt
+            sortPersistFailed = false
             val callback = object : ItemTouchHelper.SimpleCallback(
                 ItemTouchHelper.UP or ItemTouchHelper.DOWN or ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT, 0
             ) {
                 override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean {
+                    if (sortPersistFailed) return false
                     val fromPosition = vh.adapterPosition
                     val toPosition = target.adapterPosition
+                    if (fromPosition == RecyclerView.NO_POSITION || toPosition == RecyclerView.NO_POSITION) {
+                        return false
+                    }
                     val currentList = adapter.currentList.toMutableList()
+                    if (fromPosition !in currentList.indices || toPosition !in currentList.indices) return false
                     val item = currentList[fromPosition]
                     currentList.removeAt(fromPosition)
                     currentList.add(toPosition, item)
                     adapter.submitList(currentList)
-                    saveSortOrderToConfig(currentList.map { it.app }, group)
+                    if (!saveSortOrderToConfig(currentList.map { it.app }, group)) {
+                        sortPersistFailed = true
+                        binding.groupRecyclerView.post {
+                            if (attempt != sortAttempt) return@post
+                            abortCustomSortToDisk(group)
+                        }
+                        return false
+                    }
                     return true
                 }
 
@@ -347,34 +367,60 @@ class GroupsAdapter(
             adapter.notifyDataSetChanged()
         }
 
-        private fun saveSortOrderToConfig(sortedList: List<ArchivedApp>, group: SnapGroup) {
-            val currentGroupId = itemAdapter?.group?.id ?: return
-            writeCustomSortIfCurrentGroup(
-                incomingGroupId = group.id,
-                currentGroupId = currentGroupId,
-                packageNames = sortedList.map { it.appInfo.packageName },
-            ) { names ->
-                saveSortConfig(group) {
-                    it.sortOrder = names.toMutableList()
-                    it.sortType = SortConfig.SORT_TYPE_CUSTOM
+        private fun saveSortOrderToConfig(sortedList: List<ArchivedApp>, group: SnapGroup): Boolean {
+            val currentGroupId = itemAdapter?.group?.id ?: return true
+            var saved = true
+            val applied = try {
+                writeCustomSortIfCurrentGroup(
+                    incomingGroupId = group.id,
+                    currentGroupId = currentGroupId,
+                    packageNames = sortedList.map { it.appInfo.packageName },
+                ) { names ->
+                    saved = saveSortConfig(group) {
+                        it.sortOrder = names.toMutableList()
+                        it.sortType = SortConfig.SORT_TYPE_CUSTOM
+                    }
                 }
+            } catch (e: Exception) {
+                return false
             }
+            return !applied || saved
         }
 
         /**
          * [group] 可能是重载前的旧实例；group.json 经当前实例写，不回退名称、用户和成员模式。
+         * [GroupConfig.updateGroupData] 改的是副本，写失败时内存保持重读后的值，这里不再改回去。
          */
-        private fun saveSortConfig(group: SnapGroup, update: (SortConfig) -> Unit) {
+        private fun saveSortConfig(group: SnapGroup, update: (SortConfig) -> Unit): Boolean {
             val current = snapshotViewModel.resolveGroup(group.id, group) ?: group
-            update(current.config.sortConfig)
-            current.config.saveGroupData()
-            if (current !== group) update(group.config.sortConfig)
+            return try {
+                current.config.updateGroupData { data -> update(data.sortConfig) }
+                if (current !== group) update(group.config.sortConfig)
+                true
+            } catch (e: Exception) {
+                false
+            }
+        }
+
+        private fun abortCustomSortToDisk(group: SnapGroup) {
+            val host = binding.root.context
+            if (launchUiContextUsable(host)) {
+                Toast.makeText(host, R.string.group_sort_save_failed, Toast.LENGTH_SHORT).show()
+            }
+            val adapter = itemAdapter
+            if (isSortMode && adapter != null) {
+                isSortMode = false
+                applyGroupTitleHighlight(group)
+                stopDragSortMode(adapter)
+                syncChromeVisibility()
+            }
+            refresh(group, binding.groupRecyclerView)
         }
 
         fun refresh(group: SnapGroup, recyclerView: RecyclerView) {
             boundGroup = group
             applyGroupTitleHighlight(group)
-            val sortedApps = applySorting(group.apps, group.config.sortConfig, group)
+            val sortedApps = applySorting(group.apps, group.config.sortConfig)
             val displayed = filterVisibleApps(sortedApps, visiblePackages)
             val adapter = recyclerView.adapter as GroupItemAdapter
             adapter.group = group
@@ -463,17 +509,13 @@ class GroupsAdapter(
             actionsController.updateButtonVisibility(showActions, isEmpty = isEmpty)
         }
 
-        private fun applySorting(apps: List<ArchivedApp>, sortConfig: SortConfig, group: SnapGroup): List<ArchivedApp> {
+        private fun applySorting(apps: List<ArchivedApp>, sortConfig: SortConfig): List<ArchivedApp> {
             return when (sortConfig.sortType) {
                 SortConfig.SORT_TYPE_CUSTOM -> {
-                    val sortOrder = sortConfig.sortOrder.toMutableList()
-                    val appPackageNames = apps.map { it.appInfo.packageName }
-                    sortOrder.removeAll { it !in appPackageNames }
-                    val newApps = appPackageNames.filter { it !in sortOrder }
-                    sortOrder.addAll(newApps)
-                    if (sortOrder != sortConfig.sortOrder) {
-                        saveSortConfig(group) { it.sortOrder = sortOrder.toMutableList() }
-                    }
+                    val sortOrder = customSortOrder(
+                        sortConfig.sortOrder.orEmpty(),
+                        apps.map { it.appInfo.packageName },
+                    )
                     apps.sortedBy { sortOrder.indexOf(it.appInfo.packageName) }
                 }
                 SortConfig.SORT_TYPE_NAME_DESC -> apps.sortedByDescending { it.appInfo.label }
@@ -579,5 +621,42 @@ internal fun writeCustomSortIfCurrentGroup(
     if (incomingGroupId != currentGroupId) return false
     write(packageNames)
     return true
+}
+
+/**
+ * 已存顺序去掉不在组内的包，末尾按当前成员顺序追加新包。不写盘。
+ */
+internal fun customSortOrder(savedOrder: List<String>, packageNames: Collection<String>): List<String> {
+    val names = packageNames.toList()
+    val sortOrder = savedOrder.filter { it in names }.toMutableList()
+    val present = sortOrder.toSet()
+    for (name in names) {
+        if (name !in present) sortOrder.add(name)
+    }
+    return sortOrder
+}
+
+/** 没有 Activity 宿主时视为仍可弹框（例如测试里的裸 Context）。 */
+internal fun launchHostStillUsable(isActivity: Boolean, finishing: Boolean, destroyed: Boolean): Boolean =
+    !isActivity || (!finishing && !destroyed)
+
+internal fun launchUiContextUsable(context: Context): Boolean {
+    val activity = context.findHostActivity()
+    return launchHostStillUsable(
+        isActivity = activity != null,
+        finishing = activity?.isFinishing == true,
+        destroyed = activity?.isDestroyed == true,
+    )
+}
+
+private fun Context.findHostActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        val next = current.baseContext ?: return null
+        if (next === current) return null
+        current = next
+    }
+    return null
 }
 

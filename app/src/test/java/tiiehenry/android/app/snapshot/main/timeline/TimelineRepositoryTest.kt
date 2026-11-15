@@ -1,4 +1,5 @@
 package tiiehenry.android.app.snapshot.main.timeline
+// 验收：AS-72.1。
 
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -191,6 +192,107 @@ class TimelineRepositoryTest {
         )
         val result = TimelineRepository.resolveArchive(archives, RestoreStrategy.OLDEST_FIRST)
         assertEquals(6000L, result.metaInfo.makeTime)
+    }
+
+    @Test
+    fun `restore plan picks one snapshot across groups for the same app`() {
+        val group1 = SnapGroup("g1")
+        val group2 = SnapGroup("g2")
+        val olderApp = createApp(group1, "com.test.app")
+        val newerApp = createApp(group2, "com.test.app")
+        addArchive(olderApp, "old", 6000L)
+        addArchive(newerApp, "new", 9000L)
+
+        val range = TimeRange(5000L, 10000L)
+        val queried = TimelineRepository.query(listOf(group1, group2), range) { it.id }
+        val olderFirst = listOf(
+            queried.first { it.key.groupId == "g1" },
+            queried.first { it.key.groupId == "g2" },
+        )
+        val selection = TimelineRepository.restoreSelection(olderFirst, listOf(group1, group2), range)
+
+        assertEquals(1, selection.appCount)
+        assertEquals(1, selection.multiSnapshotAppCount)
+
+        val newest = selection.plan(RestoreStrategy.NEWEST_FIRST)
+        assertEquals(1, newest.targets.size)
+        assertTrue(newest.stale.isEmpty())
+        assertSame(newerApp, newest.targets[0].app)
+        assertEquals(9000L, newest.targets[0].archive.metaInfo.makeTime)
+
+        val oldest = selection.plan(RestoreStrategy.OLDEST_FIRST)
+        assertEquals(1, oldest.targets.size)
+        assertSame(olderApp, oldest.targets[0].app)
+        assertEquals(6000L, oldest.targets[0].archive.metaInfo.makeTime)
+    }
+
+    @Test
+    fun `restore plan keeps different user ids separate`() {
+        val group = SnapGroup("g1")
+        val user0 = createApp(group, "com.test.app", userId = 0)
+        val user10 = createApp(group, "com.test.app", userId = 10)
+        addArchive(user0, "a0", 8000L)
+        addArchive(user10, "a10", 7000L)
+
+        val range = TimeRange(5000L, 10000L)
+        val entries = TimelineRepository.query(listOf(group), range) { it.id }
+        val selection = TimelineRepository.restoreSelection(entries, listOf(group), range)
+
+        assertEquals(2, selection.appCount)
+        assertEquals(0, selection.multiSnapshotAppCount)
+        val plan = selection.plan(RestoreStrategy.NEWEST_FIRST)
+        assertEquals(2, plan.targets.size)
+        assertEquals(setOf(0, 10), plan.targets.map { it.app.appInfo.userId }.toSet())
+    }
+
+    @Test
+    fun `restore plan stays inside the selected row`() {
+        val group1 = SnapGroup("g1")
+        val group2 = SnapGroup("g2")
+        val only = createApp(group1, "com.test.app")
+        val other = createApp(group2, "com.test.app")
+        addArchive(only, "old", 6000L)
+        addArchive(other, "new", 9000L)
+
+        val range = TimeRange(5000L, 10000L)
+        val entries = TimelineRepository.query(listOf(group1, group2), range) { it.id }
+        val selection = TimelineRepository.restoreSelection(
+            entries.filter { it.key.groupId == "g1" },
+            listOf(group1, group2),
+            range,
+        )
+        val plan = selection.plan(RestoreStrategy.NEWEST_FIRST)
+
+        assertEquals(0, selection.multiSnapshotAppCount)
+        assertEquals(1, plan.targets.size)
+        assertSame(only, plan.targets[0].app)
+        assertEquals(6000L, plan.targets[0].archive.metaInfo.makeTime)
+    }
+
+    @Test
+    fun `restore plan uses the valid row when the other row does not resolve`() {
+        val group1 = SnapGroup("g1")
+        val group2 = SnapGroup("g2")
+        val staleApp = createApp(group1, "com.test.app")
+        val liveApp = createApp(group2, "com.test.app")
+        addArchive(staleApp, "outside", 1000L)
+        addArchive(liveApp, "inside", 8000L)
+
+        val entries = TimelineRepository.query(listOf(group1, group2), TimeRange(0L, 20_000L)) { it.id }
+        assertEquals(2, entries.size)
+        val selection = TimelineRepository.restoreSelection(
+            entries,
+            listOf(group1, group2),
+            TimeRange(5000L, 10000L),
+        )
+        val plan = selection.plan(RestoreStrategy.OLDEST_FIRST)
+
+        assertEquals(1, selection.appCount)
+        assertEquals(0, selection.multiSnapshotAppCount)
+        assertTrue(plan.stale.isEmpty())
+        assertEquals(1, plan.targets.size)
+        assertSame(liveApp, plan.targets[0].app)
+        assertEquals(8000L, plan.targets[0].archive.metaInfo.makeTime)
     }
 
     private fun createArchiveItemWithTime(makeTime: Long): ArchiveItem {

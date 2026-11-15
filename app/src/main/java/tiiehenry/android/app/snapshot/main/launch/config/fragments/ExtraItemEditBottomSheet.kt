@@ -13,6 +13,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.chip.Chip
 import tiiehenry.android.app.snapshot.R
+import tiiehenry.android.app.snapshot.archive.extraItemNamesConflict
 import tiiehenry.android.app.snapshot.config.ExtraCompressItem
 import tiiehenry.android.app.snapshot.databinding.BottomSheetExtraItemEditBinding
 import tiiehenry.android.snapshot.provider.filesystem.ExtraItemTargets
@@ -244,6 +245,10 @@ class ExtraItemEditBottomSheet : BottomSheetDialogFragment() {
 
         if (name.isEmpty()) {
             binding.tilName.error = getString(R.string.error_enter_name)
+            return
+        }
+        if (extraItemNamesConflict(listOf(name))) {
+            binding.tilName.error = getString(R.string.extra_item_name_reserved)
             return
         }
         binding.tilName.error = null

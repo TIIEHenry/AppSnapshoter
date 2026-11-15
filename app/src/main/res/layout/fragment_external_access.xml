@@ -62,19 +62,12 @@
             android:inputType="textMultiLine"
             android:minLines="3" />
 
-        <TextView
+        <LinearLayout
             android:id="@+id/callers"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="@string/external_callers" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_approve"
-            style="@style/Widget.AppSnapshot.Button"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/external_approve_pending" />
+            android:orientation="vertical" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_revoke"

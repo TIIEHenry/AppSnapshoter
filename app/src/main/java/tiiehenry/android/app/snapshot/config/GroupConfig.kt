@@ -11,7 +11,7 @@ import java.io.File
 class GroupConfig internal constructor(
     val groupId: String,
     private val prefs: ConfigPrefs,
-) {
+) : ConfigReadState {
     constructor(groupId: String) : this(
         groupId,
         MmkvConfigPrefs(MMKV.mmkvWithID("group:$groupId")),
@@ -19,6 +19,13 @@ class GroupConfig internal constructor(
 
     companion object {
         const val KEY_ROOT_PATH = "rootPath"
+
+        private val trackedFiles = listOf(
+            ConfigFiles.SHOT_CONFIG_FILE,
+            ConfigFiles.EXCLUDE_CONFIG_FILE,
+            ConfigFiles.ACTION_CONFIG_FILE,
+            ConfigFiles.GROUP_CONFIG_FILE,
+        )
     }
 
     val mmkv: MMKV
@@ -70,8 +77,14 @@ class GroupConfig internal constructor(
     val isExclusive: Boolean
         get() = membershipMode == GroupMembershipMode.EXCLUSIVE
 
-    private var readFailed = false
+    override var readFailed: Boolean = false
+        private set
+
+    override var readFailedFiles: List<String> = emptyList()
+        private set
+
     private var loadedPath: String? = null
+    private val versions = HashMap<String, String?>()
 
     init {
         load()
@@ -81,22 +94,34 @@ class GroupConfig internal constructor(
      * 从文件加载配置
      */
     fun load() {
-        val path = rootPath
-        val state = GroupConfigState.load(path)
-        applyState(state)
-        readFailed = state.readFailed
-        loadedPath = path
+        applyState(GroupConfigState.load(rootPath))
+    }
+
+    /** 只在某份文件的内容摘要变了时重读那一份。返回是否换过内存。 */
+    fun reloadIfChanged(): Boolean {
+        if (rootPath != loadedPath) {
+            load()
+            return true
+        }
+        val fresh = GroupConfigState.load(rootPath)
+        if (sameVersions(fresh.versions)) return false
+        if (slotChanged(ConfigFiles.SHOT_CONFIG_FILE, fresh.versions)) shotConfig = fresh.shot
+        if (slotChanged(ConfigFiles.EXCLUDE_CONFIG_FILE, fresh.versions)) excludeConfig = fresh.exclude
+        if (slotChanged(ConfigFiles.ACTION_CONFIG_FILE, fresh.versions)) actionConfig = fresh.action
+        if (slotChanged(ConfigFiles.GROUP_CONFIG_FILE, fresh.versions)) groupConfigData = fresh.group
+        readFailed = fresh.readFailed
+        readFailedFiles = fresh.readFailedFiles
+        versions.clear()
+        versions.putAll(fresh.versions)
+        loadedPath = rootPath
+        return true
     }
 
     /** Register an existing directory without replacing its settings with defaults. */
     fun registerPath(path: String, name: String, userId: Int) {
         rootPath = path
-        val state = GroupConfigState.forRegistration(rootPath, name, userId)
-        applyState(state)
-        readFailed = state.readFailed
-        if (readFailed) {
-            throw IllegalStateException("Refusing to save group $groupId after a read failure")
-        }
+        applyState(GroupConfigState.forRegistration(rootPath, name, userId))
+        ConfigReadGate.rejectIfUnreadable(this)
         save()
     }
 
@@ -105,86 +130,150 @@ class GroupConfig internal constructor(
         excludeConfig = state.exclude
         actionConfig = state.action
         groupConfigData = state.group
+        readFailed = state.readFailed
+        readFailedFiles = state.readFailedFiles
+        versions.clear()
+        versions.putAll(state.versions)
+        loadedPath = rootPath
     }
 
     /**
-     * 保存配置到文件。路径与上次加载不一致时，先装入目标目录，不用旧内存覆盖它。
+     * 保存配置到文件。路径或文件内容变了就先重读，再写出当前内存。
+     * 调用前已经改在内存里的字段，只在对应文件没被别人改过时保留。
      */
     fun save() {
-        ensureWritable()
-        writeShotOptions()
-        writeGroupData()
+        saveShotOptions()
+        saveGroupData()
     }
 
     /**
-     * 只写快照项、排除规则和动作三份文件。配置弹窗只改这三份，
-     * 不能用它手里的旧 [groupConfigData] 回退分组设置刚写的 group.json。
+     * 只写快照项、排除规则和动作三份文件。
+     * 先按需重读，再把调用时内存里的这三份写回去，不回退 group.json。
      */
     fun saveShotOptions() {
-        ensureWritable()
-        writeShotOptions()
+        val shot = cloneShot(shotConfig)
+        val exclude = excludeConfig.copy()
+        val action = cloneAction(actionConfig)
+        updateShotOptions { dstShot, dstExclude, dstAction ->
+            copyShotInto(dstShot, shot)
+            dstExclude.setItemExcludePatternsMap(exclude.itemExcludePatternsMap)
+            copyActionInto(dstAction, action)
+        }
     }
 
-    /** 只写 group.json（名称、用户、成员模式、排序、锁定列表）。 */
+    /** 只写 group.json。先按需重读；文件没变时，调用前改在内存里的分组数据会写回去。 */
     fun saveGroupData() {
-        ensureWritable()
-        writeGroupData()
+        updateGroupData { }
     }
 
-    private fun ensureWritable() {
-        if (rootPath != loadedPath) {
-            load()
+    /**
+     * 先按需重读，再改 group.json。写盘成功后才换内存；失败则内存保持重读后的值。
+     */
+    fun updateGroupData(edit: (GroupConfigData) -> Unit) {
+        reloadIfChanged()
+        ConfigReadGate.rejectIfUnreadable(this)
+        val previous = groupConfigData
+        val working = cloneGroup(previous)
+        edit(working)
+        try {
+            versions[ConfigFiles.GROUP_CONFIG_FILE] = writeGroupFile(working)
+        } catch (error: Exception) {
+            groupConfigData = previous
+            versions.clear()
+            throw error
         }
-        if (readFailed) {
-            throw IllegalStateException("Refusing to save group $groupId after a read failure")
+        groupConfigData = working
+    }
+
+    /**
+     * 先按需重读，再改三份快照选项。写盘成功后才换内存；不写 group.json。
+     */
+    fun updateShotOptions(edit: (ShotConfig, ExcludeConfig, ActionConfig) -> Unit) {
+        reloadIfChanged()
+        ConfigReadGate.rejectIfUnreadable(this)
+        val previousShot = shotConfig
+        val previousExclude = excludeConfig
+        val previousAction = actionConfig
+        val shot = cloneShot(previousShot)
+        val exclude = previousExclude.copy()
+        val action = cloneAction(previousAction)
+        try {
+            edit(shot, exclude, action)
+            versions.putAll(writeShotFiles(shot, exclude, action))
+        } catch (error: Exception) {
+            shotConfig = previousShot
+            excludeConfig = previousExclude
+            actionConfig = previousAction
+            versions.clear()
+            throw error
         }
+        shotConfig = shot
+        excludeConfig = exclude
+        actionConfig = action
     }
 
-    private fun writeShotOptions() {
-        ConfigFileStore.write(shotConfigFile, shotConfig.toJson())
-        ConfigFileStore.write(excludeConfigFile, excludeConfig.toJson())
-        ConfigFileStore.write(actionConfigFile, actionConfig.toJson())
-    }
-
-    private fun writeGroupData() {
-        ConfigFileStore.write(groupConfigFile, groupConfigData.toJson())
+    /**
+     * 读失败则拒绝写入。四份文件都写成功后才换成这四份对象。
+     */
+    fun saveContents(
+        groupData: GroupConfigData,
+        shot: ShotConfig,
+        exclude: ExcludeConfig,
+        action: ActionConfig,
+    ) {
+        reloadIfChanged()
+        ConfigReadGate.rejectIfUnreadable(this)
+        val previousShot = shotConfig
+        val previousExclude = excludeConfig
+        val previousAction = actionConfig
+        val previousGroup = groupConfigData
+        try {
+            versions.putAll(writeShotFiles(shot, exclude, action))
+            versions[ConfigFiles.GROUP_CONFIG_FILE] = writeGroupFile(groupData)
+        } catch (error: Exception) {
+            shotConfig = previousShot
+            excludeConfig = previousExclude
+            actionConfig = previousAction
+            groupConfigData = previousGroup
+            versions.clear()
+            throw error
+        }
+        shotConfig = shot
+        excludeConfig = exclude
+        actionConfig = action
+        groupConfigData = groupData
     }
 
     /**
      * 重置配置
      */
     fun reset() {
-        shotConfig = ShotConfig()
-        excludeConfig = ExcludeConfig()
-        actionConfig = ActionConfig()
-        groupConfigData = GroupConfigData()
-        readFailed = false
-        loadedPath = rootPath
         shotConfigFile.delete()
         excludeConfigFile.delete()
         actionConfigFile.delete()
         groupConfigFile.delete()
+        load()
     }
 
     /**
-     * 添加应用到锁定列表
+     * 添加应用到锁定列表。写失败时内存里的锁定列表不变。
      */
     fun addToLockedList(packageName: String) {
-        ensureWritable()
-        if (!groupConfigData.lockedList.contains(packageName)) {
-            groupConfigData.lockedList.add(packageName)
-            writeGroupData()
+        updateGroupData { data ->
+            if (data.lockedList == null) data.lockedList = ArrayList()
+            if (!data.lockedList.contains(packageName)) {
+                data.lockedList.add(packageName)
+            }
         }
     }
 
     /**
-     * 从锁定列表中移除应用
+     * 从锁定列表中移除应用。写失败时内存里的锁定列表不变。
      */
     fun removeFromLockedList(packageName: String) {
-        ensureWritable()
-        if (groupConfigData.lockedList.contains(packageName)) {
-            groupConfigData.lockedList.remove(packageName)
-            writeGroupData()
+        updateGroupData { data ->
+            if (data.lockedList == null) data.lockedList = ArrayList()
+            data.lockedList.remove(packageName)
         }
     }
 
@@ -193,5 +282,61 @@ class GroupConfig internal constructor(
      */
     fun isLocked(packageName: String): Boolean {
         return groupConfigData.lockedList.contains(packageName)
+    }
+
+    private fun sameVersions(fresh: Map<String, String?>): Boolean {
+        return trackedFiles.all { versions.containsKey(it) && versions[it] == fresh[it] }
+    }
+
+    private fun slotChanged(name: String, fresh: Map<String, String?>): Boolean {
+        return !versions.containsKey(name) || versions[name] != fresh[name]
+    }
+
+    private fun writeShotFiles(
+        shot: ShotConfig,
+        exclude: ExcludeConfig,
+        action: ActionConfig,
+    ): Map<String, String> {
+        val shotJson = shot.toJson()
+        val excludeJson = exclude.toJson()
+        val actionJson = action.toJson()
+        ConfigFileStore.write(shotConfigFile, shotJson)
+        ConfigFileStore.write(excludeConfigFile, excludeJson)
+        ConfigFileStore.write(actionConfigFile, actionJson)
+        return mapOf(
+            ConfigFiles.SHOT_CONFIG_FILE to ConfigFileStore.digest(shotJson),
+            ConfigFiles.EXCLUDE_CONFIG_FILE to ConfigFileStore.digest(excludeJson),
+            ConfigFiles.ACTION_CONFIG_FILE to ConfigFileStore.digest(actionJson),
+        )
+    }
+
+    private fun writeGroupFile(data: GroupConfigData): String {
+        val json = data.toJson()
+        ConfigFileStore.write(groupConfigFile, json)
+        return ConfigFileStore.digest(json)
+    }
+
+    private fun cloneShot(source: ShotConfig): ShotConfig = ShotConfig.fromJson(source.toJson()) ?: ShotConfig()
+
+    private fun cloneAction(source: ActionConfig): ActionConfig =
+        ActionConfig.fromJson(source.toJson()) ?: ActionConfig()
+
+    private fun cloneGroup(source: GroupConfigData): GroupConfigData = GroupConfigData.fromJson(source.toJson())
+
+    private fun copyShotInto(target: ShotConfig, source: ShotConfig) {
+        val cloned = cloneShot(source)
+        target.enabled = cloned.enabled
+        target.permission = cloned.permission
+        target.items = cloned.items
+        target.setVersionRetentionConfig(cloned.versionRetentionConfig)
+    }
+
+    private fun copyActionInto(target: ActionConfig, source: ActionConfig) {
+        val cloned = cloneAction(source)
+        target.setEnabled(cloned.isEnabled)
+        target.setAutoSnapshot(cloned.isAutoSnapshot)
+        target.setUninstallArchived(cloned.isUninstallArchived)
+        target.setCompressAlgorithm(cloned.compressAlgorithm)
+        target.setCompressLevel(cloned.compressLevel)
     }
 }
